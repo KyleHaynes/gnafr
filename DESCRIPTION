@@ -28,11 +28,12 @@ Imports:
     leaflet,
     leaflet.extras,
     reactable,
-    shiny
+    shiny,
+    utils
 Suggests:
     testthat (>= 3.0.0)
 Remotes:
     KyleHaynes/fast.string,
     KyleHaynes/jsdiffr
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
