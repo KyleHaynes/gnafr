@@ -105,14 +105,14 @@
 #' @noRd
 .score_pairs <- function(pairs, weights = .WEIGHTS, street_gate = TRUE) {
 
-  # --- Postcode (20 pts) ---------------------------------------------------
+  # --- Postcode ------------------------------------------------------------
   pairs[, score_postcode := .score_postcode(in_postcode, postcode, weights$postcode)]
 
-  # --- Suburb / locality (15 pts) ------------------------------------------
+  # --- Suburb / locality ---------------------------------------------------
   # Blend prefix and edit evidence, with explicit direction conflicts.
   pairs[, score_suburb := .score_name(in_locality, locality_name, weights$suburb)]
 
-  # --- Street name (40 pts) ------------------------------------------------
+  # --- Street name ---------------------------------------------------------
   pairs[, score_street_name := .score_name(in_street_name, street_name, weights$street_name)]
 
   pairs[, score_street_type := .score_street_type(pairs, weights$street_type)]

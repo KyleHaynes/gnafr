@@ -1,5 +1,36 @@
 # gnafr 0.0.5
 
+## Address matching
+
+- `gnaf_match()` gains an `address_detail_pid` argument for rows whose GNAF PID is
+  already known. Each non-`NA` entry is resolved deterministically by primary-key
+  lookup: that row is returned with every component at full weight and
+  `match_basis = "address_detail_pid"`, skipping parsing, scoring, the match cache
+  and the alias filters. It is row-parallel to `addresses`, so a mixed vector of
+  known PIDs and free-text addresses resolves in one call, and `addresses` may be
+  omitted entirely for a pure PID lookup. Derived alias PIDs (`<pid>_LA<n>`,
+  `<pid>_SA<n>`, `SO_<hash>`) resolve too. A PID that is not in the database falls
+  back to matching the row's address text when one was supplied, and otherwise
+  returns unmatched with `match_status = "pid_not_found"`.
+- The postcode and locality scoring paths no longer make six passes over
+  `gnaf_addresses` at input sizes where that costs more than it saves. The number
+  pre-filter was split into one `UNION ALL` branch per case for every batch over
+  100 inputs; that buys per-branch selectivity at the price of a separate table
+  scan per branch (six, measured as ~6x the row groups read). The locality path
+  now always uses a single pass, and the postcode path's threshold moves from 100
+  to 10,000 inputs. Results are byte-identical either way, so this is purely a
+  cost trade-off.
+
+  On QLD (13.9M rows, 16 threads, cache disabled), 2,000 inputs, mean of three
+  interleaved runs: end-to-end `gnaf_match()` 35.6s -> 24.1s (1.48x), of which the
+  locality path is 8.7s -> 2.1s (4.2x) and the postcode path 17.1s -> 12.4s
+  (1.38x). The locality path gains at every size tested. For the postcode path the
+  single pass wins below the crossover and loses above it; single runs put the
+  crossover somewhere between 8,000 and 15,000 inputs, so 10,000 is a mid-range
+  estimate rather than a sharp optimum, and batches above it keep the previous
+  behaviour. Re-measure before retuning that threshold: page-cache state moves
+  non-interleaved timings by 10-15%.
+
 ## Data loading
 
 - New `gnaf_load_pli()` adds the Queensland Property Location Index (PLI) to a built database, as
@@ -75,7 +106,11 @@
   requested, then by PID, so a missing number resolves to the closest real house
   on the street rather than the lowest PID.
 - The `weights` and `fallback_threshold` documentation now states the current
-  defaults (12/12/16/10/30/20).
+  defaults (12/12/16/10/30/20), in the help pages, the README bucket table and the
+  theory vignette, which now reads the weights from the package instead of
+  restating them. `gnaf_app()` also seeds its weight and fallback-threshold inputs
+  from the package defaults, so the app no longer starts on the superseded
+  20/15/40/10/10/5 weights (which silently bypassed the match cache).
 
 ## Misc
 
