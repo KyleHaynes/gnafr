@@ -39,13 +39,59 @@
                   "SQ", "TRK")
 )
 
-# Leading flat words and their short forms.
-.EXACT_FLAT_ABBREV <- c(UNIT = "U", APARTMENT = "APT", SUITE = "STE")
+# Leading flat words and the short forms worth indexing for each. Both the
+# human abbreviation and GNAF's own FLAT_TYPE_CODE appear here where they
+# differ (SUITE is written STE but coded SE), because a label can carry either
+# depending on when the database was loaded - see flat_stage below.
+.EXACT_FLAT_ABBREV <- c(UNIT = "U", APARTMENT = "APT", SUITE = "STE", SUITE = "SE")
+
+# The canonical words a leading "<word> <n> <n>" is also written as "<n>/<n>".
+.EXACT_SLASH_WORDS <- c("UNIT", "APARTMENT", "FLAT")
 
 .exact_street_abbreviations <- function() {
   map <- .get_street_type_map()
   same <- unname(map[.EXACT_STREET_ABBREV$abbr]) == .EXACT_STREET_ABBREV$street_type
   data.table::copy(.EXACT_STREET_ABBREV[which(same)])
+}
+
+# Every leading-word rewrite the index should generate, as from -> to pairs in
+# both directions, keeping only those the parser's own dictionaries agree on.
+#
+# A pair is kept only when `from` and `to` resolve to the same canonical word
+# under .get_flat_type_map() / .get_level_type_map(), so a generated key can
+# never name a different kind of sub-address than the label it came from. This
+# is the same self-check .exact_street_abbreviations() applies to street types.
+.exact_leading_word_pairs <- function() {
+  ft <- .get_flat_type_map()
+  lt <- .get_level_type_map()
+  pairs <- data.table::rbindlist(list(
+    # word -> short form, and the reverse, for dwelling designators
+    data.table::data.table(from = names(.EXACT_FLAT_ABBREV),
+                           to   = unname(.EXACT_FLAT_ABBREV), map = "flat"),
+    data.table::data.table(from = unname(.EXACT_FLAT_ABBREV),
+                           to   = names(.EXACT_FLAT_ABBREV), map = "flat"),
+    # GNAF's level codes are overwhelmingly "L"; index both directions so a
+    # label holding either form is reachable from the word people type.
+    data.table::data.table(from = c("LEVEL", "L", "LEVEL", "FL"),
+                           to   = c("L", "LEVEL", "FL", "LEVEL"), map = "level")
+  ))
+  canon <- function(x, m) {
+    out <- unname(m[x])
+    data.table::fifelse(is.na(out), NA_character_, out)
+  }
+  from_c <- data.table::fifelse(pairs$map == "flat",
+                                canon(pairs$from, ft), canon(pairs$from, lt))
+  to_c <- data.table::fifelse(pairs$map == "flat",
+                              canon(pairs$to, ft), canon(pairs$to, lt))
+  keep <- !is.na(from_c) & !is.na(to_c) & from_c == to_c & pairs$from != pairs$to
+  unique(pairs[which(keep), c("from", "to")])
+}
+
+.exact_slash_words <- function() {
+  ft <- .get_flat_type_map()
+  # Only words the parser itself recognises, so the slash key cannot describe
+  # something the parser would read as a different designator.
+  .EXACT_SLASH_WORDS[.EXACT_SLASH_WORDS %in% names(ft)]
 }
 
 #' Rebuild the exact-label lookup index
@@ -79,14 +125,16 @@
 gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
   if (!is.logical(variants) || length(variants) != 1L || is.na(variants))
     stop("'variants' must be TRUE or FALSE", call. = FALSE)
+  .in_transaction(con, .rebuild_exact_index(con, variants))
+}
 
+.rebuild_exact_index <- function(con, variants = TRUE) {
   abbr <- .exact_street_abbreviations()
   duckdb::duckdb_register(con, "__gnafr_ix_abbr__", abbr, overwrite = TRUE)
   on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_ix_abbr__"), silent = TRUE),
           add = TRUE)
 
   key <- .exact_key_sql
-  flat_words <- names(.EXACT_FLAT_ABBREV)
 
   # Each stage adds forms to the ones before it; `kind` is a bit set recording
   # which variations were applied (0 = the label itself), so that a genuine
@@ -101,16 +149,30 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
     JOIN __gnafr_ix_abbr__ a ON a.street_type = p.street_type
     WHERE p.pos > 0 AND substr(p.k0, p.pos + length(p.anchor), 1) IN ('', ' ')") else ""
 
+  # Leading dwelling/level words, in both directions.
+  #
+  # Labels built by this version of the loader open with the canonical word
+  # (UNIT, APARTMENT, LEVEL ...), so the word -> short form direction is what a
+  # user typing "U 5" needs. But a database loaded before that fix has GNAF's
+  # own code in the label instead (APT, SE, L, ...), so the code -> word
+  # direction is what makes those labels reachable from the full word people
+  # actually write. Generating both keeps either vintage of database working
+  # without a reload, and a pair that collides is dropped as ambiguous anyway.
   flat_stage <- if (variants) {
-    words <- vapply(flat_words, function(w) sprintf("
+    rename <- function(from, to) sprintf("
     UNION ALL
     SELECT pid, '%s ' || substr(k, %d), st, pc, kind + 2
     FROM streets WHERE starts_with(k, '%s ')",
-      .EXACT_FLAT_ABBREV[[w]], nchar(w) + 2L, w), character(1L))
-    paste0(paste(words, collapse = ""), "
+      to, nchar(from) + 2L, from)
+    pairs <- .exact_leading_word_pairs()
+    forms <- vapply(seq_len(nrow(pairs)),
+                    function(i) rename(pairs$from[i], pairs$to[i]), character(1L))
+    # The slash notation people use for a unit in a block ("5/12 Main St").
+    slash <- vapply(.exact_slash_words(), function(w) sprintf("
     UNION ALL
-    SELECT pid, regexp_replace(k, '^UNIT ([0-9A-Z]+) ([0-9])', '\\1/\\2'), st, pc, kind + 2
-    FROM streets WHERE regexp_matches(k, '^UNIT [0-9A-Z]+ [0-9]')")
+    SELECT pid, regexp_replace(k, '^%s ([0-9A-Z]+) ([0-9])', '\\1/\\2'), st, pc, kind + 2
+    FROM streets WHERE regexp_matches(k, '^%s [0-9A-Z]+ [0-9]')", w, w), character(1L))
+    paste0(paste(forms, collapse = ""), paste(slash, collapse = ""))
   } else ""
 
   state_stage <- if (variants) "
@@ -128,8 +190,17 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
       WHERE alias_type IS NULL AND address_label IS NOT NULL
     ),
     located AS (
+      -- The street phrase has to be found at its LAST occurrence: a building
+      -- name is prepended to the label verbatim, so \"MAIN STREET CENTRE 5 MAIN
+      -- STREET ...\" would otherwise have the abbreviation applied to the
+      -- building name and never to the street. reverse() turns \"find the last\"
+      -- into \"find the first\", which instr() can do.
       SELECT *, ' ' || nm || ' ' || street_type AS anchor,
-             instr(k0, ' ' || nm || ' ' || street_type) AS pos
+             CASE WHEN instr(k0, ' ' || nm || ' ' || street_type) = 0 THEN 0
+                  ELSE length(k0)
+                       - instr(reverse(k0), reverse(' ' || nm || ' ' || street_type))
+                       - length(' ' || nm || ' ' || street_type) + 2
+             END AS pos
       FROM src
     ),
     streets AS (
@@ -143,15 +214,29 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
         SELECT pid, k, st, pc, kind FROM flats %s
       ) WHERE k IS NOT NULL AND k <> ''
     ),
-    best AS (SELECT k, min(kind) AS kind FROM forms GROUP BY k)
+    -- Ambiguity is judged across EVERY form of a key, not just the strongest
+    -- one. Checking only within the lowest `kind` would let one address's real
+    -- label silently outrank a different address's abbreviated form of the
+    -- same text, which is exactly the wrong-address case this index promises
+    -- cannot happen. A key naming two addresses by any route is dropped, and
+    -- the surviving keys still report their strongest form.
+    unambiguous AS (
+      SELECT k FROM forms GROUP BY k HAVING count(DISTINCT pid) = 1
+    ),
+    best AS (
+      SELECT f.k, min(f.kind) AS kind
+      FROM forms f JOIN unambiguous u ON u.k = f.k
+      GROUP BY f.k
+    )
     SELECT f.k AS lookup_key, min(f.pid) AS address_detail_pid,
            CAST(f.kind AS UTINYINT) AS kind
     FROM forms f JOIN best b ON b.k = f.k AND b.kind = f.kind
     GROUP BY f.k, f.kind
-    HAVING count(DISTINCT f.pid) = 1
     ORDER BY f.k",
     key("address_label"), key("street_name"), street_stage, flat_stage, state_stage)
 
+  # The index and the meta row that vouches for it must land together: a meta
+  # row describing an index that was never written would be trusted.
   DBI::dbExecute(con, sql)
   DBI::dbExecute(con, sprintf("
     CREATE OR REPLACE TABLE gnaf_exact_index_meta AS
@@ -159,6 +244,10 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
            (SELECT count(*) FROM gnaf_exact_index) AS n_keys,
            %s AS variants, %d AS version, now() AS built_at",
     if (variants) "TRUE" else "FALSE", .EXACT_INDEX_VERSION))
+
+  # Every other derived table is analyzed by the loaders; this one was missed,
+  # leaving the planner to guess at the join that drives the fast path.
+  DBI::dbExecute(con, "ANALYZE gnaf_exact_index")
   n <- DBI::dbGetQuery(con, "SELECT count(*) AS n FROM gnaf_exact_index")$n
   invisible(n)
 }
@@ -177,6 +266,20 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
   n <- DBI::dbGetQuery(con,
     "SELECT count(*) AS n FROM gnaf_addresses WHERE alias_type IS NULL")$n
   if (!identical(as.numeric(n), as.numeric(meta$n_principal))) return(NULL)
+  list(variants = isTRUE(meta$variants))
+}
+
+# As above but without the staleness checks: "is there an index here at all,
+# and how was it built?". Used by the mutators that have to rebuild one they
+# have just invalidated, where whether it is currently trustworthy is beside
+# the point - they need to preserve the caller's original `variants` choice.
+.exact_index_state_any <- function(con) {
+  if (!DBI::dbExistsTable(con, "gnaf_exact_index") ||
+      !DBI::dbExistsTable(con, "gnaf_exact_index_meta")) return(NULL)
+  meta <- tryCatch(
+    DBI::dbGetQuery(con, "SELECT variants FROM gnaf_exact_index_meta"),
+    error = function(e) NULL)
+  if (is.null(meta) || nrow(meta) != 1L) return(NULL)
   list(variants = isTRUE(meta$variants))
 }
 

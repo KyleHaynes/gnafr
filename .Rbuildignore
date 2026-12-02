@@ -8,8 +8,11 @@
 ^reports$
 ^gnafr\.Rcheck$
 ^gnafr_[^/]+\.tar\.gz$
-^.*\.rds$
+^simulated_inputs\.rds$
 ^gnafr\.code-workspace$
 ^_todo\.md$
 ^Adding PLI\.md$
 ^PLI\.xml$
+^vscode-R$
+^\.slide-check$
+^simple_benchmark\.R$

@@ -23,13 +23,62 @@
   .gnafr_env$ft_map
 }
 
-.street_type_case_sql <- function(col_expr) {
-  m <- .get_street_type_map()
+# Build a SQL CASE that maps an abbreviation column to its canonical word
+# using one of the shared inst/extdata dictionaries. Literals are escaped so a
+# future dictionary edit containing an apostrophe cannot break the generated
+# SQL (no current value contains one).
+.type_case_sql <- function(col_expr, m) {
+  q <- function(x) gsub("'", "''", x, fixed = TRUE)
   when_clauses <- paste(
-    sprintf("WHEN '%s' THEN '%s'", names(m), m),
+    sprintf("WHEN '%s' THEN '%s'", q(names(m)), q(unname(m))),
     collapse = " "
   )
   sprintf("CASE %s %s ELSE %s END", col_expr, when_clauses, col_expr)
+}
+
+.street_type_case_sql <- function(col_expr) {
+  .type_case_sql(col_expr, .get_street_type_map())
+}
+
+# GNAF stores FLAT_TYPE_CODE / LEVEL_TYPE_CODE as its own short codes (APT,
+# SE, HSE, L, LG, ...) while address_parse() emits the full English word. Both
+# sides of a label comparison have to speak the same vocabulary, so labels are
+# built from the canonical word - the same thing .street_type_case_sql() does
+# for street types. Reuses the parser's own dictionaries so they cannot drift.
+.flat_type_case_sql <- function(col_expr) {
+  .type_case_sql(col_expr, .get_flat_type_map())
+}
+
+.level_type_case_sql <- function(col_expr) {
+  .type_case_sql(col_expr, .get_level_type_map())
+}
+
+# Tables gnafr maintains for its own use: derived lookup indexes and the match
+# cache, as opposed to the address tables a user loads and queries.
+.GNAFR_INTERNAL_TABLES <- c(
+  "gnaf_locality_index", "gnaf_street_type_index",
+  "gnaf_exact_index", "gnaf_exact_index_meta",
+  "gnaf_match_cache", "gnaf_geographies"
+)
+
+# Run `expr` as one committed unit of work, rolling back if it raises.
+#
+# DuckDB has no nested transactions, and a BEGIN issued inside one does not
+# merely fail - it aborts the transaction already in progress, so every
+# following statement errors with "Current transaction is aborted". There is
+# therefore no way to open a transaction defensively and no portable predicate
+# for "am I already in one?". Each operation that needs a transaction is
+# instead split in two: an internal worker that assumes a caller-managed
+# transaction, and an exported wrapper that calls it through this function.
+# A caller that already holds a transaction uses the worker.
+.in_transaction <- function(con, expr) {
+  DBI::dbBegin(con)
+  committed <- FALSE
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
+  out <- force(expr)
+  DBI::dbCommit(con)
+  committed <- TRUE
+  invisible(out)
 }
 
 .build_street_type_regex <- function(st_map) {

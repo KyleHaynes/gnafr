@@ -60,6 +60,10 @@
     "App & simulation" = list(
         gnaf_app               = "launch interactive matching app",
         address_perturb_sample = "sample + perturb test addresses"
+    ),
+    "Viewing data" = list(
+        View  = "view data in the session's viewer",
+        View2 = "as View, without envir"
     )
 )
 
@@ -76,8 +80,11 @@
 
 .tree_glyphs <- function(utf8) {
     if (utf8) {
-        c(tee = "├─ ", last = "└─ ",
-          pipe = "│  ", blank = "   ")
+        # Written as \u escapes so the file stays pure ASCII: R CMD check warns
+        # about non-ASCII bytes in R code, and the literal glyphs are also at
+        # the mercy of whatever encoding the file is read with.
+        c(tee = "\u251c\u2500 ", last = "\u2514\u2500 ",
+          pipe = "\u2502  ", blank = "   ")
     } else {
         c(tee = "+- ", last = "\\- ", pipe = "|  ", blank = "   ")
     }
@@ -139,18 +146,25 @@
     )
 }
 
-# The same index as nested markdown bullets, for the ?gnafr help page.
+# The same index as a nested list for the ?gnafr help page.
+#
+# Emitted as Rd markup rather than markdown: the package has no
+# `Roxygen: list(markdown = TRUE)` in DESCRIPTION, so markdown is copied into
+# the .Rd verbatim and ?gnafr showed literal asterisks, backticks and square
+# brackets instead of a cross-linked index. Writing Rd directly keeps this
+# working whether or not markdown is switched on later.
 .index_markdown <- function(node = .function_index, depth = 0L) {
-    indent <- strrep("  ", depth)
-    unlist(lapply(seq_along(node), function(i) {
+    out <- unlist(lapply(seq_along(node), function(i) {
+        nm <- names(node)[i]
         if (is.list(node[[i]])) {
-            label <- if (depth == 0L) "**%s**" else "*%s*"
-            c(sprintf(paste0("%s* ", label), indent, names(node)[i]),
+            heading <- if (depth == 0L) "\\strong{%s}" else "\\emph{%s}"
+            c(sprintf(paste0("\\item ", heading), nm),
               .index_markdown(node[[i]], depth + 1L))
         } else {
-            sprintf("%s* [%s()] - %s", indent, names(node)[i], node[[i]])
+            sprintf("\\item \\code{\\link[=%s]{%s()}} - %s", nm, nm, node[[i]])
         }
     }), use.names = FALSE)
+    c("\\itemize{", out, "}")
 }
 
 # Roxygen lines for the "Function index" section of ?gnafr, inserted by

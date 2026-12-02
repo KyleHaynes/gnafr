@@ -128,3 +128,37 @@ test_that("gnaf_init backfills the street-type index for pre-existing null-type 
   expect_equal(idx$effective_name, "THE POINT")
   expect_equal(idx$effective_type, "CIRCUIT")
 })
+
+test_that("gnaf_init adds a source column missing from an older table", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # A table as it stood before `source` existed. gnaf_load_pli() tells the user
+  # to run gnaf_init() to migrate it, so gnaf_init() has to actually add it -
+  # it was in the CREATE TABLE but missing from the migration list, so an
+  # existing table never gained it and the advice could not be followed.
+  DBI::dbExecute(con, "CREATE TABLE gnaf_addresses (
+    address_detail_pid VARCHAR PRIMARY KEY, address_label VARCHAR,
+    street_name VARCHAR, street_type VARCHAR, locality_name VARCHAR,
+    state VARCHAR, postcode INTEGER, number_first INTEGER)")
+  expect_false("source" %in% DBI::dbListFields(con, "gnaf_addresses"))
+  gnaf_init(con)
+  expect_true("source" %in% DBI::dbListFields(con, "gnaf_addresses"))
+})
+
+test_that("sample_gnaf returns address rows, not gnafr's own bookkeeping", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(data.table::data.table(
+    address_detail_pid = c("S1", "S2"),
+    address_label = c("1 A STREET, X QLD 4000", "2 A STREET, X QLD 4000"),
+    number_first = 1:2, street_name = "A", street_type = "STREET",
+    locality_name = "X", state = "QLD", postcode = 4000L, source = "gnaf")))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_exact_index(con)
+
+  out <- sample_gnaf(con, n = 2L)
+  expect_true(is.list(out))
+  expect_setequal(names(out), c("gnaf_addresses", "custom_addresses"))
+  expect_equal(nrow(out$gnaf_addresses), 2L)
+})

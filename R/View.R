@@ -1,11 +1,18 @@
+# Is there nothing to show? length() is the COLUMN count for a data frame, so
+# it cannot answer this on its own: a query that returned no rows still has its
+# columns. Anything with a dim() is judged on its rows, everything else on its
+# length.
+.view_is_empty <- function(x) {
+    if (is.null(x)) return(TRUE)
+    d <- dim(x)
+    if (!is.null(d)) return(any(d == 0L))
+    length(x) == 0L
+}
+
 #' @name View
-
 #' @title Invoke a Data Viewer
-
 #' @description Invoke a spreadsheet-style data viewer on a matrix-like R object.
-
 #' @param x An \R object which can be coerced to a data frame.
-
 #' @param envir Optional. Where to take the \code{View()} function from, given as a name or a
 #'        position on the search path (e.g. \code{"package:utils"} or \code{2}), as accepted by
 #'        \code{\link[base]{as.environment}} (an environment object is also accepted). Note this
@@ -14,15 +21,18 @@
 #'        it to bypass a viewer attached higher up the search path. If no \code{View()} is found
 #'        there, the native \R data grid is used. More than one reference may be supplied, in
 #'        which case they are tried in order.
-
-#' @inheritParams utils::View
-
+#' @param title Optional. Title for the viewer window. Unlike
+#'        \code{\link[utils]{View}}, which prefixes the name of \code{x} with
+#'        \dQuote{Data:}, this defaults to the expression passed to \code{x} on its
+#'        own.
 #' @details A wrapper around \code{\link[utils]{View}} that allows the user to suppress the data
 #'          viewer using \code{options(suppress = TRUE)}. Intended for use when re-running unchanged
 #'          code. For more detail on the original function see \code{\link[utils]{View}}.\cr
 #'          \cr
-#'          The default behaviour of \code{\link[utils]{View}} is slightly changed for Rgui users to
-#'          return a message when \code{x} is empty, rather than throw an error.\cr
+#'          The default behaviour of \code{\link[utils]{View}} is slightly changed to return a
+#'          message when \code{x} is empty, rather than throw an error. An object with no rows
+#'          counts as empty, so viewing a query that returned nothing says so instead of
+#'          failing.\cr
 #'          \cr
 #'          If using the VSCode IDE and have the R extension installed, it will default to the
 #'          integrated Viewer: the first \code{View()} found on the search path other than this
@@ -41,12 +51,9 @@
 #'          \cr
 #'          \code{\link{View2}} is the same function without the \code{envir} argument, for when
 #'          the search path walk is all that is wanted.
-
 #' @author Kyle Haynes, \email{kyle.haynes@@treasury.qld.gov.au} &
 #'         Jonathon Istria, \email{jonathon.istria@@treasury.qld.gov.au}.
-
 #' @seealso \code{\link[utils]{View}}, \code{\link{View2}}.
-
 #' @examples
 #' \dontrun{
 #' # Use whichever viewer the session provides (VS Code, RStudio, Rgui).
@@ -61,7 +68,6 @@
 #' View(mtcars)
 #' options(suppress = FALSE)
 #' }
-
 #' @export
 View <- function(x, title, envir = NULL) {
     # Suppress the data viewer when required and return an informative message.
@@ -74,7 +80,11 @@ View <- function(x, title, envir = NULL) {
     x_unevaluated <- deparse1(substitute(x))
 
     # Return a message if `x` is empty.
-    if (length(x) == 0L) {
+    # length() counts COLUMNS for a data frame, so a result with columns but no
+    # rows - the single likeliest thing to be viewed after a query returns
+    # nothing - fell through to the viewer and, on the native Rgui path, raised
+    # "invalid 'x' argument": the very error this message replaces.
+    if (.view_is_empty(x)) {
         cli::cli_inform("{.arg {x_unevaluated}} is empty")
         return(invisible(NULL))
     }
@@ -138,7 +148,11 @@ View2 <- function(x, title) {
     x_unevaluated <- deparse1(substitute(x))
 
     # Return a message if `x` is empty.
-    if (length(x) == 0L) {
+    # length() counts COLUMNS for a data frame, so a result with columns but no
+    # rows - the single likeliest thing to be viewed after a query returns
+    # nothing - fell through to the viewer and, on the native Rgui path, raised
+    # "invalid 'x' argument": the very error this message replaces.
+    if (.view_is_empty(x)) {
         cli::cli_inform("{.arg {x_unevaluated}} is empty")
         return(invisible(NULL))
     }

@@ -678,3 +678,73 @@ test_that("the deprecated gnaf_match(con, addresses) order still works", {
   expect_true(out$matched)
   expect_identical(out$address_detail_pid, "A2")
 })
+
+test_that("a blank-street_type street is found when GNAF has no such number", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  # GNAF leaves the type word inside street_name on these rows, so the
+  # backfill index splits them into THE POINT + CIRCUIT for scoring. The
+  # retrieval joins have to compare against that split too: joining on the raw
+  # street_name tests "THE POINT CIRCUIT" against parsed "THE POINT", which can
+  # never be equal, leaving the street unreachable by the street-name paths.
+  rows <- data.table(
+    address_detail_pid = c("CIRCUIT_8807", "OTHER_15"),
+    address_label = c("8807 THE POINT CIRCUIT, HOPE ISLAND QLD 4212",
+                      "15 BOTANICA DRIVE, HOPE ISLAND QLD 4212"),
+    number_first = c(8807L, 15L),
+    street_name = c("THE POINT CIRCUIT", "BOTANICA"),
+    street_type = c(NA_character_, "DRIVE"),
+    locality_name = "HOPE ISLAND",
+    state = "QLD",
+    postcode = 4212L
+  )
+  suppressMessages(gnaf_add(con, rows))
+
+  # Number 15 is not on The Point Circuit in this database, so only the
+  # street-number-relaxed path can answer it. It must still name that street
+  # rather than the unrelated address that happens to be at number 15.
+  out <- gnaf_match("15 The Point Circuit, Hope Island QLD 4212", con,
+                    cache = FALSE, verbose = FALSE)
+  expect_identical(out$address_detail_pid, "CIRCUIT_8807")
+  # The backfilled split is used for retrieval and scoring only: the row is
+  # reported with the components GNAF actually stores, as documented on
+  # gnaf_rebuild_street_type_index().
+  expect_identical(out$street_name, "THE POINT CIRCUIT")
+  expect_true(is.na(out$street_type))
+  # The street name agreed exactly once compared like with like, so this is a
+  # real match rather than a weak fuzzy one.
+  expect_gt(out$score_street_name, 0L)
+})
+
+test_that("a custom address is still matched when an exact-label index exists", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(data.table(
+    address_detail_pid = "G1",
+    address_label = "5 MAIN STREET, KEPERRA QLD 4054",
+    number_first = 5L, street_name = "MAIN", street_type = "STREET",
+    locality_name = "KEPERRA", state = "QLD", postcode = 4054L,
+    source = "gnaf")))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_exact_index(con)
+
+  # No address_label, which gnaf_add() allows - so nothing about this row can
+  # be compared against the index's keys.
+  suppressMessages(gnaf_add(con, data.table(
+    address_detail_pid = "C1", number_first = 5L, street_name = "MAIN",
+    street_type = "STREET", locality_name = "KEPERRA", state = "QLD",
+    postcode = 4054L)))
+
+  # Answering from the index would hand back G1 at a perfect score and retire
+  # the input, so the custom row would never be retrieved by any later path.
+  out <- gnaf_match("5 MAIN STREET, KEPERRA QLD 4054", con,
+                    max_results = 2L, cache = FALSE, verbose = FALSE)
+  expect_true("C1" %in% out$address_detail_pid)
+
+  # Excluding custom addresses puts the fast path back in play.
+  out_gnaf <- gnaf_match("5 MAIN STREET, KEPERRA QLD 4054", con,
+                         include_custom = FALSE, cache = FALSE, verbose = FALSE)
+  expect_identical(out_gnaf$address_detail_pid, "G1")
+})

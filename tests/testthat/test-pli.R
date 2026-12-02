@@ -166,7 +166,10 @@ test_that("labels and components are wrangled as G-NAF's are", {
   # U is UNIT; a lettered unit number and a unit suffix are both kept
   expect_identical(get("1006")$address_label, "UNIT 2C 9 NEWTON STREET, KEPERRA QLD 4054")
   expect_identical(get("1006")[, .(flat_type, flat_number)], data.table::data.table(flat_type = "UNIT", flat_number = "2C"))
-  expect_identical(get("1007")$address_label, "APT 3B 9 NEWTON STREET, KEPERRA QLD 4054")
+  # Every dwelling designator reaches the label as its canonical word, so APT
+  # reads APARTMENT just as U reads UNIT above.
+  expect_identical(get("1007")$address_label,
+                   "APARTMENT 3B 9 NEWTON STREET, KEPERRA QLD 4054")
   expect_identical(get("1007")$flat_number, "3B")
   # a lot is used only when there is no street number
   expect_identical(get("1008")$address_label, "LOT 24 RURAL ROAD, KEPERRA QLD 4054")

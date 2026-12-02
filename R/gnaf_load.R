@@ -115,12 +115,12 @@ gnaf_load <- function(con, path, overwrite = FALSE,
   n <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM gnaf_addresses")$n
   message("Total GNAF addresses in database: ", format(n, big.mark = ","))
   message("Rebuilding locality index ...")
-  gnaf_rebuild_locality_index(con)
+  .rebuild_locality_index(con)
   message("Rebuilding street-type index ...")
-  gnaf_rebuild_street_type_index(con)
+  .rebuild_street_type_index(con)
   if (exact_index) {
     message("Rebuilding exact-label index ...")
-    gnaf_rebuild_exact_index(con)
+    .rebuild_exact_index(con)
   }
   DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   DBI::dbExecute(con, "ANALYZE gnaf_locality_index")

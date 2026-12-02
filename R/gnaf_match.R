@@ -150,12 +150,21 @@
 #'   are ignored when \code{normalize = FALSE}. For an input answered this way
 #'   \code{input_standardised} is the matched GNAF label, the parsed \code{in_*}
 #'   columns describe the matched address (normalised as the parser would), and a
-#'   lot-only label is reported as \code{exact_components}. The index is ignored
-#'   if \code{gnaf_addresses} has changed since it was built, so a stale index can
-#'   never name the wrong address; rebuild it with
-#'   \code{\link{gnaf_rebuild_exact_index}} after modifying the table yourself.
-#'   Inputs answered by the index are not written to the match cache, since they
-#'   never consult it.
+#'   lot-only label is reported as \code{exact_components}. A label-shaped key
+#'   that two addresses can claim - by either one's own label or a written
+#'   variant of it - names neither, and is resolved by the full matcher instead.
+#'   The index is skipped entirely when the database holds custom addresses and
+#'   \code{include_custom = TRUE}: only \code{gnaf_addresses} is indexed, so a
+#'   competing custom record cannot be seen from the index, and answering from
+#'   it would hide that record. Pass \code{include_custom = FALSE} to use the
+#'   index against G-NAF alone.
+#'
+#'   The index is also ignored if the number of principal rows in
+#'   \code{gnaf_addresses} has changed since it was built. That guard does not
+#'   catch an edit that leaves the row count unchanged, so rebuild the index
+#'   with \code{\link{gnaf_rebuild_exact_index}} after modifying the table
+#'   yourself. Inputs answered by the index are not written to the match cache,
+#'   since they never consult it.
 #'
 #'   Street directions qualify the street-type score: agreement keeps full
 #'   credit, a missing direction halves it, and conflicting directions score
@@ -359,8 +368,20 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # or scoring - the index names the address directly. Only one result per
   # input is ever complete this way, and only principal rows are indexed, so
   # the path is used just when neither can change the answer.
+  #
+  # Custom addresses disable it outright. Only gnaf_addresses is indexed, and a
+  # custom address competing for the same address cannot be detected from the
+  # index: address_label is optional in gnaf_add(), so a custom row often has
+  # none to compare, and even when it has one it has to agree character for
+  # character while the real matcher ranks on components. Answering from the
+  # index would then return the GNAF row at a perfect score and retire the
+  # input, so the custom address would never be retrieved by any later path -
+  # contradicting gnaf_add()'s promise that custom records are included in
+  # every gnaf_match() call. Correctness outranks the speed-up, and the
+  # overwhelmingly common case (no custom addresses) is unaffected.
   # ------------------------------------------------------------------
-  index_usable <- max_results == 1L && (is.null(alias_types) || anyNA(alias_types))
+  index_usable <- max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
+    !(include_custom && .table_has_rows(con, "custom_addresses"))
   index_state <- if (index_usable) .exact_index_state(con) else NULL
   fast <- NULL
   fast_elapsed <- 0
@@ -472,18 +493,17 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # Fires when input_raw (uppercased) equals a GNAF address_label exactly.
   # Ideal for re-processing previously matched/standardised output.
   # ------------------------------------------------------------------
+  # This used to be gated on at least 5% of the RAW inputs already equalling
+  # their standardised form - that is, on them already being verbatim GNAF
+  # labels. But the path deliberately keys on input_standardised precisely so
+  # that abbreviated input ("12 Smith St") still reaches the label it belongs
+  # to, and such a batch scores 0% on that test. The gate therefore turned the
+  # path off for exactly the input it was built to catch. The lookup is one
+  # query over the distinct keys, so it is cheap enough to always attempt.
   exact_timer <- proc.time()[["elapsed"]]
-  raw_is_standard <- toupper(trimws(.repair_address_encoding(slow_parsed$input_raw))) ==
-    slow_parsed$input_standardised
-  use_exact_label_path <- nrow(slow_parsed) <= 100L ||
-    mean(raw_is_standard, na.rm = TRUE) >= 0.05
-  exact_path <- if (isTRUE(use_exact_label_path)) {
-    .exact_label_match(
-      con, slow_parsed, include_custom, alias_types, weights, min_score
-    )
-  } else {
-    NULL
-  }
+  exact_path <- .exact_label_match(
+    con, slow_parsed, include_custom, alias_types, weights, min_score
+  )
   verbose_stats$exact_elapsed <- proc.time()[["elapsed"]] - exact_timer
   if (!is.null(exact_path) && nrow(exact_path) > 0L) {
     results[["exact"]] <- exact_path
@@ -717,9 +737,13 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # nothing and the existing result stands.
   # ------------------------------------------------------------------
   if (isTRUE(street_number_fallback)) {
+    # "identity" belongs here too. Without it, an input that only the
+    # exact-component/postcode-correction search answered has no row in
+    # best_overall, counts as unmatched, and triggers a full street-name
+    # search whose result the identity ranking then discards anyway.
     combined_so_far <- rbindlist(
       Filter(function(r) !is.null(r) && nrow(r) > 0L,
-             results[c("postcode", "no_postcode", "locality")]),
+             results[c("identity", "postcode", "no_postcode", "locality")]),
       fill = TRUE, use.names = TRUE
     )
     best_overall <- if (nrow(combined_so_far) > 0L) {
@@ -995,7 +1019,10 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
 # Core query runner shared by all paths.
 # inputs_tbl  : name of a duckdb_register'd virtual table of parsed inputs
 # gnaf_tbl    : "gnaf_addresses" or "custom_addresses"
-# join_clause : SQL ON expression (uses aliases i = inputs, g = gnaf)
+# join_clause : SQL ON expression (uses aliases i = inputs, g = gnaf).
+#               Write {eff_street_name} rather than g.street_name to match on
+#               the street name - it expands to the backfilled name for rows
+#               whose street_type is blank. See the substitution below.
 # pre_filter  : additional WHERE predicates (coarse, no JW)
 #
 # Design notes:
@@ -1047,6 +1074,14 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   } else ""
   eff_name_expr <- if (has_sti) "COALESCE(sti.effective_name, g.street_name)" else "g.street_name"
   eff_type_expr <- if (has_sti) "COALESCE(sti.effective_type, g.street_type)" else "g.street_type"
+  # A join_clause that matches on the street name must compare against the
+  # backfilled name, not the raw column: a blank-street_type row keeps its type
+  # word inside street_name ("THE POINT CIRCUIT"), so an equi-join on the raw
+  # value can never meet parsed input ("THE POINT" + "CIRCUIT") and the row is
+  # unreachable by the very paths meant to find it. Callers write the
+  # placeholder below; the sti join is emitted BEFORE the inputs join so the ON
+  # clause can see it.
+  join_clause <- gsub("{eff_street_name}", eff_name_expr, join_clause, fixed = TRUE)
   raw_projection <- sprintf("SELECT
     g.address_detail_pid, g.address_label,
     g.postcode, g.locality_name, g.state, g.building_name,
@@ -1068,10 +1103,11 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   candidate_sql <- if (split_number) {
     branch <- function(predicate) sprintf(
       "%s
-       FROM %s g JOIN %s i ON (%s) AND (%s)
+       FROM %s g
        %s
+       JOIN %s i ON (%s) AND (%s)
        WHERE %s",
-      raw_projection, gnaf_tbl, inputs_tbl, join_clause, predicate, sti_join, pre_filter
+      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, predicate, pre_filter
     )
     paste(c(
       branch(paste(
@@ -1111,10 +1147,11 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   } else {
     sprintf(
       "%s
-       FROM %s g JOIN %s i ON %s
+       FROM %s g
        %s
+       JOIN %s i ON %s
        WHERE %s",
-      raw_projection, gnaf_tbl, inputs_tbl, join_clause, sti_join, pre_filter
+      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, pre_filter
     )
   }
 
@@ -1253,7 +1290,7 @@ WHERE r.match_rank <= %d
   )
   join_on <- paste(
     "g.postcode = i.in_postcode",
-    "AND g.street_name = i.in_street_name"
+    "AND {eff_street_name} = i.in_street_name"
   )
   out <- .run_duckdb_score_query(
     con, "__gnafr_exact_component_inputs__", "gnaf_addresses",
@@ -1378,6 +1415,11 @@ WHERE r.match_rank <= %d
 # database access, so it can't be complete, and its "search one word further
 # left" strategy still fails when *both* words of a two-word suburb collide
 # with the vocabulary, e.g. "River Heights" - RIVER is also a street type).
+# The shape that reaches here is the suburb standing alone after the number,
+# as in "12 RIVER HEIGHTS QLD 4059" (street RIVER, type HEIGHTS, locality NA).
+# An input that also carries a real street name, such as "190 MUSGRAVE RIVER
+# HEIGHTS QLD 4059", parses to locality "HEIGHTS" instead and so is not
+# recovered here - it is left to the locality fallback's fuzzy suburb search.
 #
 # Targets only the unambiguous signature of this failure: in_locality is NA
 # but there's leftover street text and a parsed postcode. Reconstructs the
@@ -1650,7 +1692,7 @@ WHERE r.match_rank <= %d
   if (nrow(has_pc) > 0L) {
     duckdb::duckdb_register(con, "__gnafr_snr_pc__", has_pc, overwrite = TRUE)
     on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_snr_pc__"), silent = TRUE))
-    join_on <- "g.postcode = i.in_postcode AND g.street_name = i.in_street_name"
+    join_on <- "g.postcode = i.in_postcode AND {eff_street_name} = i.in_street_name"
     pc_res <- .run_duckdb_score_query(
       con, "__gnafr_snr_pc__", "gnaf_addresses",
       join_on, pre_filter, weights, max_results, min_score, verbose,
@@ -1670,7 +1712,7 @@ WHERE r.match_rank <= %d
   if (nrow(no_pc) > 0L) {
     duckdb::duckdb_register(con, "__gnafr_snr_st__", no_pc, overwrite = TRUE)
     on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_snr_st__"), silent = TRUE), add = TRUE)
-    join_on <- "g.state = i.in_state AND g.street_name = i.in_street_name"
+    join_on <- "g.state = i.in_state AND {eff_street_name} = i.in_street_name"
     st_res <- .run_duckdb_score_query(
       con, "__gnafr_snr_st__", "gnaf_addresses",
       join_on, pre_filter, weights, max_results, min_score, verbose,

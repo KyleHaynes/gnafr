@@ -3,3 +3,10 @@
 *.rds
 simulated_inputs.rds
 /scratch/
+# Local VS Code R extension checkout (was tracked as a submodule gitlink
+# with no .gitmodules, which broke fresh clones on every platform).
+vscode-R/
+
+# Built package tarballs and check output
+gnafr_*.tar.gz
+gnafr.Rcheck/

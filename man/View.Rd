@@ -9,8 +9,10 @@ View(x, title, envir = NULL)
 \arguments{
 \item{x}{An \R object which can be coerced to a data frame.}
 
-\item{title}{title for viewer window.  Defaults to name of \code{x}
-    prefixed by \code{Data:}.}
+\item{title}{Optional. Title for the viewer window. Unlike
+\code{\link[utils]{View}}, which prefixes the name of \code{x} with
+\dQuote{Data:}, this defaults to the expression passed to \code{x} on its
+own.}
 
 \item{envir}{Optional. Where to take the \code{View()} function from, given as a name or a
 position on the search path (e.g. \code{"package:utils"} or \code{2}), as accepted by
@@ -29,8 +31,10 @@ A wrapper around \code{\link[utils]{View}} that allows the user to suppress the 
          viewer using \code{options(suppress = TRUE)}. Intended for use when re-running unchanged
          code. For more detail on the original function see \code{\link[utils]{View}}.\cr
          \cr
-         The default behaviour of \code{\link[utils]{View}} is slightly changed for Rgui users to
-         return a message when \code{x} is empty, rather than throw an error.\cr
+         The default behaviour of \code{\link[utils]{View}} is slightly changed to return a
+         message when \code{x} is empty, rather than throw an error. An object with no rows
+         counts as empty, so viewing a query that returned nothing says so instead of
+         failing.\cr
          \cr
          If using the VSCode IDE and have the R extension installed, it will default to the
          integrated Viewer: the first \code{View()} found on the search path other than this

@@ -119,3 +119,19 @@ test_that("update_rstudio_view() is a no-op outside RStudio", {
   skip_if(identical(.Platform$GUI, "RStudio"), "running inside RStudio")
   expect_false(gnafr:::update_rstudio_view())
 })
+
+test_that("an object with columns but no rows counts as empty", {
+  # length() is the column count for a data frame, so a query that returned
+  # nothing used to fall through to the viewer - and error on the native Rgui
+  # path with the very message this check replaces.
+  expect_true(gnafr:::.view_is_empty(mtcars[0, ]))
+  expect_true(gnafr:::.view_is_empty(data.frame()))
+  expect_true(gnafr:::.view_is_empty(NULL))
+  expect_true(gnafr:::.view_is_empty(character()))
+  expect_false(gnafr:::.view_is_empty(mtcars))
+  expect_false(gnafr:::.view_is_empty(1:3))
+
+  empty <- mtcars[0, ]
+  expect_message(expect_null(View(empty)), "is empty")
+  expect_message(expect_null(View2(empty)), "is empty")
+})

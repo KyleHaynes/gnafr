@@ -30,8 +30,8 @@
 #'
 #' Adds the addresses in the Queensland Property Location Index (PLI) that
 #' G-NAF does not already contain. Run it after the database is built (see
-#' \code{\link{gnaf_build_db}}); the walkthrough is in the repository's
-#' \file{Adding PLI.md}.
+#' \code{\link{gnaf_build_db}}). The walkthrough is \file{Adding PLI.md} at the
+#' top level of the source repository; it is not part of the installed package.
 #'
 #' The PLI ("Property address Queensland - Text data package") can be
 #' downloaded from the Queensland Spatial Catalogue
@@ -137,10 +137,15 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
   tables <- c("__gnafr_pli_raw__", "__gnafr_pli_clean__", "__gnafr_pli_gk__",
               "__gnafr_pli_pc__", "__gnafr_pli_todo__", "__gnafr_pli_near__",
               "__gnafr_pli_prev__", "__gnafr_pli_lab__",
-              "__gnafr_pli_new__", "__gnafr_pli_xy__")
+              "__gnafr_pli_new__")
   on.exit(for (t in tables)
     try(DBI::dbExecute(con, paste("DROP TABLE IF EXISTS", t)), silent = TRUE),
     add = TRUE)
+  # __gnafr_pli_xy__ is a registered R data frame, not a temp table, so DROP
+  # TABLE cannot remove it - and the try() hid that, leaving the view and the
+  # data.table behind it attached to the connection after the load returned.
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_pli_xy__"), silent = TRUE),
+          add = TRUE)
 
   say("Reading ", basename(file$path), " ...")
   .pli_read_raw(con, file$path)
@@ -313,10 +318,17 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
   # (synonym) rows only speak for names that no principal row uses.
   gnaf <- function(alias = "") {
     p <- if (nzchar(alias)) paste0(alias, ".") else ""
+    # The NOT IN subquery must exclude NULL locality names. A single principal
+    # row with no locality would make `x NOT IN (..., NULL)` evaluate to
+    # UNKNOWN for every row, so no alias row could ever satisfy the second
+    # branch and every locality-alias postcode would silently drop out of the
+    # source set - reported downstream as PLI addresses having no postcode
+    # rather than as a fault here.
     sprintf(paste0("%1$sstate = 'QLD' AND %1$spostcode IS NOT NULL AND ",
                    "coalesce(%1$ssource, '') <> 'pli' AND (%1$salias_type IS NULL OR ",
                    "%1$slocality_name NOT IN (SELECT locality_name FROM gnaf_addresses ",
                    "WHERE alias_type IS NULL AND state = 'QLD' AND ",
+                   "locality_name IS NOT NULL AND ",
                    "coalesce(source, '') <> 'pli'))"), p)
   }
   # Stage 1: a locality with one G-NAF postcode needs no more; a street that
@@ -597,23 +609,20 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
 }
 
 .pli_refresh_indexes <- function(con) {
-  gnaf_rebuild_locality_index(con)
+  .rebuild_locality_index(con)
   if (DBI::dbExistsTable(con, "gnaf_street_type_index"))
-    gnaf_rebuild_street_type_index(con)
+    .rebuild_street_type_index(con)
   state <- tryCatch(.exact_index_state_any(con), error = function(e) NULL)
-  if (!is.null(state)) gnaf_rebuild_exact_index(con, variants = state$variants)
+  if (!is.null(state)) .rebuild_exact_index(con, variants = state$variants)
+  # Analyze everything that was just rebuilt, as the other two loaders do.
+  # Only gnaf_addresses was listed here, leaving the planner with stale
+  # statistics for the indexes the matcher joins against.
   DBI::dbExecute(con, "ANALYZE gnaf_addresses")
+  DBI::dbExecute(con, "ANALYZE gnaf_locality_index")
+  if (DBI::dbExistsTable(con, "gnaf_street_type_index"))
+    DBI::dbExecute(con, "ANALYZE gnaf_street_type_index")
   .invalidate_match_cache(con)
   invisible(NULL)
-}
-
-# The exact-label index's settings if the database has one, whether or not it
-# is still current (the PLI load is what makes it stale).
-.exact_index_state_any <- function(con) {
-  if (!DBI::dbExistsTable(con, "gnaf_exact_index_meta")) return(NULL)
-  meta <- DBI::dbGetQuery(con, "SELECT variants FROM gnaf_exact_index_meta")
-  if (nrow(meta) != 1L) return(NULL)
-  list(variants = isTRUE(meta$variants))
 }
 
 .pli_summary <- function(n_read, counts, stages) {

@@ -9,8 +9,10 @@ View2(x, title)
 \arguments{
 \item{x}{An \R object which can be coerced to a data frame.}
 
-\item{title}{title for viewer window.  Defaults to name of \code{x}
-    prefixed by \code{Data:}.}
+\item{title}{Optional. Title for the viewer window. Unlike
+\code{\link[utils]{View}}, which prefixes the name of \code{x} with
+\dQuote{Data:}, this defaults to the expression passed to \code{x} on its
+own.}
 }
 \description{
 Invoke a spreadsheet-style data viewer on a matrix-like R object.

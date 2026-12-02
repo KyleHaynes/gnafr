@@ -174,12 +174,12 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
                   format(total, big.mark = ",")))
 
   message("Rebuilding locality index ...")
-  gnaf_rebuild_locality_index(con)
+  .rebuild_locality_index(con)
   message("Rebuilding street-type index ...")
-  gnaf_rebuild_street_type_index(con)
+  .rebuild_street_type_index(con)
   if (exact_index) {
     message("Rebuilding exact-label index ...")
-    gnaf_rebuild_exact_index(con)
+    .rebuild_exact_index(con)
   }
   DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   DBI::dbExecute(con, "ANALYZE gnaf_locality_index")
@@ -201,6 +201,19 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
           gsub("'", "''", path, fixed = TRUE))
 }
 
+# Postcode as a clean INTEGER. The raw PSV column may be sniffed as VARCHAR and
+# can hold an empty or whitespace-only value, so it is trimmed and TRY_CAST.
+# The explicit CAST to VARCHAR first keeps this valid whichever type DuckDB's
+# CSV sniffer picked. Every place a postcode is written - the stored column and
+# the text inside address_label - derives from one of these two expressions, so
+# a row can never carry a postcode in its label that disagrees with its column.
+.PSV_DETAIL_POSTCODE <-
+  "TRY_CAST(NULLIF(TRIM(CAST(d.POSTCODE AS VARCHAR)), '') AS INTEGER)"
+.PSV_ALIAS_POSTCODE <- paste0(
+  "COALESCE(TRY_CAST(NULLIF(TRIM(CAST(la.POSTCODE AS VARCHAR)), '') AS INTEGER), ",
+  .PSV_DETAIL_POSTCODE, ")"
+)
+
 # Builds the address label SQL expression.
 # street_name / street_type / street_suffix / locality_name / postcode are
 # SQL expressions; callers substitute alias-table columns for alias variants.
@@ -209,8 +222,11 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
                            street_type   = "sl.STREET_TYPE_CODE",
                            street_suffix = "sl.STREET_SUFFIX_CODE",
                            locality_name = "l.LOCALITY_NAME",
-                           postcode      = "d.POSTCODE") {
+                           postcode      = sprintf("CAST(%s AS VARCHAR)",
+                                                   .PSV_DETAIL_POSTCODE)) {
   canon_st <- .street_type_case_sql(street_type)
+  canon_ft <- .flat_type_case_sql("d.FLAT_TYPE_CODE")
+  canon_lt <- .level_type_case_sql("d.LEVEL_TYPE_CODE")
   sprintf(
     "TRIM(
        COALESCE(d.BUILDING_NAME || ' ', '') ||
@@ -220,13 +236,13 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
          COALESCE(d.LOT_NUMBER_SUFFIX, '') || ' '
        ELSE '' END ||
        CASE WHEN d.FLAT_NUMBER IS NOT NULL THEN
-         COALESCE(d.FLAT_TYPE_CODE || ' ', '') ||
+         COALESCE((%s) || ' ', '') ||
          COALESCE(d.FLAT_NUMBER_PREFIX, '') ||
          CAST(TRY_CAST(d.FLAT_NUMBER AS INTEGER) AS VARCHAR) ||
          COALESCE(d.FLAT_NUMBER_SUFFIX, '') || ' '
        ELSE '' END ||
        CASE WHEN d.LEVEL_NUMBER IS NOT NULL THEN
-         COALESCE(d.LEVEL_TYPE_CODE || ' ', 'LEVEL ') ||
+         COALESCE((%s) || ' ', 'LEVEL ') ||
          COALESCE(d.LEVEL_NUMBER_PREFIX, '') ||
          CAST(TRY_CAST(d.LEVEL_NUMBER AS INTEGER) AS VARCHAR) ||
          COALESCE(d.LEVEL_NUMBER_SUFFIX, '') || ' '
@@ -246,6 +262,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
        COALESCE(' ' || NULLIF((%s), ''), '') ||
        ', ' || (%s) || ' %s ' || (%s)
      )",
+    canon_ft, canon_lt,
     street_name, canon_st, street_suffix, locality_name, state, postcode
   )
 }
@@ -386,7 +403,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       sl.STREET_SUFFIX_CODE,
       l.LOCALITY_NAME,
       '%s',
-      TRY_CAST(d.POSTCODE AS INTEGER),
+      (%s),
       g.LONGITUDE,
       g.LATITUDE,
       'gnaf',
@@ -418,6 +435,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     .psv_detail_cols_sql(),
     st_case_sql,
     state,
+    .PSV_DETAIL_POSTCODE,
     .psv_csv(fps$detail),
     .psv_csv(fps$street),
     .psv_csv(fps$locality),
@@ -445,7 +463,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       sl.STREET_SUFFIX_CODE,
       la.NAME                                               AS locality_name,
       '%s',
-      COALESCE(TRY_CAST(la.POSTCODE AS INTEGER), TRY_CAST(d.POSTCODE AS INTEGER)) AS postcode,
+      (%s)                                                  AS postcode,
       g.LONGITUDE,
       g.LATITUDE,
       'gnaf',
@@ -468,10 +486,11 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     ON CONFLICT DO NOTHING",
     .PSV_INSERT_COLS,
     .psv_label_sql(state, locality_name = "la.NAME",
-                   postcode = "COALESCE(CAST(la.POSTCODE AS VARCHAR), CAST(d.POSTCODE AS VARCHAR))"),
+                   postcode = sprintf("CAST(%s AS VARCHAR)", .PSV_ALIAS_POSTCODE)),
     .psv_detail_cols_sql(),
     st_case_sql,
     state,
+    .PSV_ALIAS_POSTCODE,
     .psv_csv(fps$detail),
     .psv_csv(fps$street),
     .psv_csv(fps$locality),
@@ -499,7 +518,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       sla.STREET_SUFFIX_CODE,
       l.LOCALITY_NAME,
       '%s',
-      TRY_CAST(d.POSTCODE AS INTEGER),
+      (%s),
       g.LONGITUDE,
       g.LATITUDE,
       'gnaf',
@@ -527,6 +546,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     .psv_detail_cols_sql(),
     st_case_sql,
     state,
+    .PSV_DETAIL_POSTCODE,
     .psv_csv(fps$detail),
     .psv_csv(fps$street),
     .psv_csv(fps$str_alias),

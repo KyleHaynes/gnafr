@@ -137,6 +137,11 @@ gnaf_init <- function(con) {
 
   # Migration: add columns to tables created before they existed
   migration_cols <- c(
+    # `source` is in the DDL above but was missing here, so a table created
+    # before it existed never gained it - and gnaf_load_pli() tells the user to
+    # "run gnaf_init(con) to migrate it", which left them repeating a call that
+    # could not help.
+    source            = "VARCHAR",
     address_site_name = "VARCHAR",
     level_type        = "VARCHAR",
     level_number      = "VARCHAR",
@@ -249,6 +254,15 @@ gnaf_init <- function(con) {
 #' @return Invisibly, the number of unique locality rows now in the index.
 #' @export
 gnaf_rebuild_locality_index <- function(con) {
+  # Emptying the index and refilling it is one unit of work: a half-done
+  # rebuild leaves an index that quietly under-reports localities rather than
+  # raising, and this function is documented for manual use. The loaders call
+  # .rebuild_locality_index() directly because they already hold a transaction
+  # and DuckDB has no nested ones.
+  .in_transaction(con, .rebuild_locality_index(con))
+}
+
+.rebuild_locality_index <- function(con) {
   DBI::dbExecute(con, "DELETE FROM gnaf_locality_index")
   DBI::dbExecute(con, "
     INSERT INTO gnaf_locality_index
@@ -309,8 +323,10 @@ gnaf_rebuild_locality_index <- function(con) {
 #' @return Invisibly, the number of rows now in the index.
 #' @export
 gnaf_rebuild_street_type_index <- function(con) {
-  DBI::dbExecute(con, "DELETE FROM gnaf_street_type_index")
+  .in_transaction(con, .rebuild_street_type_index(con))
+}
 
+.rebuild_street_type_index <- function(con) {
   tables <- "gnaf_addresses"
   if (DBI::dbExistsTable(con, "custom_addresses")) tables <- c(tables, "custom_addresses")
   names <- unique(unlist(lapply(tables, function(tbl) {
@@ -319,16 +335,26 @@ gnaf_rebuild_street_type_index <- function(con) {
       tbl
     ))$street_name
   })))
-  if (length(names) == 0L) return(invisible(0L))
 
-  idx <- .backfill_street_type_rows(names)
-  duckdb::duckdb_register(con, "__gnafr_sti__", idx, overwrite = TRUE)
-  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_sti__"), silent = TRUE))
-  DBI::dbExecute(con, "
-    INSERT INTO gnaf_street_type_index
-    SELECT street_name, effective_name, effective_type FROM __gnafr_sti__
-    ON CONFLICT DO NOTHING
-  ")
+  # The replacement rows are derived BEFORE anything is deleted. This step runs
+  # the address parser over every distinct name, which is ordinary R code that
+  # can raise; doing it after the DELETE would leave the index empty on a
+  # failure, and an empty index is silent - gnaf_match() would go back to
+  # scoring blank-street_type rows against their type-inclusive street_name,
+  # which is the regression cache version 15 exists to prevent.
+  idx <- if (length(names) > 0L) .backfill_street_type_rows(names) else NULL
+
+  DBI::dbExecute(con, "DELETE FROM gnaf_street_type_index")
+  if (!is.null(idx)) {
+    duckdb::duckdb_register(con, "__gnafr_sti__", idx, overwrite = TRUE)
+    on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_sti__"), silent = TRUE),
+            add = TRUE)
+    DBI::dbExecute(con, "
+      INSERT INTO gnaf_street_type_index
+      SELECT street_name, effective_name, effective_type FROM __gnafr_sti__
+      ON CONFLICT DO NOTHING
+    ")
+  }
   n <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM gnaf_street_type_index")$n
   invisible(n)
 }
@@ -355,6 +381,17 @@ gnaf_rebuild_street_type_index <- function(con) {
 #' @export
 gnaf_build_street_aliases <- function(con, overwrite = FALSE) {
   restore_order <- .disable_insertion_order(con)
+
+  # The DELETE and the INSERT that replaces it have to be one unit of work.
+  # Uncommitted, a failure between them (a bulk INSERT this size is the most
+  # likely place to exhaust memory) leaves the database with no street-only
+  # rows at all, so every number-free input silently stops matching - and
+  # nothing says so, since gnaf_status() does not count these rows separately.
+  DBI::dbBegin(con)
+  committed <- FALSE
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
+  # Registered after the rollback handler so the SET runs outside the
+  # transaction on the error path.
   on.exit(restore_order(), add = TRUE)
 
   if (isTRUE(overwrite)) {
@@ -416,8 +453,11 @@ gnaf_build_street_aliases <- function(con, overwrite = FALSE) {
   n <- DBI::dbGetQuery(con,
     "SELECT COUNT(*) AS n FROM gnaf_addresses WHERE alias_type = 'street_only'"
   )$n
-  DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   .invalidate_match_cache(con)
+  DBI::dbCommit(con)
+  committed <- TRUE
+
+  DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   message(sprintf("Street-only aliases in database: %s", format(n, big.mark = ",")))
   invisible(n)
 }
@@ -446,7 +486,16 @@ gnaf_canonicalize_street_types <- function(con) {
       n <- n + result
     }
   }
-  if (n > 0L) .invalidate_match_cache(con)
+  if (n > 0L) {
+    .invalidate_match_cache(con)
+    # The exact-label index derives its street-type variant keys from
+    # street_type, and its staleness guard is a row count - which this UPDATE
+    # leaves untouched. Without an explicit rebuild the index would keep
+    # serving keys built from the old abbreviations and still look current.
+    if (!is.null(.exact_index_state_any(con))) {
+      gnaf_rebuild_exact_index(con, variants = .exact_index_state_any(con)$variants)
+    }
+  }
   message(sprintf("Updated %s rows.", format(n, big.mark = ",")))
   invisible(n)
 }
@@ -460,6 +509,9 @@ gnaf_canonicalize_street_types <- function(con) {
 #'   \item \code{\link{gnaf_load_psv}} — load every requested state's
 #'     standard, locality-alias and street-alias address records, capturing
 #'     every column the raw extract provides (see \code{\link{gnaf_load_psv}}).
+#'     This also builds the locality, street-type and exact-label lookup
+#'     indexes, so no separate call to
+#'     \code{\link{gnaf_rebuild_exact_index}} is needed.
 #'   \item \code{\link{gnaf_build_street_aliases}} — derive number-free
 #'     street-only fallback rows.
 #'   \item \code{\link{gnaf_status}} — print a final row-count summary.
@@ -553,15 +605,21 @@ sample_gnaf <- function(con, n = 10L) {
     )
   ))
 
+  # The derived indexes and the match cache are gnafr's own bookkeeping, not
+  # address data anybody asked to see.
+  table_info <- table_info[!table_name %in% .GNAFR_INTERNAL_TABLES]
+
   if (nrow(table_info) == 0L) {
     stop("No user tables found in the connected database")
   }
 
   sampled_tables <- lapply(table_info$table_name, function(table_name) {
     table_sql <- as.character(DBI::dbQuoteIdentifier(con, table_name))
+    # USING SAMPLE reads a reservoir of n rows. ORDER BY random() LIMIT n has
+    # to assign a random value to all ~14M rows and sort them to return 10.
     setDT(DBI::dbGetQuery(
       con,
-      sprintf("SELECT * FROM %s ORDER BY random() LIMIT %d", table_sql, n)
+      sprintf("SELECT * FROM %s USING SAMPLE %d ROWS", table_sql, n)
     ))
   })
   names(sampled_tables) <- table_info$table_name

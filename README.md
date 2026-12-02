@@ -53,8 +53,16 @@ gnaf_build_db(
 
 `gnaf_build_db()` runs `gnaf_init()`, `gnaf_load_psv()` and
 `gnaf_build_street_aliases()` in sequence and prints a `gnaf_status()` summary.
-The DuckDB file persists between sessions — build once, then reconnect with
+It also builds the lookup indexes, including the exact-label index that lets
+`gnaf_match()` answer already-clean addresses without parsing them. The DuckDB
+file persists between sessions — build once, then reconnect with
 `gnaf_connect()`.
+
+If you edit `gnaf_addresses` yourself, rebuild that index afterwards:
+
+```r
+gnaf_rebuild_exact_index(con)
+```
 
 ### Using G-NAF Core instead
 
@@ -130,6 +138,16 @@ fields (`address_detail_pid`, `address_label`, `longitude`, `latitude`, …) plu
 0–100 `total_score` and per-component scores (`score_postcode`, `score_suburb`,
 `score_street_name`, `score_street_type`, `score_number`, `score_flat`). Inputs
 with no match above `min_score` are retained with `matched = FALSE`.
+
+If you already know an address's G-NAF PID, pass it instead of text — it is
+resolved by primary-key lookup, skipping parsing and scoring. The argument is
+row-parallel to `addresses`, so known PIDs and free text can be mixed:
+
+```r
+gnaf_match(con = con, address_detail_pid = "GAQLD156789012")
+gnaf_match(c(NA, "77 broadwater rd mount gravatt east 4122"), con,
+           address_detail_pid = c("GAQLD156789012", NA))
+```
 
 The six scoring buckets use evidence suited to each field:
 
@@ -277,6 +295,17 @@ Custom addresses are stored in the same DuckDB file as GNAF data and persist acr
 best <- results[match_rank == 1]
 ```
 
+### Opening results in a data viewer
+
+`View()` uses whichever viewer the session provides (VS Code, RStudio, Rgui) and
+says so instead of erroring when there is nothing to show:
+
+```r
+View(best)
+View(best[matched == FALSE])   # "best[matched == FALSE] is empty" if all matched
+options(suppress = TRUE)       # stop opening the viewer on re-runs
+```
+
 ### Reviewing agreement and conflicts
 
 ```r
@@ -348,6 +377,20 @@ expansion. Commas between street and suburb help resolve ambiguous names and
 directions. Locality spelling corrections such as `Rocky View` to `Rockyview`
 are left to matching against reference addresses.
 
+It needs no database, so it is also the quickest way to see how an input was
+understood:
+
+```r
+address_parse("U 5 12 smith st, keperra qld 4054")
+# in_postcode in_state in_locality in_street_name in_street_type
+#        4054      QLD     KEPERRA          SMITH         STREET
+# in_number_first in_flat_type in_flat_number
+#              12         UNIT              5
+```
+
+(One row per input, with every component column; the columns above are a
+selection.)
+
 **Postcode spread** — if 100k addresses all share one postcode, the broad fallback join can be large (100k × 2000 GNAF records = 200M pairs). Prefer the tight join path by ensuring street numbers parse correctly.
 
 **DB I/O** — exact number, range, lot, and missing-number branches reduce candidate cardinality before fuzzy scoring. Keep DuckDB statistics current with `ANALYZE` after out-of-band bulk loads.
@@ -411,9 +454,11 @@ Other things worth ruling out on a machine that crashes:
 | Match | `gnaf_match()`, `gnaf_text_scores()`, `gnaf_match_features()` |
 | Parse | `address_parse()` |
 | Custom addresses | `gnaf_add()`, `gnaf_remove_custom()` |
-| Maintenance | `gnaf_canonicalize_street_types()`, `gnaf_build_street_aliases()`, `gnaf_rebuild_locality_index()`, `gnaf_rebuild_exact_index()` |
+| Maintenance | `gnaf_canonicalize_street_types()`, `gnaf_build_street_aliases()`, `gnaf_rebuild_locality_index()`, `gnaf_rebuild_street_type_index()`, `gnaf_rebuild_exact_index()` |
 | Match cache | `gnaf_cache_status()`, `gnaf_cache_history()`, `gnaf_cache_sample()`, `gnaf_cache_rollback()`, `gnaf_cache_clear()` |
-| Spatial & app | `gnaf_app()`, `gnaf_threshold_filter()`, `spatial_lookup()`, `plot_boundaries_heatmap()`, `read_shapefile()`, `subset_shapefile()` |
+| Geographies | `gnaf_add_geography()`, `gnaf_register_geography()`, `gnaf_list_geographies()`, `gnaf_join_geographies()`, `gnaf_geography_coverage()`, `gnaf_remove_geography()` |
+| Spatial & app | `gnaf_app()`, `gnaf_threshold_filter()`, `gnaf_add_spatial()`, `spatial_lookup()`, `plot_boundaries_heatmap()`, `read_shapefile()`, `subset_shapefile()` |
+| Viewing data | `View()`, `View2()` |
 | Testing | `address_perturb_sample()` |
 
 ---

@@ -12,58 +12,81 @@ algorithm, DuckDB-backed storage, and custom address additions.
 }
 \details{
 Loading the package prints the function index below as a tree. Silence it
-with `options(gnafr.verbose = FALSE)` before [library()], or wrap the call
-in [suppressPackageStartupMessages()].
+with \code{options(gnafr.verbose = FALSE)} before \code{\link[base]{library}},
+or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 }
 \section{Function index}{
 
-* **Database setup**
-  * [gnaf_connect()] - connect to a gnafr database
-  * [gnaf_disconnect()] - disconnect from a database
-  * [gnaf_init()] - initialise the gnafr schema
-  * [gnaf_status()] - row counts for all tables
-  * [gnaf_build_db()] - build DB from raw G-NAF extract
-* **Data loading**
-  * [gnaf_load()] - load GNAF data from CSV
-  * [gnaf_load_psv()] - load GNAF data from PSV files
-  * [gnaf_load_pli()] - add Queensland PLI addresses
-  * [gnaf_build_street_aliases()] - street-only fallback rows
-  * [gnaf_canonicalize_street_types()] - canonicalise street types
-  * [gnaf_rebuild_locality_index()] - rebuild locality search index
-  * [gnaf_rebuild_street_type_index()] - rebuild street-type index
-  * [gnaf_rebuild_exact_index()] - rebuild exact-label index
-* **Custom addresses**
-  * [gnaf_add()] - add custom addresses
-  * [gnaf_remove_custom()] - remove custom addresses
-* **Matching**
-  * [address_parse()] - parse address into components
-  * [gnaf_match()] - match addresses against GNAF
-  * [gnaf_match_features()] - agreement/conflict features
-  * [gnaf_text_scores()] - full-string similarity scores
-  * [gnaf_threshold_filter()] - interactive match thresholding
-* **Geographies**
-  * [gnaf_add_geography()] - add a geography (e.g. SA2)
-  * [gnaf_register_geography()] - register existing geography table
-  * [gnaf_list_geographies()] - list registered geographies
-  * [gnaf_join_geographies()] - join geography attributes
-  * [gnaf_geography_coverage()] - check geography coverage
-  * [gnaf_remove_geography()] - remove a saved geography
-* **Spatial & shapefiles**
-  * [gnaf_add_spatial()] - store polygon attributes
-  * [read_shapefile()] - read shapefile, list columns
-  * [subset_shapefile()] - subset sf object by column
-  * [spatial_lookup()] - point-in-polygon lookup
-  * [plot_boundaries_heatmap()] - plot boundaries + heatmap
-* **Match cache**
-  * [gnaf_cache_status()] - current match cache state
-  * [gnaf_cache_clear()] - clear the match cache
-  * [gnaf_cache_rollback()] - roll back cache after a time
-  * [gnaf_cache_history()] - summarise cache over time
-  * [gnaf_cache_sample()] - sample rows from the cache
-  * [sample_gnaf()] - sample rows from DB tables
-* **App & simulation**
-  * [gnaf_app()] - launch interactive matching app
-  * [address_perturb_sample()] - sample + perturb test addresses
+\itemize{
+\item \strong{Database setup}
+\itemize{
+\item \code{\link[=gnaf_connect]{gnaf_connect()}} - connect to a gnafr database
+\item \code{\link[=gnaf_disconnect]{gnaf_disconnect()}} - disconnect from a database
+\item \code{\link[=gnaf_init]{gnaf_init()}} - initialise the gnafr schema
+\item \code{\link[=gnaf_status]{gnaf_status()}} - row counts for all tables
+\item \code{\link[=gnaf_build_db]{gnaf_build_db()}} - build DB from raw G-NAF extract
+}
+\item \strong{Data loading}
+\itemize{
+\item \code{\link[=gnaf_load]{gnaf_load()}} - load GNAF data from CSV
+\item \code{\link[=gnaf_load_psv]{gnaf_load_psv()}} - load GNAF data from PSV files
+\item \code{\link[=gnaf_load_pli]{gnaf_load_pli()}} - add Queensland PLI addresses
+\item \code{\link[=gnaf_build_street_aliases]{gnaf_build_street_aliases()}} - street-only fallback rows
+\item \code{\link[=gnaf_canonicalize_street_types]{gnaf_canonicalize_street_types()}} - canonicalise street types
+\item \code{\link[=gnaf_rebuild_locality_index]{gnaf_rebuild_locality_index()}} - rebuild locality search index
+\item \code{\link[=gnaf_rebuild_street_type_index]{gnaf_rebuild_street_type_index()}} - rebuild street-type index
+\item \code{\link[=gnaf_rebuild_exact_index]{gnaf_rebuild_exact_index()}} - rebuild exact-label index
+}
+\item \strong{Custom addresses}
+\itemize{
+\item \code{\link[=gnaf_add]{gnaf_add()}} - add custom addresses
+\item \code{\link[=gnaf_remove_custom]{gnaf_remove_custom()}} - remove custom addresses
+}
+\item \strong{Matching}
+\itemize{
+\item \code{\link[=address_parse]{address_parse()}} - parse address into components
+\item \code{\link[=gnaf_match]{gnaf_match()}} - match addresses against GNAF
+\item \code{\link[=gnaf_match_features]{gnaf_match_features()}} - agreement/conflict features
+\item \code{\link[=gnaf_text_scores]{gnaf_text_scores()}} - full-string similarity scores
+\item \code{\link[=gnaf_threshold_filter]{gnaf_threshold_filter()}} - interactive match thresholding
+}
+\item \strong{Geographies}
+\itemize{
+\item \code{\link[=gnaf_add_geography]{gnaf_add_geography()}} - add a geography (e.g. SA2)
+\item \code{\link[=gnaf_register_geography]{gnaf_register_geography()}} - register existing geography table
+\item \code{\link[=gnaf_list_geographies]{gnaf_list_geographies()}} - list registered geographies
+\item \code{\link[=gnaf_join_geographies]{gnaf_join_geographies()}} - join geography attributes
+\item \code{\link[=gnaf_geography_coverage]{gnaf_geography_coverage()}} - check geography coverage
+\item \code{\link[=gnaf_remove_geography]{gnaf_remove_geography()}} - remove a saved geography
+}
+\item \strong{Spatial & shapefiles}
+\itemize{
+\item \code{\link[=gnaf_add_spatial]{gnaf_add_spatial()}} - store polygon attributes
+\item \code{\link[=read_shapefile]{read_shapefile()}} - read shapefile, list columns
+\item \code{\link[=subset_shapefile]{subset_shapefile()}} - subset sf object by column
+\item \code{\link[=spatial_lookup]{spatial_lookup()}} - point-in-polygon lookup
+\item \code{\link[=plot_boundaries_heatmap]{plot_boundaries_heatmap()}} - plot boundaries + heatmap
+}
+\item \strong{Match cache}
+\itemize{
+\item \code{\link[=gnaf_cache_status]{gnaf_cache_status()}} - current match cache state
+\item \code{\link[=gnaf_cache_clear]{gnaf_cache_clear()}} - clear the match cache
+\item \code{\link[=gnaf_cache_rollback]{gnaf_cache_rollback()}} - roll back cache after a time
+\item \code{\link[=gnaf_cache_history]{gnaf_cache_history()}} - summarise cache over time
+\item \code{\link[=gnaf_cache_sample]{gnaf_cache_sample()}} - sample rows from the cache
+\item \code{\link[=sample_gnaf]{sample_gnaf()}} - sample rows from DB tables
+}
+\item \strong{App & simulation}
+\itemize{
+\item \code{\link[=gnaf_app]{gnaf_app()}} - launch interactive matching app
+\item \code{\link[=address_perturb_sample]{address_perturb_sample()}} - sample + perturb test addresses
+}
+\item \strong{Viewing data}
+\itemize{
+\item \code{\link[=View]{View()}} - view data in the session's viewer
+\item \code{\link[=View2]{View2()}} - as View, without envir
+}
+}
 }
 
 \author{

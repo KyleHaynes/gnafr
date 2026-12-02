@@ -222,12 +222,21 @@ Street numbers compare both range endpoints: exact intervals earn
   are ignored when \code{normalize = FALSE}. For an input answered this way
   \code{input_standardised} is the matched GNAF label, the parsed \code{in_*}
   columns describe the matched address (normalised as the parser would), and a
-  lot-only label is reported as \code{exact_components}. The index is ignored
-  if \code{gnaf_addresses} has changed since it was built, so a stale index can
-  never name the wrong address; rebuild it with
-  \code{\link{gnaf_rebuild_exact_index}} after modifying the table yourself.
-  Inputs answered by the index are not written to the match cache, since they
-  never consult it.
+  lot-only label is reported as \code{exact_components}. A label-shaped key
+  that two addresses can claim - by either one's own label or a written
+  variant of it - names neither, and is resolved by the full matcher instead.
+  The index is skipped entirely when the database holds custom addresses and
+  \code{include_custom = TRUE}: only \code{gnaf_addresses} is indexed, so a
+  competing custom record cannot be seen from the index, and answering from
+  it would hide that record. Pass \code{include_custom = FALSE} to use the
+  index against G-NAF alone.
+
+  The index is also ignored if the number of principal rows in
+  \code{gnaf_addresses} has changed since it was built. That guard does not
+  catch an edit that leaves the row count unchanged, so rebuild the index
+  with \code{\link{gnaf_rebuild_exact_index}} after modifying the table
+  yourself. Inputs answered by the index are not written to the match cache,
+  since they never consult it.
 
   Street directions qualify the street-type score: agreement keeps full
   credit, a missing direction halves it, and conflicting directions score
