@@ -10,3 +10,4 @@ vscode-R/
 # Built package tarballs and check output
 gnafr_*.tar.gz
 gnafr.Rcheck/
+_TO_DO.md
