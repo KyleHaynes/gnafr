@@ -80,19 +80,67 @@ test_that("keys normalise case, punctuation and spacing the same way on both sid
                 exact_index_keys(con, "P3"))
 })
 
-test_that("ambiguous keys are omitted and a genuine label beats a variant", {
+test_that("a key two addresses can claim is dropped, by whichever route", {
   con <- exact_index_db()
   on.exit(gnaf_disconnect(con), add = TRUE)
   # Two addresses share a label: neither may be named by it.
   expect_length(exact_index_keys(con, "D1"), 0L)
   expect_length(exact_index_keys(con, "D2"), 0L)
-  # "U 3 12 MAIN STREET" is A1's own label and also a variant of A2's; the
-  # label wins, and A2 keeps its other keys.
-  key <- "U 3 12 MAIN STREET KEPERRA QLD 4054"
-  owner <- DBI::dbGetQuery(con, "SELECT address_detail_pid FROM gnaf_exact_index
-                                 WHERE lookup_key = ?", params = list(key))
-  expect_identical(owner$address_detail_pid, "A1")
-  expect_true("UNIT 3 12 MAIN STREET KEPERRA QLD 4054" %in% exact_index_keys(con, "A2"))
+  # A1 and A2 are the same address recorded with different spellings of the
+  # flat type ("U 3" and "UNIT 3"), so each one's label is also the other's
+  # variant. Neither form may name an address: answering "U 3 12 Main Street"
+  # with one of them at a perfect score would be a coin flip dressed up as
+  # certainty. Both keys go to the full matcher, which scores and ranks them.
+  for (key in c("U 3 12 MAIN STREET KEPERRA QLD 4054",
+                "UNIT 3 12 MAIN STREET KEPERRA QLD 4054")) {
+    owner <- DBI::dbGetQuery(con, "SELECT address_detail_pid FROM gnaf_exact_index
+                                   WHERE lookup_key = ?", params = list(key))
+    expect_identical(nrow(owner), 0L)
+  }
+  # An unambiguous address is still indexed, so this is not a blanket drop.
+  expect_true("UNIT 50 11 ROLLESTON STREET KEPERRA QLD 4054" %in%
+                exact_index_keys(con, "P1"))
+})
+
+test_that("a leading dwelling or level word is indexed in both directions", {
+  con <- exact_index_db()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # P1's label spells the word out, so the short form must also reach it.
+  keys <- exact_index_keys(con, "P1")
+  expect_true("UNIT 50 11 ROLLESTON STREET KEPERRA QLD 4054" %in% keys)
+  expect_true("U 50 11 ROLLESTON STREET KEPERRA QLD 4054" %in% keys)
+  expect_true("50/11 ROLLESTON STREET KEPERRA QLD 4054" %in% keys)
+})
+
+test_that("every generated leading-word pair means the same thing", {
+  pairs <- gnafr:::.exact_leading_word_pairs()
+  expect_gt(nrow(pairs), 0L)
+  ft <- gnafr:::.get_flat_type_map()
+  lt <- gnafr:::.get_level_type_map()
+  # A pair may only rewrite a word into another spelling of the SAME canonical
+  # designator; otherwise a generated key could name a different kind of
+  # sub-address than the label it came from.
+  for (i in seq_len(nrow(pairs))) {
+    from <- pairs$from[i]
+    to <- pairs$to[i]
+    same_flat <- !is.na(ft[from]) && !is.na(ft[to]) && ft[[from]] == ft[[to]]
+    same_level <- !is.na(lt[from]) && !is.na(lt[to]) && lt[[from]] == lt[[to]]
+    expect_true(same_flat || same_level,
+                info = paste(from, "->", to, "is not the same designator"))
+  }
+})
+
+test_that("the street abbreviation lands on the street, not a building name", {
+  rows <- exact_index_rows()[1L]
+  rows[, `:=`(address_detail_pid = "B1", building_name = "MAIN STREET CENTRE",
+              address_label = "MAIN STREET CENTRE 5 MAIN STREET, KEPERRA QLD 4054",
+              flat_type = NA_character_, flat_number = NA_character_,
+              number_first = 5L, street_name = "MAIN")]
+  con <- exact_index_db(rows)
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  keys <- exact_index_keys(con, "B1")
+  expect_true("MAIN STREET CENTRE 5 MAIN ST KEPERRA QLD 4054" %in% keys)
+  expect_false("MAIN ST CENTRE 5 MAIN STREET KEPERRA QLD 4054" %in% keys)
 })
 
 test_that("aliases are not indexed, so a synonym cannot shadow the real address", {

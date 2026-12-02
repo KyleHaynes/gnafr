@@ -26,6 +26,10 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     stop("'db_path' must be a single character string")
   }
 
+  # Mirror the package defaults so the app never scores differently from a
+  # plain gnaf_match() call (and never silently bypasses the match cache).
+  default_weights <- .default_match_weights()
+
   ui <- bslib::page_sidebar(
     title = "gnafr geocoder",
     window_title = "gnafr geocoder",
@@ -83,19 +87,19 @@ gnaf_app <- function(con = NULL, db_path = NULL,
           shiny::checkboxInput("return_primary", "Return primary address", value = FALSE),
           shiny::checkboxInput("locality_fallback", "Locality fallback", value = TRUE),
           shiny::checkboxInput("street_only_fallback", "Street-only fallback", value = FALSE),
-          shiny::numericInput("fallback_threshold", "Fallback threshold", value = 80, min = 0, max = 100, step = 1)
+          shiny::numericInput("fallback_threshold", "Fallback threshold", value = 90, min = 0, max = 100, step = 1)
         ),
         bslib::accordion_panel(
           "Scoring weights",
           value = "weights",
           icon = shiny::icon("scale-balanced"),
           shiny::div(class = "help-text", "Weights must sum to 100."),
-          shiny::numericInput("w_postcode", "Postcode", value = 20, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_suburb", "Suburb", value = 15, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_street_name", "Street name", value = 40, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_street_type", "Street type", value = 10, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_number", "Number", value = 10, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_flat", "Flat / level", value = 5, min = 0, max = 100, step = 1)
+          shiny::numericInput("w_postcode", "Postcode", value = default_weights$postcode, min = 0, max = 100, step = 1),
+          shiny::numericInput("w_suburb", "Suburb", value = default_weights$suburb, min = 0, max = 100, step = 1),
+          shiny::numericInput("w_street_name", "Street name", value = default_weights$street_name, min = 0, max = 100, step = 1),
+          shiny::numericInput("w_street_type", "Street type", value = default_weights$street_type, min = 0, max = 100, step = 1),
+          shiny::numericInput("w_number", "Number", value = default_weights$number, min = 0, max = 100, step = 1),
+          shiny::numericInput("w_flat", "Flat / level", value = default_weights$flat, min = 0, max = 100, step = 1)
         ),
         bslib::accordion_panel(
           "Advanced",

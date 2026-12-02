@@ -39,7 +39,22 @@
 #' this is many times faster than the full pipeline. See Details.
 #'
 #' @param con DBI connection from \code{gnaf_connect}.
-#' @param addresses Character vector of address strings.
+#' @param addresses Character vector of address strings. May be
+#'   \code{NULL} when \code{address_detail_pid} is supplied, and individual
+#'   elements may be \code{NA} for rows that carry a PID instead.
+#' @param address_detail_pid Optional character vector of known GNAF
+#'   \code{address_detail_pid} values, either length 1 or the same length as
+#'   \code{addresses}. Each non-\code{NA} entry is resolved
+#'   \emph{deterministically} by a direct primary-key lookup: that row is
+#'   returned as the match with every component at full weight,
+#'   \code{match_basis = "address_detail_pid"}, and no parsing, scoring, cache
+#'   consultation, \code{min_score} or alias filtering. Exactly one row is
+#'   returned per resolved PID, whatever \code{max_results} says. Derived alias PIDs
+#'   (\code{<pid>_LA<n>}, \code{<pid>_SA<n>}, \code{SO_<hash>}) resolve too.
+#'   A PID that is not in the database does not match: if an address string was
+#'   also supplied for that row it falls through to the normal pipeline, and
+#'   otherwise - or if that fallback also finds nothing - the row is returned
+#'   unmatched with \code{match_status = "pid_not_found"}.
 #' @param max_results Maximum number of matches to return per input.
 #' @param min_score Minimum total score (0-100) to include in results.
 #' @param include_custom Include custom addresses in matching.
@@ -135,12 +150,21 @@
 #'   are ignored when \code{normalize = FALSE}. For an input answered this way
 #'   \code{input_standardised} is the matched GNAF label, the parsed \code{in_*}
 #'   columns describe the matched address (normalised as the parser would), and a
-#'   lot-only label is reported as \code{exact_components}. The index is ignored
-#'   if \code{gnaf_addresses} has changed since it was built, so a stale index can
-#'   never name the wrong address; rebuild it with
-#'   \code{\link{gnaf_rebuild_exact_index}} after modifying the table yourself.
-#'   Inputs answered by the index are not written to the match cache, since they
-#'   never consult it.
+#'   lot-only label is reported as \code{exact_components}. A label-shaped key
+#'   that two addresses can claim - by either one's own label or a written
+#'   variant of it - names neither, and is resolved by the full matcher instead.
+#'   The index is skipped entirely when the database holds custom addresses and
+#'   \code{include_custom = TRUE}: only \code{gnaf_addresses} is indexed, so a
+#'   competing custom record cannot be seen from the index, and answering from
+#'   it would hide that record. Pass \code{include_custom = FALSE} to use the
+#'   index against G-NAF alone.
+#'
+#'   The index is also ignored if the number of principal rows in
+#'   \code{gnaf_addresses} has changed since it was built. That guard does not
+#'   catch an edit that leaves the row count unchanged, so rebuild the index
+#'   with \code{\link{gnaf_rebuild_exact_index}} after modifying the table
+#'   yourself. Inputs answered by the index are not written to the match cache,
+#'   since they never consult it.
 #'
 #'   Street directions qualify the street-type score: agreement keeps full
 #'   credit, a missing direction halves it, and conflicting directions score
@@ -191,14 +215,15 @@
 #' @param verbose If \code{TRUE}, prints colored progress, timings, and match
 #'   summary information using the \pkg{cli} package.
 #' @return A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
-#'   The \code{match_basis} column is \code{exact_components},
-#'   \code{postcode_only}, or \code{weighted}, and is \code{NA} for unmatched
-#'   inputs. Within each basis, candidates sort by descending \code{total_score},
-#'   then nearest house number, then PID. Includes a standardised input string
+#'   The \code{match_basis} column is \code{address_detail_pid},
+#'   \code{exact_components}, \code{postcode_only}, or \code{weighted}, and is
+#'   \code{NA} for unmatched inputs. Within each basis, candidates sort by
+#'   descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
 #'   for every row and retains
 #'   unmatched inputs with missing match columns.
 #' @export
-gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
+gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
+                       address_detail_pid = NULL,
                        include_custom = TRUE,
                        include_aliases = TRUE,
                        alias_types = NULL,
@@ -228,8 +253,34 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
     con <- tmp
   }
 
+  # A deterministic PID lookup needs no address text, so `addresses` is
+  # optional when `address_detail_pid` is supplied (and vice versa). The two
+  # are row-parallel: index i of each describes the same input.
+  if (!is.null(address_detail_pid)) {
+    if (!is.character(address_detail_pid) || length(address_detail_pid) == 0L)
+      stop("'address_detail_pid' must be a non-empty character vector",
+           call. = FALSE)
+    if (is.null(addresses)) {
+      addresses <- rep(NA_character_, length(address_detail_pid))
+    } else {
+      # c(NA, NA) is logical, not character; a caller marking "no text for this
+      # row" that way means NA_character_, so take it rather than erroring.
+      if (is.logical(addresses) && all(is.na(addresses)))
+        addresses <- as.character(addresses)
+      if (!is.character(addresses))
+        stop("'addresses' must be a character vector", call. = FALSE)
+      if (length(address_detail_pid) == 1L) {
+        address_detail_pid <- rep(address_detail_pid, length(addresses))
+      } else if (length(address_detail_pid) != length(addresses)) {
+        stop("'address_detail_pid' must be length 1 or the same length as ",
+             "'addresses' (", length(addresses), "); got ",
+             length(address_detail_pid), ".", call. = FALSE)
+      }
+    }
+  }
   if (!is.character(addresses) || length(addresses) == 0L)
-    stop("'addresses' must be a non-empty character vector")
+    stop("'addresses' must be a non-empty character vector, or ",
+         "'address_detail_pid' must be supplied", call. = FALSE)
 
   max_results <- .as_positive_integer(max_results, "max_results")
   if (length(min_score) != 1L || is.na(min_score) || !is.numeric(min_score) ||
@@ -282,13 +333,55 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   address_word <- if (address_count == 1L) "address" else "addresses"
 
   # ------------------------------------------------------------------
+  # Fast path -1: supplied address_detail_pid. A caller-named PID is an
+  # explicit instruction, not a guess, so it is resolved by primary key before
+  # anything else and wins over every other path. Rows resolved here are
+  # excluded from parsing and from the index lookup below.
+  # ------------------------------------------------------------------
+  pid_elapsed <- 0
+  pidm <- NULL
+  if (!is.null(address_detail_pid)) {
+    .cli_match_step(verbose, sprintf(
+      "Resolving %s supplied address_detail_pid value(s) by primary key.",
+      cli::col_blue(format(sum(!is.na(address_detail_pid)), big.mark = ","))
+    ))
+    pid_timer <- proc.time()[["elapsed"]]
+    pidm <- .pid_match(con, address_detail_pid, addresses, include_custom,
+                       weights, normalize)
+    pid_elapsed <- proc.time()[["elapsed"]] - pid_timer
+    .cli_match_detail(verbose, sprintf(
+      "%s input(s) matched deterministically by address_detail_pid in %s.",
+      cli::col_green(format(length(pidm$ids %||% integer(0L)), big.mark = ",")),
+      cli::col_cyan(sprintf("%.2fs", pid_elapsed))
+    ))
+  }
+  pid_ids <- pidm$ids %||% integer(0L)
+  # The index lookup and the parser both key off `addresses`; blanking the
+  # rows the PID path already answered keeps them out of both without
+  # renumbering input_id.
+  index_addresses <- addresses
+  if (length(pid_ids) > 0L) index_addresses[pid_ids] <- NA_character_
+
+  # ------------------------------------------------------------------
   # Fast path 0: exact-label index. An input that is (case, commas and the
   # common written variants aside) a GNAF label needs no parsing, standardising
   # or scoring - the index names the address directly. Only one result per
   # input is ever complete this way, and only principal rows are indexed, so
   # the path is used just when neither can change the answer.
+  #
+  # Custom addresses disable it outright. Only gnaf_addresses is indexed, and a
+  # custom address competing for the same address cannot be detected from the
+  # index: address_label is optional in gnaf_add(), so a custom row often has
+  # none to compare, and even when it has one it has to agree character for
+  # character while the real matcher ranks on components. Answering from the
+  # index would then return the GNAF row at a perfect score and retire the
+  # input, so the custom address would never be retrieved by any later path -
+  # contradicting gnaf_add()'s promise that custom records are included in
+  # every gnaf_match() call. Correctness outranks the speed-up, and the
+  # overwhelmingly common case (no custom addresses) is unaffected.
   # ------------------------------------------------------------------
-  index_usable <- max_results == 1L && (is.null(alias_types) || anyNA(alias_types))
+  index_usable <- max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
+    !(include_custom && .table_has_rows(con, "custom_addresses"))
   index_state <- if (index_usable) .exact_index_state(con) else NULL
   fast <- NULL
   fast_elapsed <- 0
@@ -303,7 +396,8 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
     )
     fast_timer <- proc.time()[["elapsed"]]
     fast <- .exact_index_match(
-      con, addresses, index_state, include_custom, min_score, weights, normalize
+      con, index_addresses, index_state, include_custom, min_score, weights,
+      normalize
     )
     fast_elapsed <- proc.time()[["elapsed"]] - fast_timer
     .cli_match_detail(verbose, sprintf(
@@ -317,6 +411,16 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
       "already in GNAF label form without parsing them (needs a writable ",
       "connection); none is available for this call."
     ))
+  }
+  # Both paths produce complete, fully-scored single rows, so they merge into
+  # one `fast` object that the rest of the function already knows how to
+  # fold back in.
+  if (!is.null(pidm)) {
+    fast <- if (is.null(fast)) pidm else list(
+      rows   = rbindlist(list(pidm$rows, fast$rows), use.names = TRUE, fill = TRUE),
+      parsed = rbindlist(list(pidm$parsed, fast$parsed), use.names = TRUE, fill = TRUE),
+      ids    = c(pidm$ids, fast$ids)
+    )
   }
   fast_ids <- fast$ids %||% integer(0L)
   rest_idx <- if (length(fast_ids) > 0L) seq_len(address_count)[-fast_ids] else
@@ -367,6 +471,8 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   verbose_stats <- list(
     parse_elapsed = parse_elapsed,
     standardise_elapsed = standardise_elapsed,
+    pid_inputs = length(pid_ids),
+    pid_elapsed = pid_elapsed,
     fast_inputs = length(fast_ids),
     fast_elapsed = fast_elapsed,
     exact_inputs = 0L,
@@ -387,18 +493,17 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   # Fires when input_raw (uppercased) equals a GNAF address_label exactly.
   # Ideal for re-processing previously matched/standardised output.
   # ------------------------------------------------------------------
+  # This used to be gated on at least 5% of the RAW inputs already equalling
+  # their standardised form - that is, on them already being verbatim GNAF
+  # labels. But the path deliberately keys on input_standardised precisely so
+  # that abbreviated input ("12 Smith St") still reaches the label it belongs
+  # to, and such a batch scores 0% on that test. The gate therefore turned the
+  # path off for exactly the input it was built to catch. The lookup is one
+  # query over the distinct keys, so it is cheap enough to always attempt.
   exact_timer <- proc.time()[["elapsed"]]
-  raw_is_standard <- toupper(trimws(.repair_address_encoding(slow_parsed$input_raw))) ==
-    slow_parsed$input_standardised
-  use_exact_label_path <- nrow(slow_parsed) <= 100L ||
-    mean(raw_is_standard, na.rm = TRUE) >= 0.05
-  exact_path <- if (isTRUE(use_exact_label_path)) {
-    .exact_label_match(
-      con, slow_parsed, include_custom, alias_types, weights, min_score
-    )
-  } else {
-    NULL
-  }
+  exact_path <- .exact_label_match(
+    con, slow_parsed, include_custom, alias_types, weights, min_score
+  )
   verbose_stats$exact_elapsed <- proc.time()[["elapsed"]] - exact_timer
   if (!is.null(exact_path) && nrow(exact_path) > 0L) {
     results[["exact"]] <- exact_path
@@ -632,9 +737,13 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   # nothing and the existing result stands.
   # ------------------------------------------------------------------
   if (isTRUE(street_number_fallback)) {
+    # "identity" belongs here too. Without it, an input that only the
+    # exact-component/postcode-correction search answered has no row in
+    # best_overall, counts as unmatched, and triggers a full street-name
+    # search whose result the identity ranking then discards anyway.
     combined_so_far <- rbindlist(
       Filter(function(r) !is.null(r) && nrow(r) > 0L,
-             results[c("postcode", "no_postcode", "locality")]),
+             results[c("identity", "postcode", "no_postcode", "locality")]),
       fill = TRUE, use.names = TRUE
     )
     best_overall <- if (nrow(combined_so_far) > 0L) {
@@ -730,6 +839,15 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   out <- merge(parsed, out, by = "input_id", all.x = TRUE, sort = FALSE)
   out[, matched := !is.na(address_detail_pid)]
   out <- .append_match_status(out, parsed, diagnostics)
+  # A caller-supplied PID that resolved to nothing is a specific, actionable
+  # condition; reporting it as a parse or candidate failure would hide that the
+  # PID itself is the problem (commonly a PID retired by a later GNAF release).
+  if (!is.null(address_detail_pid) && nrow(out) > 0L) {
+    supplied_pid <- trimws(address_detail_pid)
+    has_supplied_pid <- !is.na(supplied_pid) & nzchar(supplied_pid)
+    out[matched == FALSE & has_supplied_pid[input_id],
+        match_status := "pid_not_found"]
+  }
 
   cols_first <- c("input_id", "input_raw", "input_standardised", "address_label", "match_rank",
                   "matched", "match_status", "match_basis", "total_score", "score_postcode", "score_suburb",
@@ -901,7 +1019,10 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
 # Core query runner shared by all paths.
 # inputs_tbl  : name of a duckdb_register'd virtual table of parsed inputs
 # gnaf_tbl    : "gnaf_addresses" or "custom_addresses"
-# join_clause : SQL ON expression (uses aliases i = inputs, g = gnaf)
+# join_clause : SQL ON expression (uses aliases i = inputs, g = gnaf).
+#               Write {eff_street_name} rather than g.street_name to match on
+#               the street name - it expands to the backfilled name for rows
+#               whose street_type is blank. See the substitution below.
 # pre_filter  : additional WHERE predicates (coarse, no JW)
 #
 # Design notes:
@@ -953,6 +1074,14 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   } else ""
   eff_name_expr <- if (has_sti) "COALESCE(sti.effective_name, g.street_name)" else "g.street_name"
   eff_type_expr <- if (has_sti) "COALESCE(sti.effective_type, g.street_type)" else "g.street_type"
+  # A join_clause that matches on the street name must compare against the
+  # backfilled name, not the raw column: a blank-street_type row keeps its type
+  # word inside street_name ("THE POINT CIRCUIT"), so an equi-join on the raw
+  # value can never meet parsed input ("THE POINT" + "CIRCUIT") and the row is
+  # unreachable by the very paths meant to find it. Callers write the
+  # placeholder below; the sti join is emitted BEFORE the inputs join so the ON
+  # clause can see it.
+  join_clause <- gsub("{eff_street_name}", eff_name_expr, join_clause, fixed = TRUE)
   raw_projection <- sprintf("SELECT
     g.address_detail_pid, g.address_label,
     g.postcode, g.locality_name, g.state, g.building_name,
@@ -974,10 +1103,11 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   candidate_sql <- if (split_number) {
     branch <- function(predicate) sprintf(
       "%s
-       FROM %s g JOIN %s i ON (%s) AND (%s)
+       FROM %s g
        %s
+       JOIN %s i ON (%s) AND (%s)
        WHERE %s",
-      raw_projection, gnaf_tbl, inputs_tbl, join_clause, predicate, sti_join, pre_filter
+      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, predicate, pre_filter
     )
     paste(c(
       branch(paste(
@@ -1017,10 +1147,11 @@ gnaf_match <- function(addresses, con, max_results = 1L, min_score = 60L,
   } else {
     sprintf(
       "%s
-       FROM %s g JOIN %s i ON %s
+       FROM %s g
        %s
+       JOIN %s i ON %s
        WHERE %s",
-      raw_projection, gnaf_tbl, inputs_tbl, join_clause, sti_join, pre_filter
+      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, pre_filter
     )
   }
 
@@ -1159,7 +1290,7 @@ WHERE r.match_rank <= %d
   )
   join_on <- paste(
     "g.postcode = i.in_postcode",
-    "AND g.street_name = i.in_street_name"
+    "AND {eff_street_name} = i.in_street_name"
   )
   out <- .run_duckdb_score_query(
     con, "__gnafr_exact_component_inputs__", "gnaf_addresses",
@@ -1198,7 +1329,25 @@ WHERE r.match_rank <= %d
 
   alias_sql <- .alias_type_sql(alias_types)
   join_on  <- "g.postcode = i.in_postcode"
-  split_number <- nrow(inputs_dt) > 100L
+  # Splitting the number predicate into one UNION ALL branch per case lets
+  # DuckDB filter each branch at join time, but costs a separate pass over
+  # gnaf_addresses per branch (six, measured as ~6x the row groups read).
+  # Below the crossover the single pass with the OR'd pre-filter wins; above
+  # it the per-branch selectivity pays for the extra passes. Both forms return
+  # byte-identical results, so this is purely a cost trade-off.
+  #
+  # Measured on QLD (13.9M rows, 16 threads), postcode path, cache disabled:
+  #     n      split    single
+  #   2,000   17.1s     12.4s    <- single, 1.38x (mean of 3 interleaved runs)
+  #   8,000   39.3s     34.0s    <- single, indicative only
+  #  15,000   58.0s     65.2s    <- split,  indicative only
+  #  30,000  104.7s    123.1s    <- split,  indicative only
+  # Only the 2,000 row is replicated; the others are single runs taken in
+  # separate sessions, where page-cache state moves timings by 10-15% - enough
+  # to blur where exactly the crossover falls. 10,000 is a mid-range estimate,
+  # not a sharp optimum. Re-measure (interleaved, several reps) before moving
+  # it, and if the candidate table or core count changes a lot.
+  split_number <- nrow(inputs_dt) > 10000L
   pre_filt <- paste(
     "i.in_postcode IS NOT NULL",
     if (!split_number) paste("AND", .number_prefilter_sql()) else "",
@@ -1266,6 +1415,11 @@ WHERE r.match_rank <= %d
 # database access, so it can't be complete, and its "search one word further
 # left" strategy still fails when *both* words of a two-word suburb collide
 # with the vocabulary, e.g. "River Heights" - RIVER is also a street type).
+# The shape that reaches here is the suburb standing alone after the number,
+# as in "12 RIVER HEIGHTS QLD 4059" (street RIVER, type HEIGHTS, locality NA).
+# An input that also carries a real street name, such as "190 MUSGRAVE RIVER
+# HEIGHTS QLD 4059", parses to locality "HEIGHTS" instead and so is not
+# recovered here - it is left to the locality fallback's fuzzy suburb search.
 #
 # Targets only the unambiguous signature of this failure: in_locality is NA
 # but there's leftover street text and a parsed postcode. Reconstructs the
@@ -1480,7 +1634,15 @@ WHERE r.match_rank <= %d
   ), add = TRUE)
 
   alias_sql <- .alias_type_sql(alias_types)
-  split_number <- nrow(expanded) > 100L
+  # Unlike the postcode path, the branch split never pays off here: this path
+  # runs on a small, already-filtered set of weak inputs, so the six extra
+  # passes over gnaf_addresses dwarf any selectivity they buy. Measured on QLD
+  # (13.9M rows, 16 threads), locality path, cache disabled -- split vs single:
+  # n=2,000 8.7s/2.1s (4.1x, mean of 3 interleaved runs), and single-run
+  # n=8,000 10.95s/4.94s, n=15,000 15.58s/9.64s, n=30,000 21.83s/17.19s.
+  # Single wins at every size tested, by roughly 1.3x to 4x, so there is no
+  # threshold to tune here. Results are byte-identical either way.
+  split_number <- FALSE
   pre_filter <- paste(
     if (split_number) "TRUE" else .number_prefilter_sql(),
     if (!is.null(alias_sql)) paste("AND", alias_sql) else ""
@@ -1530,7 +1692,7 @@ WHERE r.match_rank <= %d
   if (nrow(has_pc) > 0L) {
     duckdb::duckdb_register(con, "__gnafr_snr_pc__", has_pc, overwrite = TRUE)
     on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_snr_pc__"), silent = TRUE))
-    join_on <- "g.postcode = i.in_postcode AND g.street_name = i.in_street_name"
+    join_on <- "g.postcode = i.in_postcode AND {eff_street_name} = i.in_street_name"
     pc_res <- .run_duckdb_score_query(
       con, "__gnafr_snr_pc__", "gnaf_addresses",
       join_on, pre_filter, weights, max_results, min_score, verbose,
@@ -1550,7 +1712,7 @@ WHERE r.match_rank <= %d
   if (nrow(no_pc) > 0L) {
     duckdb::duckdb_register(con, "__gnafr_snr_st__", no_pc, overwrite = TRUE)
     on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_snr_st__"), silent = TRUE), add = TRUE)
-    join_on <- "g.state = i.in_state AND g.street_name = i.in_street_name"
+    join_on <- "g.state = i.in_state AND {eff_street_name} = i.in_street_name"
     st_res <- .run_duckdb_score_query(
       con, "__gnafr_snr_st__", "gnaf_addresses",
       join_on, pre_filter, weights, max_results, min_score, verbose,
@@ -1762,6 +1924,53 @@ WHERE r.match_rank <= %d
   out
 }
 
+# Deterministic address_detail_pid lookup. `pids` is row-parallel to
+# `addresses` (NA / blank = none supplied for that row). A supplied PID is an
+# explicit instruction, so this bypasses parsing, scoring, the match cache and
+# the alias_types filter entirely: the named row is the answer. Returns NULL
+# when no supplied PID resolves, otherwise list(rows, parsed, ids) in exactly
+# the shape .exact_index_match() returns, so both share the fast-path merge.
+.pid_match <- function(con, pids, addresses, include_custom, weights, normalize) {
+  pids <- trimws(pids)
+  usable <- !is.na(pids) & nzchar(pids)
+  if (!any(usable)) return(NULL)
+
+  wanted <- data.table(address_detail_pid = unique(pids[usable]))
+  duckdb::duckdb_register(con, "__gnafr_pid_in__", wanted, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_pid_in__"), silent = TRUE))
+
+  tables <- "gnaf_addresses"
+  if (isTRUE(include_custom) && .table_has_rows(con, "custom_addresses"))
+    tables <- c(tables, "custom_addresses")
+  hits <- rbindlist(lapply(tables, function(tbl) {
+    setDT(DBI::dbGetQuery(con, sprintf(
+      "SELECT %s FROM %s g JOIN __gnafr_pid_in__ p USING (address_detail_pid)",
+      .GNAF_SELECT_COLS, tbl
+    )))
+  }), use.names = TRUE, fill = TRUE)
+  if (nrow(hits) == 0L) return(NULL)
+  # gnaf_addresses is queried first, so a PID present in both tables keeps its
+  # GNAF row.
+  hits <- unique(hits, by = "address_detail_pid")
+
+  ids <- which(usable)
+  at  <- match(pids[ids], hits$address_detail_pid)
+  ids <- ids[!is.na(at)]
+  at  <- at[!is.na(at)]
+  if (length(ids) == 0L) return(NULL)
+
+  rows <- hits[at]
+  scores <- .perfect_scores(weights)
+  for (nm in names(scores)) set(rows, j = nm, value = scores[[nm]])
+  rows[, `:=`(match_basis = "address_detail_pid", match_rank = 1L,
+              input_id = ids)]
+  # Echo back whatever the caller actually supplied for the row.
+  raw <- fifelse(is.na(addresses[ids]), pids[ids], addresses[ids])
+  list(rows = rows,
+       parsed = .exact_hit_parsed(rows, raw, con, normalize),
+       ids = ids)
+}
+
 # Exact address_label pass: returns scored candidate pairs for any input whose
 # standardised text (uppercased, abbreviations expanded) matches a GNAF
 # address_label exactly. Keying on the standardised form rather than the raw
@@ -1903,6 +2112,15 @@ WHERE r.match_rank <= %d
     )
   )
   if (!is.null(verbose_stats)) {
+    if (isTRUE(verbose_stats$pid_inputs > 0L)) {
+      cli::cli_li(
+        sprintf(
+          "Deterministic address_detail_pid matches: %s in %s.",
+          cli::col_green(format(verbose_stats$pid_inputs, big.mark = ",")),
+          cli::col_cyan(sprintf("%.2fs", verbose_stats$pid_elapsed))
+        )
+      )
+    }
     if (isTRUE(verbose_stats$fast_inputs > 0L)) {
       cli::cli_li(
         sprintf(

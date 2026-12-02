@@ -1176,7 +1176,12 @@ address_parse <- function(addresses, normalize = TRUE) {
   # plausibly look like a street type (exact key, or close fuzzy match).
   resolved_by_comma <- FALSE
   if (!is.na(comma_word)) {
-    cw_all <- gregexpr(paste0("\\b", comma_word, "\\b"), addr, perl = TRUE)[[1L]]
+    # \Q...\E so a word carrying regex metacharacters is matched literally.
+    # Every live caller passes NA here, so this branch is currently unreachable
+    # (its only non-NA caller, .address_parse_legacy, returns on its first
+    # line) - escaped anyway so reviving the comma hint cannot introduce a
+    # malformed pattern.
+    cw_all <- gregexpr(paste0("\\b\\Q", comma_word, "\\E\\b"), addr, perl = TRUE)[[1L]]
     if (cw_all[1L] > 0L) {
       cw_canon <- unname(st_map[comma_word])
       if (is.na(cw_canon)) {
@@ -1535,12 +1540,21 @@ address_parse <- function(addresses, normalize = TRUE) {
 # suffix, e.g. "190A", "3A-5B") into first / last / suffix components.
 .split_number_vec <- function(x) {
   head_tok <- sub("-.*$", "", x)
-  first    <- as.integer(sub("[A-Z]+$", "", head_tok))
-  sfx      <- sub("^\\d+([A-Z]?).*$", "\\1", head_tok)
-  suffix   <- fifelse(nzchar(sfx), sfx, NA_character_)
+  # A digit run too long for an integer gives NA, which is the right answer for
+  # a house number - but as.integer() also emits "NAs introduced by coercion to
+  # integer range", and a warning surfacing out of address_parse() looks like a
+  # fault in the caller's data handling rather than one absurd input.
+  first    <- suppressWarnings(as.integer(sub("[A-Z]+$", "", head_tok)))
+  # Anchored match rather than sub(): sub() returns the subject UNCHANGED when
+  # the pattern does not match, so a token not starting with digits would come
+  # back whole and be reported as a number suffix.
+  sfx      <- stringi::stri_match_first_regex(head_tok, "^[0-9]+([A-Z]?)")[, 2L]
+  suffix   <- fifelse(!is.na(sfx) & nzchar(sfx), sfx, NA_character_)
   last     <- rep(NA_integer_, length(x))
   has_r    <- grepl("-", x, fixed = TRUE)
-  last[has_r] <- as.integer(sub("[A-Z]+$", "", sub("^.*-", "", x[has_r])))
+  last[has_r] <- suppressWarnings(
+    as.integer(sub("[A-Z]+$", "", sub("^.*-", "", x[has_r])))
+  )
   list(first = first, last = last, suffix = suffix)
 }
 

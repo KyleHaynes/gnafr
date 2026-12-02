@@ -193,8 +193,10 @@ gnaf_remove_geography <- function(con, name) {
 }
 
 .geography_table_name <- function(table) {
-  protected <- c("gnaf_addresses", "custom_addresses", "gnaf_match_cache",
-                 "gnaf_locality_index", "gnaf_geographies")
+  # Every table gnafr owns, so an enrichment table can never be registered
+  # over one. Built from the shared list, which gained the exact-label and
+  # street-type indexes after this check was first written.
+  protected <- c("gnaf_addresses", "custom_addresses", .GNAFR_INTERNAL_TABLES)
   if (!is.character(table) || length(table) != 1L || is.na(table) || !nzchar(table) ||
       tolower(table) %in% protected)
     stop("Choose an enrichment table, not a GNAF source or system table", call. = FALSE)

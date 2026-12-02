@@ -51,6 +51,9 @@ zero to match-ready against the raw G-NAF \strong{Standard} PSV product:
   \item \code{\link{gnaf_load_psv}} — load every requested state's
     standard, locality-alias and street-alias address records, capturing
     every column the raw extract provides (see \code{\link{gnaf_load_psv}}).
+    This also builds the locality, street-type and exact-label lookup
+    indexes, so no separate call to
+    \code{\link{gnaf_rebuild_exact_index}} is needed.
   \item \code{\link{gnaf_build_street_aliases}} — derive number-free
     street-only fallback rows.
   \item \code{\link{gnaf_status}} — print a final row-count summary.

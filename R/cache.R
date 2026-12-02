@@ -39,7 +39,14 @@
 # v20: the parser keeps a street-type word inside a suburb name (Paradise Point,
 # Surfers Paradise, Palm Cove) out of the street type, so parsed components and
 # scores change for those inputs.
-.CACHE_ALGORITHM_VERSION <- 20L
+# v21: GNAF rows whose street_type is blank are now reachable by the paths that
+# match on street name (the exact-component and street-number-relaxed searches
+# joined on the raw, type-inclusive street_name, which parsed input could never
+# equal), so inputs on those streets find candidates they previously missed
+# entirely. A label-shaped key that two addresses can claim is also no longer
+# answered from the exact-label index, and flat/level designators in
+# address_label are canonicalised - previously-cached winners are stale.
+.CACHE_ALGORITHM_VERSION <- 21L
 
 #' Show the current state of the match cache
 #'
@@ -307,6 +314,13 @@ gnaf_cache_sample <- function(con, n = 10L, cached_on = NULL,
   paste("WHERE", paste(clauses, collapse = " AND "))
 }
 
+# Render a user-supplied bound as a literal to compare against cached_at.
+#
+# UTC on both sides, deliberately. cached_at is a naive TIMESTAMP defaulted
+# from CURRENT_TIMESTAMP, and DuckDB resolves that to UTC rather than to the
+# machine's wall clock - verified by inserting a defaulted row on a UTC+10
+# machine and reading back the UTC time. So a POSIXct bound is converted to
+# UTC to match, and a Date is taken as the start of that UTC day.
 .cache_timestamp_string <- function(x, arg) {
   if (length(x) != 1L) {
     stop("'", arg, "' must be a single value coercible to POSIXct",

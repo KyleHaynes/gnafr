@@ -4,24 +4,28 @@
 \alias{read_shapefile}
 \title{Read a shapefile and print available columns}
 \usage{
-read_shapefile(
-  path = "C:/temp/sa2/SA2_2021_AUST_GDA2020.shp",
-  quiet = FALSE,
-  ...
-)
+read_shapefile(path = .default_sa2_shapefile(), quiet = FALSE, ...)
 }
 \arguments{
-\item{path}{Path to a shapefile (.shp).}
+\item{path}{Path to a shapefile (.shp). Defaults to the bundled SA2 2021
+boundaries.}
 
-\item{quiet}{If `FALSE` (default), print read messages, CRS and attribute columns.}
+\item{quiet}{If \code{FALSE} (default), print read messages, CRS and attribute columns.}
 
-\item{...}{Passed to `sf::st_read`.}
+\item{...}{Passed to \code{sf::st_read}.}
 }
 \value{
-An `sf` object (invisible).
+An \code{sf} object (invisible).
 }
 \description{
-This reads a polygon shapefile using the `sf` package and verbosely prints
-the non-geometry column names and their classes. Default path is
-`C:/temp/sa2/SA2_2021_AUST_GDA2020.shp`.
+This reads a polygon shapefile using the \code{sf} package and verbosely prints
+the non-geometry column names and their classes. It defaults to the ABS SA2
+2021 boundaries shipped with the package, so it works out of the box on any
+platform (the previous default was a \file{C:/temp} path that only ever
+existed on one machine).
+}
+\examples{
+\dontrun{
+sa2 <- read_shapefile()
+}
 }

@@ -539,3 +539,212 @@ test_that("equally scored candidates are ordered by nearest house number, not by
   expect_identical(one$address_detail_pid, "B_NEAR")
   expect_false("number_distance" %in% names(both))
 })
+
+# ---------------------------------------------------------------------------
+# address_detail_pid: deterministic lookup
+# ---------------------------------------------------------------------------
+
+test_that("a supplied address_detail_pid is resolved deterministically", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  out <- gnaf_match(address_detail_pid = c("A", "LOT"), con = con,
+                    cache = FALSE, verbose = FALSE)
+  expect_identical(nrow(out), 2L)
+  expect_identical(out$address_detail_pid, c("A", "LOT"))
+  expect_true(all(out$matched))
+  expect_identical(unique(out$match_basis), "address_detail_pid")
+  expect_identical(unique(out$match_status), "matched")
+  expect_identical(out$total_score, c(100L, 100L))
+  expect_identical(out$match_rank, c(1L, 1L))
+  # The row returned is the named row, in full.
+  expect_identical(out$address_label[[1L]],
+                   "UNIT 2 LEVEL 3 10 SMITH STREET, ST LUCIA QLD 4067")
+  expect_identical(out$locality_name[[2L]], "WESTBROOK")
+  # With no address text, input_raw echoes what the caller supplied.
+  expect_identical(out$input_raw, c("A", "LOT"))
+})
+
+test_that("address_detail_pid and addresses are row-parallel", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  out <- gnaf_match(
+    c("10 Smith Street, St Lucia QLD 4067", NA, "10 Main Road, Springfield QLD 4000"),
+    con, address_detail_pid = c(NA, "LOT", NA), cache = FALSE, verbose = FALSE
+  )
+  expect_identical(nrow(out), 3L)
+  expect_identical(out[input_id == 2L]$match_basis, "address_detail_pid")
+  expect_identical(out[input_id == 2L]$address_detail_pid, "LOT")
+  # That row had no address text, so input_raw echoes the PID instead.
+  expect_identical(out[input_id == 2L]$input_raw, "LOT")
+  # Its neighbours still go through the ordinary pipeline.
+  expect_true(all(out[input_id != 2L]$match_basis != "address_detail_pid"))
+  expect_true(all(out[input_id != 2L]$matched))
+  expect_identical(out[input_id == 3L]$address_detail_pid, "QLD")
+})
+
+test_that("an explicit address_detail_pid outranks the address text", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # The text names A2; the PID names an entirely different address.
+  out <- gnaf_match("10 Smith Street, St Lucia QLD 4067", con,
+                    address_detail_pid = "LOT", cache = FALSE, verbose = FALSE)
+  expect_identical(out$address_detail_pid, "LOT")
+  expect_identical(out$match_basis, "address_detail_pid")
+  expect_identical(out$input_raw, "10 Smith Street, St Lucia QLD 4067")
+})
+
+test_that("an unknown address_detail_pid reports pid_not_found", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # Nothing else to go on: unmatched, with the PID named as the reason.
+  alone <- gnaf_match(address_detail_pid = "NO_SUCH_PID", con = con,
+                      cache = FALSE, verbose = FALSE)
+  expect_identical(nrow(alone), 1L)
+  expect_false(alone$matched)
+  expect_identical(alone$match_status, "pid_not_found")
+  expect_true(is.na(alone$address_detail_pid))
+
+  # With address text to fall back on, the ordinary pipeline still answers.
+  fell_through <- gnaf_match("10 Smith Street, St Lucia QLD 4067", con,
+                             address_detail_pid = "NO_SUCH_PID",
+                             cache = FALSE, verbose = FALSE)
+  expect_true(fell_through$matched)
+  expect_false(identical(fell_through$match_basis, "address_detail_pid"))
+  expect_identical(fell_through$match_status, "matched")
+})
+
+test_that("address_detail_pid resolves alias rows and ignores alias filters", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  out <- gnaf_match(address_detail_pid = "ALIAS", con = con,
+                    include_aliases = FALSE, cache = FALSE, verbose = FALSE)
+  expect_true(out$matched)
+  expect_identical(out$address_detail_pid, "ALIAS")
+  expect_identical(out$alias_type, "STREET:SYN")
+})
+
+test_that("address_detail_pid validates its length and type", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # Length 1 recycles across every input.
+  recycled <- gnaf_match(c(NA, NA), con, address_detail_pid = "A",
+                         cache = FALSE, verbose = FALSE)
+  expect_identical(nrow(recycled), 2L)
+  expect_identical(recycled$address_detail_pid, c("A", "A"))
+
+  expect_error(
+    gnaf_match(c("a", "b", "c"), con, address_detail_pid = c("A", "LOT"),
+               verbose = FALSE),
+    "must be length 1 or the same length", fixed = TRUE
+  )
+  expect_error(gnaf_match(address_detail_pid = 123, con = con, verbose = FALSE),
+               "must be a non-empty character vector", fixed = TRUE)
+  expect_error(gnaf_match(con = con, verbose = FALSE),
+               "'address_detail_pid' must be supplied", fixed = TRUE)
+})
+
+test_that("a PID match skips parsing, scoring and the cache", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # Deliberately unparseable text alongside a PID: the PID still answers, which
+  # it could not do if the row had to be parsed first.
+  out <- gnaf_match("!!! not an address !!!", con, address_detail_pid = "A",
+                    cache = TRUE, verbose = FALSE)
+  expect_identical(out$address_detail_pid, "A")
+  expect_identical(out$match_basis, "address_detail_pid")
+  # Nothing about a deterministic lookup belongs in the score cache.
+  cached <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM gnaf_match_cache")$n
+  expect_identical(as.integer(cached), 0L)
+})
+
+test_that("the deprecated gnaf_match(con, addresses) order still works", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # `addresses` now defaults to NULL for PID-only calls, so the argument-order
+  # shim has to keep working off the connection check rather than a missing arg.
+  expect_warning(
+    out <- gnaf_match(con, "10 Smith Street, St Lucia QLD 4067",
+                      cache = FALSE, verbose = FALSE),
+    "deprecated"
+  )
+  expect_true(out$matched)
+  expect_identical(out$address_detail_pid, "A2")
+})
+
+test_that("a blank-street_type street is found when GNAF has no such number", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  # GNAF leaves the type word inside street_name on these rows, so the
+  # backfill index splits them into THE POINT + CIRCUIT for scoring. The
+  # retrieval joins have to compare against that split too: joining on the raw
+  # street_name tests "THE POINT CIRCUIT" against parsed "THE POINT", which can
+  # never be equal, leaving the street unreachable by the street-name paths.
+  rows <- data.table(
+    address_detail_pid = c("CIRCUIT_8807", "OTHER_15"),
+    address_label = c("8807 THE POINT CIRCUIT, HOPE ISLAND QLD 4212",
+                      "15 BOTANICA DRIVE, HOPE ISLAND QLD 4212"),
+    number_first = c(8807L, 15L),
+    street_name = c("THE POINT CIRCUIT", "BOTANICA"),
+    street_type = c(NA_character_, "DRIVE"),
+    locality_name = "HOPE ISLAND",
+    state = "QLD",
+    postcode = 4212L
+  )
+  suppressMessages(gnaf_add(con, rows))
+
+  # Number 15 is not on The Point Circuit in this database, so only the
+  # street-number-relaxed path can answer it. It must still name that street
+  # rather than the unrelated address that happens to be at number 15.
+  out <- gnaf_match("15 The Point Circuit, Hope Island QLD 4212", con,
+                    cache = FALSE, verbose = FALSE)
+  expect_identical(out$address_detail_pid, "CIRCUIT_8807")
+  # The backfilled split is used for retrieval and scoring only: the row is
+  # reported with the components GNAF actually stores, as documented on
+  # gnaf_rebuild_street_type_index().
+  expect_identical(out$street_name, "THE POINT CIRCUIT")
+  expect_true(is.na(out$street_type))
+  # The street name agreed exactly once compared like with like, so this is a
+  # real match rather than a weak fuzzy one.
+  expect_gt(out$score_street_name, 0L)
+})
+
+test_that("a custom address is still matched when an exact-label index exists", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(data.table(
+    address_detail_pid = "G1",
+    address_label = "5 MAIN STREET, KEPERRA QLD 4054",
+    number_first = 5L, street_name = "MAIN", street_type = "STREET",
+    locality_name = "KEPERRA", state = "QLD", postcode = 4054L,
+    source = "gnaf")))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_exact_index(con)
+
+  # No address_label, which gnaf_add() allows - so nothing about this row can
+  # be compared against the index's keys.
+  suppressMessages(gnaf_add(con, data.table(
+    address_detail_pid = "C1", number_first = 5L, street_name = "MAIN",
+    street_type = "STREET", locality_name = "KEPERRA", state = "QLD",
+    postcode = 4054L)))
+
+  # Answering from the index would hand back G1 at a perfect score and retire
+  # the input, so the custom row would never be retrieved by any later path.
+  out <- gnaf_match("5 MAIN STREET, KEPERRA QLD 4054", con,
+                    max_results = 2L, cache = FALSE, verbose = FALSE)
+  expect_true("C1" %in% out$address_detail_pid)
+
+  # Excluding custom addresses puts the fast path back in play.
+  out_gnaf <- gnaf_match("5 MAIN STREET, KEPERRA QLD 4054", con,
+                         include_custom = FALSE, cache = FALSE, verbose = FALSE)
+  expect_identical(out_gnaf$address_detail_pid, "G1")
+})

@@ -103,7 +103,7 @@ review <- gnaf_threshold_filter(
 # Illustrative rule: replace with the rule agreed from labelled examples.
 accepted <- results[
   matched == TRUE & match_rank == 1L &
-  total_score >= 90L & score_number == 10L & score_flat == 5L
+  total_score >= 90L & score_number == 30L & score_flat == 20L
 ]
 
 source_rows <- data.table(input_id = seq_along(addresses),

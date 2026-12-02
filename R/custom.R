@@ -83,6 +83,15 @@ gnaf_add <- function(con, addresses, upsert = FALSE) {
   dt[, source := "custom"]
   dt[, number_first := as.integer(number_first)]
   if ("number_last" %in% names(dt)) dt[, number_last := as.integer(number_last)]
+  # An optional column filled with a bare NA above is logical, so an absent
+  # longitude/latitude would be handed to DuckDB as BOOLEAN against a DOUBLE
+  # column, and date_created as BOOLEAN against DATE. Harmless while every
+  # value is NA, but it breaks as soon as one row carries a real coordinate.
+  for (col in c("longitude", "latitude")) {
+    if (col %in% names(dt)) set(dt, j = col, value = as.numeric(dt[[col]]))
+  }
+  if ("date_created" %in% names(dt))
+    set(dt, j = "date_created", value = as.Date(dt[["date_created"]]))
   dt[, postcode := as.integer(postcode)]
   dt[, date_created := as.Date(date_created)]
 
@@ -150,7 +159,7 @@ gnaf_add <- function(con, addresses, upsert = FALSE) {
   if (n_changed > 0L && DBI::dbExistsTable(con, "gnaf_locality_index")) {
     if (upsert) {
       # Updates can remove the last address in a locality.
-      gnaf_rebuild_locality_index(con)
+      .rebuild_locality_index(con)
     } else {
       DBI::dbExecute(con, "
         INSERT INTO gnaf_locality_index
@@ -166,7 +175,7 @@ gnaf_add <- function(con, addresses, upsert = FALSE) {
   if (n_changed > 0L && DBI::dbExistsTable(con, "gnaf_street_type_index")) {
     if (upsert) {
       # An update can flip street_type between NULL and non-NULL.
-      gnaf_rebuild_street_type_index(con)
+      .rebuild_street_type_index(con)
     } else {
       new_names <- DBI::dbGetQuery(con, "
         SELECT DISTINCT i.street_name
@@ -210,18 +219,23 @@ gnaf_remove_custom <- function(con, pids) {
   if (length(pids) == 0L) return(invisible(0L))
 
   ids <- data.table(address_detail_pid = unique(pids))
-  duckdb::duckdb_register(con, "__gnafr_delete__", ids, overwrite = TRUE)
-  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_delete__"), silent = TRUE), add = TRUE)
+  # Transaction opened before the view is registered, so that on the error path
+  # the handlers unwind in the right order: rollback first, then unregister.
+  # on.exit runs handlers in registration order, so registering the view first
+  # (as this did) would pull the view out from under the rollback. gnaf_add()
+  # already has this ordering.
   DBI::dbBegin(con)
   committed <- FALSE
-  on.exit(if (!committed) DBI::dbRollback(con), add = TRUE)
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
+  duckdb::duckdb_register(con, "__gnafr_delete__", ids, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_delete__"), silent = TRUE), add = TRUE)
   n <- DBI::dbExecute(con, "
     DELETE FROM custom_addresses
     WHERE address_detail_pid IN (SELECT address_detail_pid FROM __gnafr_delete__)
   ")
   if (n > 0L) {
-    gnaf_rebuild_locality_index(con)
-    if (DBI::dbExistsTable(con, "gnaf_street_type_index")) gnaf_rebuild_street_type_index(con)
+    .rebuild_locality_index(con)
+    if (DBI::dbExistsTable(con, "gnaf_street_type_index")) .rebuild_street_type_index(con)
     .invalidate_match_cache(con)
   }
   DBI::dbCommit(con)

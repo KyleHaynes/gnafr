@@ -144,7 +144,7 @@ weights** (`R/score.R`):
 
 ```{r}
 #| echo: false
-w <- list(postcode = 20, suburb = 15, street_name = 40, street_type = 10, number = 10, flat = 5)
+w <- gnafr:::.default_match_weights()
 data.frame(Component = names(w), Weight = unlist(w)) |> knitr::kable()
 ```
 
@@ -154,12 +154,12 @@ a number-sensitive workflow — but note this **disables the match cache for tha
 call** (cached scores were computed under the default weights, so reusing them under
 different weights would silently misreport).
 
-### Postcode (default weight 20)
+### Postcode (default weight 12)
 
 Exact match scores full weight. A difference of 1, 2, or 3 retains the existing
 70%, 40%, 20% partial-credit tiers. Outside those tiers, a single adjacent digit
 transposition receives 40% when the leading digit is unchanged: `4067` versus
-`4076` scores 8/20. Other digit substitutions and swaps involving the leading
+`4076` scores 5/12. Other digit substitutions and swaps involving the leading
 digit receive zero. Postcodes are compared as four digits, preserving the leading
 zero in Northern Territory codes. Missing or invalid values receive zero.
 
@@ -181,13 +181,13 @@ gnaf_add(con, data.table::data.table(
 
 # Postcode typo'd by one digit (4058 vs 4059) — the number and street still
 # match exactly, so the locality fallback finds it and scores the postcode
-# component at 70% of weight (round(20 * 0.7) = 14) instead of rejecting it.
+# component at 70% of weight (round(12 * 0.7) = 8) instead of rejecting it.
 gnaf_match("10 Musgrave Road, Red Hill QLD 4058", con, verbose = FALSE)[
   , .(matched, total_score, score_postcode, address_label)
 ]
 ```
 
-### Suburb / locality (default weight 15) and street name (default weight 40)
+### Suburb / locality (default weight 12) and street name (default weight 16)
 
 Both combine two metrics with equal weight:
 
@@ -197,13 +197,16 @@ Both combine two metrics with equal weight:
    and adjacent transpositions: `E = 1 - distance / max(lengths)`.
 
 The credit fraction is `max(0.05, 0.5 * J + 0.5 * E^2)`. This balances common
-prefixes against edits across the whole name. For example, input `XILLIAM`
-scores 27/40 against `WILLIAM`, ahead of 25/40 against `XILLIAMSON`. Previously,
-the prefix-heavy candidate won 29/40 versus 24/40.
+prefixes against edits across the whole name. The examples below are given as
+fractions of the component weight, since the weights themselves are tunable. For
+example, input `XILLIAM` earns about 68% of the name weight against `WILLIAM`,
+ahead of about 63% against `XILLIAMSON`. Under the previous rules the
+prefix-heavy candidate won, at roughly 73% versus 60%.
 
 Opposing whole-word directions (`NORTH`/`SOUTH` or `EAST`/`WEST`) halve the
 fraction. This applies independently to each name bucket: `MOUNT GRAVATT EAST`
-versus `MOUNT GRAVATT WEST` scores 17/40 as a street name, previously 36/40.
+versus `MOUNT GRAVATT WEST` earns about 43% of the street-name weight, down from
+roughly 90% under the previous rules.
 Words such as `EASTON` are not directions. Names containing both opposites on
 an axis do not assert a single direction on that axis.
 
@@ -273,7 +276,7 @@ Street directions also qualify this component: matching directions retain the
 street-type credit, a direction missing on one side halves it, and conflicting
 directions score zero. Codes such as `N` and `NTH` compare equal to `NORTH`.
 
-### Street number (default weight 10)
+### Street number (default weight 30)
 
 Both input and candidate ranges are treated as inclusive intervals:
 
@@ -363,7 +366,7 @@ resolution - useful when the street-number-relaxed fallback's exact street-name 
 doesn't find anything either.
 :::
 
-### Flat / unit and level (default weight 5)
+### Flat / unit and level (default weight 20)
 
 Flat and level identifiers are compared independently. Each earns full credit
 for agreement, half for a missing identifier on one side, and zero for conflict.

@@ -175,8 +175,10 @@ test_that("collapse and index changes roll back together on a failed load", {
   data.table::fwrite(collapse_csv_rows(), path)
   suppressMessages(gnaf_load(con, path))
   before <- DBI::dbGetQuery(con, "SELECT * FROM gnaf_addresses ORDER BY address_detail_pid")
+  # The loader calls the internal worker, not the exported wrapper: it already
+  # holds the transaction the wrapper would otherwise try to open.
   testthat::local_mocked_bindings(
-    gnaf_rebuild_locality_index = function(con) stop("index failed"))
+    .rebuild_locality_index = function(con) stop("index failed"))
   expect_error(suppressMessages(gnaf_load(con, path,
     collapse_same_coordinates = TRUE)), "index failed")
   expect_identical(DBI::dbGetQuery(con,

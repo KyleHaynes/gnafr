@@ -1,0 +1,366 @@
+# gnafr 0.0.6
+
+The first release since 0.0.3, so it also carries the unreleased 0.0.4 and
+0.0.5 below. **Upgrading from 0.0.3? Read these four things:**
+
+- **Scores will change.** Matching now puts far more weight on the house number
+  and the unit, and much less on the street name (0.0.4). A wrong house number
+  used to cost very little; now it costs a lot.
+- **The match cache is emptied.** Everything cached by an earlier version is
+  discarded, because the addresses and scores it holds are no longer the ones
+  gnafr would produce. The first run after upgrading is slower while it refills.
+- **`addresses` is now optional** in `gnaf_match()`, so you can look up G-NAF
+  PIDs on their own (0.0.5). Calls that pass addresses are unaffected.
+- **`library(gnafr)` now masks `View()`**, and prints the usual masking notice.
+  Use `utils::View()` for the original.
+
+## Fixes
+
+- **Streets whose type G-NAF leaves blank are findable again.** Some G-NAF
+  records keep the type word inside the street name (`THE POINT CIRCUIT`, with
+  no street type). Matching compared that against the parsed street name
+  (`THE POINT`), which can never be equal, so those streets were invisible to
+  both searches that match on street name — including the one that exists for a
+  house number G-NAF does not list yet. Such an address came back unmatched, or
+  matched to an unrelated street that happened to have that number in the same
+  postcode.
+- **A custom address is no longer hidden by a G-NAF one.** An input could be
+  answered from the address-label index and retired before the custom address
+  was looked for, so a custom record competing with a G-NAF address was
+  silently ignored — despite `gnaf_add()` promising custom records are included
+  in every match. The index is now skipped when the database holds custom
+  addresses; pass `include_custom = FALSE` to use it against G-NAF alone.
+- **A label that two addresses can claim now names neither.** It used to answer
+  with whichever one owned the label outright, which presented a coin flip as a
+  certainty. Those inputs now go to the full matcher, which scores and ranks the
+  candidates.
+- **`gnaf_build_street_aliases(overwrite = TRUE)` can no longer destroy the rows
+  it is replacing.** It deleted the street-only rows and rebuilt them without a
+  transaction, so an interrupted run left none at all — and nothing reported it,
+  while every street-without-a-number input quietly stopped matching. Rebuilding
+  the suburb and street-type indexes is now all-or-nothing too, and the
+  street-type rebuild works out its replacements before clearing anything.
+- **Unit and level words in `address_label` are now spelled out.** G-NAF stores
+  codes (`APT`, `SE`, `L`) and labels carried them through, while the rest of
+  gnafr works in full words — so a stored `APT 210 ...` and an input of
+  `APARTMENT 210 ...` never met, and unit and level addresses missed the fast
+  path. New labels read `APARTMENT`, `SUITE`, `LEVEL`, as street types already
+  did. Existing databases keep their old labels and still work, because both
+  spellings are indexed; reload to get the new labels.
+- **`gnaf_init()` now adds the `source` column** to a database made before that
+  column existed. `gnaf_load_pli()` tells you to run `gnaf_init()` to add it,
+  and it never did, so the advice could not be followed.
+- **PLI postcodes are no longer lost** when one Queensland address in G-NAF has
+  no suburb recorded. A single such row stopped every alias suburb from
+  contributing a postcode, and the affected PLI addresses were dropped as having
+  none.
+- **A label and the postcode stored beside it can no longer disagree.** An
+  unusable postcode in the raw extract left text in the label while the column
+  fell back to a different value, which made those rows unreachable by label.
+- **The short form of a street type is applied to the street**, not to a
+  building name that repeats it (`MAIN STREET CENTRE 5 MAIN STREET`).
+- **Viewing a result with no rows** says it is empty instead of failing. The
+  check counted columns, so anything with columns and no rows slipped through.
+- **A geography can no longer be registered over gnafr's own tables** — the
+  reserved list had not kept up with the newer indexes.
+- **An absurdly long house number** no longer produces a coercion warning out of
+  `address_parse()`.
+- Removing custom addresses cleans up in the right order if it fails partway,
+  and a custom address with no coordinates no longer sends the wrong column type
+  to the database.
+
+## Speed
+
+- **The index of already-clean labels is always consulted.** It was skipped
+  unless at least 5% of a batch was already in exact G-NAF form, which turned it
+  off for precisely the abbreviated addresses (`12 Smith St`) it exists to
+  catch.
+- **An address already settled by the exact-component search is no longer
+  searched for again** by the street-name fallback.
+- **`sample_gnaf()` no longer sorts the entire table** to return ten rows, and
+  reports address tables only, not gnafr's internal indexes.
+- Fewer round trips rebuilding the street-type overlay, and statistics are now
+  collected on the label index so the query planner can see it.
+
+## Also new since 0.0.3
+
+Added during 0.0.4/0.0.5 but not previously written up:
+
+- **`View()` and `View2()`** hand your data to whichever viewer the session
+  provides — VS Code, RStudio or the built-in grid — instead of failing when one
+  front end has replaced another. `options(suppress = TRUE)` stops them opening
+  anything, which helps when re-running a script. `View2()` is the same without
+  the `envir` argument.
+- **`collapse_same_coordinates = TRUE`** on `gnaf_load()`, `gnaf_load_psv()` and
+  `gnaf_build_db()` drops sub-addresses whose parent building has identical
+  coordinates, shrinking the table searched. Off by default: it gives up
+  unit-level detail and can change match coverage. To keep every record and only
+  change the address returned, use `gnaf_match(return_primary = TRUE)` instead.
+
+## Packaging
+
+- `NEWS.md` was committed as `NEWS.MD`, which R does not recognise on Linux or
+  macOS, so `news(package = "gnafr")` found nothing.
+- `vscode-R` was committed as a submodule reference with no `.gitmodules`, which
+  broke a fresh clone on every platform. It is now ignored.
+- `stats`, `tools` and `grDevices` are declared, and `R (>= 4.0)` is recorded as
+  the minimum (the viewer wrappers need it).
+- `read_shapefile()` defaults to the SA2 boundaries shipped with the package
+  rather than a `C:/temp` path.
+- `?gnafr` renders its function index properly instead of as raw markdown, and
+  the index now lists `View()` and `View2()`.
+
+
+# gnafr 0.0.5
+
+## Matching
+
+- **Look up an address by its G-NAF PID.** `gnaf_match()` takes
+  `address_detail_pid` for rows whose PID you already know. Each is fetched
+  directly, with every component at full marks and
+  `match_basis = "address_detail_pid"` — no parsing, scoring or caching. It runs
+  alongside `addresses`, so a mixed vector of known PIDs and free text resolves
+  in one call, and `addresses` may be left out entirely. Derived alias PIDs
+  resolve too. A PID that is not in the database falls back to the row's address
+  text if one was given, and otherwise returns
+  `match_status = "pid_not_found"`.
+
+## Speed
+
+- **Matching does fewer passes over the address table.** The number pre-filter
+  was split into six separate branches for any batch over 100 inputs, each one
+  its own scan of the table. The suburb path now always uses a single pass, and
+  the postcode path only splits above 10,000 inputs. Results are identical
+  either way — this is purely a question of cost.
+
+  On Queensland (13.9M rows, 16 threads, cache off), 2,000 inputs:
+  `gnaf_match()` 35.6s → 24.1s, of which the suburb path 8.7s → 2.1s and the
+  postcode path 17.1s → 12.4s. The suburb path gains at every size tested. For
+  the postcode path the crossover is somewhere between 8,000 and 15,000 inputs,
+  so 10,000 is a mid-range estimate rather than a sharp optimum. Re-measure
+  before retuning it: page-cache state moves timings by 10-15%.
+
+## Data loading
+
+- **Queensland's Property Location Index can be added.** `gnaf_load_pli()` adds
+  the PLI addresses G-NAF does not already have, as a step after
+  `gnaf_build_db()`. They arrive as ordinary addresses with `source = "pli"` and
+  PIDs like `PLI12345`, wrangled the way G-NAF is: labels built by the loader's
+  own code, lots used only where there is no street number, unit and
+  street-number suffixes kept, street directions turned into G-NAF's codes,
+  postcodes filled in from G-NAF, and coordinates converted from GDA94 to
+  GDA2020 (checked against G-NAF's own points). Two addresses differing only by
+  building name, or by `UNIT` against `SHOP`/`SUITE`, count as the same address.
+  It reports how many were already present and how many were added. On a
+  Queensland database and the 26 September 2026 extract, 95.5% of the PLI was
+  already in G-NAF and 124,039 addresses (4.4%) were added. See
+  `Adding PLI.md`.
+
+
+# gnafr 0.0.4
+
+## Matching
+
+- **Number and unit credit now depends on the street agreeing.** A house number
+  or unit only locates an address within a street, so it says nothing when the
+  street itself differs. Credit for both is scaled by street-name agreement:
+  unchanged for the same street or when either street name is missing, near zero
+  for an unrelated street. Previously a different street that happened to share
+  the number and unit could take the full number and unit weight and outrank the
+  right street whose number G-NAF does not list yet.
+
+  On real Queensland addresses retyped with a house number that does not exist
+  on their street, the wrong street was returned for 79% of inputs without a
+  unit and 48% with one; now 1% and 3%. On the simulated typo benchmark,
+  correct-PID moves 78.9% → 78.3% and about 1% of inputs move from matched to
+  unmatched, roughly half of them previously wrong. `total_score` is still the
+  sum of its component columns, and `gnaf_match_features()` still reports raw
+  agreement, unaffected by the scaling, so a fitted model's inputs do not shift
+  underneath it.
+- **Default weights rebalanced** to postcode 12, suburb 12, street name 16,
+  street type 10, number 30, unit 20 (from 20/15/40/10/10/5). The old weights
+  let a wrong unit still score 95.
+- **Addresses already in G-NAF form are answered without being parsed.** The
+  loaders build an index of every address's label and the common ways people
+  write it (`UNIT 5` as `U 5` or `5/12`, `STREET` as `ST`, the state left out).
+  An input naming exactly one address is returned straight from it at full
+  marks, without being parsed, standardised or scored. On 1.4 million labels
+  from a Queensland database a call fell from 668s to 54s. Only ordinary
+  addresses are indexed, and anything ambiguous goes to the full matcher. Add it
+  to an existing database with `gnaf_rebuild_exact_index(con)`; both loaders take
+  `exact_index = FALSE` to defer it.
+- **An exact label resolves to the address that owns it.** The previous
+  exact-label stage could return a street synonym that happens to share a real
+  address's label (right PID on 97.7% of a 1.4 million label sample, now 99.9%),
+  and reported lot-only labels as `weighted` even at 100 points, which sent
+  about 7% of exact labels down the slow path.
+- **Results answered from the label index are not written to the match cache**,
+  since they never read it. Without this a batch of clean addresses inserted
+  every one of its rows.
+- **Equal scores break the tie on the nearest house number**, then on PID, so an
+  address whose number is missing resolves to the closest real house on the
+  street rather than the lowest PID.
+
+## Address parsing
+
+- **Suburbs are no longer split across a street-type word.** `19 EXCALIBUR CT
+  PARADISE, POINT QLD 4216` read the street type as `PARADISE` and the suburb as
+  `POINT`; it now reads street `EXCALIBUR`, type `COURT`, suburb
+  `PARADISE POINT` — the same as if the comma were in the right place. A comma
+  landing inside a suburb name is repaired when the word before it is a suburb
+  word following a street type.
+- **Eighteen words that end suburb names far more often than they are used as
+  street types** are now read that way when a street type comes first:
+  `PARADISE`, `LOOKOUT`, `DOWNS`, `RANGE`, `BRANCH`, `ESTATE`, `RIDGE`, `COVE`,
+  `HARBOUR`, `GAP`, `RESERVE`, `GARDENS`, `POCKET`, `LANDING`, `GRANGE`, `NEST`,
+  `FLAT`, `JUNCTION` (Surfers Paradise, Point Lookout, Bracken Ridge, The Gap).
+
+  Chosen by counting every distinct Queensland street and suburb pair: correct
+  parses on comma-less inputs rise from 97.1% to 98.5% with none made worse, and
+  150 more of the 5,967 Queensland suburbs parse correctly with no regressions.
+  `CORNER` was tried and left out, being a real street type (`Blue Hills
+  Corner`).
+
+## App
+
+- `gnaf_app()` takes its weights and fallback threshold from the package
+  defaults, so it no longer starts on the superseded 20/15/40/10/10/5 weights —
+  which, being non-default, also silently bypassed the match cache.
+- The threshold filter and the app list results by rank rather than by score.
+
+## Misc
+
+- `library(gnafr)` prints a categorised index of every function. Silence it with
+  `options(gnafr.verbose = FALSE)` before loading, or wrap the call in
+  `suppressPackageStartupMessages()`. The same index appears on `?gnafr`.
+
+
+# gnafr 0.0.3
+
+## Address parsing
+
+- Read a descending hyphenated pair after a flat marker as a unit and a street
+  number, so `U 6019-6 Parkland Bvd` parses as unit `6019`, number `6` instead
+  of a single `6019-6` unit range. Ascending or equal ranges (`Unit 1-19`) are
+  still unit ranges, and the pair is left alone when a separate street number
+  is also present.
+- Recover missing locality boundaries for adjacent-letter swaps such as
+  `UBRLEIGH HEADS` and `SUFRERS PARADISE`, using a unique postcode/state
+  reference match and preserving the typed spelling for scoring.
+- Keep `ST` as the street type after a compass word in the name (e.g.
+  `LITTLE WEST ST WINSTON`), while continuing to recognise `ROAD ST LUCIA`.
+  Invalidate cached scores from the previous parsing rules.
+- Keep `RIVER HEADS` and `LITTLE RIVER` together as localities when an earlier
+  street type establishes the boundary, while retaining genuine `RIVER` types.
+- With locality fallback enabled, recover a missing locality from a unique
+  multi-word tail within one edit of a reference locality in the supplied
+  postcode/state. Preserve the input spelling for scoring and reject ambiguous
+  recoveries. This fixes `89 THE ESPLANADE S LUCIA QLD 4067` without treating
+  `S LUCIA` as an exact match to `ST LUCIA`. Older match-cache entries are ignored.
+- Recognise a state/territory written as its full name (`QUEENSLAND`) or, next
+  to a postcode, a bare initial (`Q`), instead of absorbing it into the
+  locality. `NSW`/`NT` share the initial `N`, so neither gets a bare-letter form.
+- Fix an inconsistency where a typo inside a flat/unit/building prefix (e.g.
+  `"UNIT 3 221 The Avene"`) could split a whole-name street like "The Avenue"
+  into a fake name + type, something the correctly-spelled address never did.
+  Fix a related bug where the same kind of prefix, without a comma, could
+  make the parser read the house number itself as the street name (e.g.
+  `"UNIT 5 10 Esplanade"`).
+
+## Matching and scoring
+
+- Rank candidate addresses by exact component matching: fully exact matches first,
+  then unique otherwise-exact matches with a different postcode, then remaining
+  candidates by weighted score. Require matching state and street type when supplied,
+  and exact street number, street name, and locality for special preference. Add
+  `match_basis` field to indicate ranking category (`exact_components`, 
+  `postcode_only`, `weighted`, or `NA`). With locality fallback enabled, run a
+  targeted exact-locality search across postcodes for sufficiently specified
+  inputs, independent of weighted scores. Bumps the match-cache algorithm version,
+  so old cached entries are no longer served.
+- Some real GNAF records have a blank street type, with any type word baked
+  into the street name instead (e.g. `street_name = "THE POINT CIRCUIT"`,
+  `street_type = NULL`) - about 0.9% of rows in a full GNAF load. Scoring now
+  compares these against a backfilled name/type split (new
+  `gnaf_street_type_index`, built by `gnaf_load`/`gnaf_load_psv`/`gnaf_add`
+  and rebuildable via `gnaf_rebuild_street_type_index()`) instead of the raw,
+  type-inclusive street name, fixing an otherwise-correct match scoring well
+  below its true quality. Bumps the match-cache algorithm version, so old
+  cached scores for these rows are no longer served. **Existing databases
+  need one explicit `gnaf_init(con)` call after upgrading** to create and
+  backfill the new index - `gnaf_match()` does not call it automatically.
+ - Add a compact `gnaf_street_type_index` and an accompanying
+   `gnaf_rebuild_street_type_index()` convenience function to derive a
+   best-effort `(effective_name, effective_type)` split for `street_name`
+   values whose `street_type` is missing. Both the SQL bulk path and the R
+   scoring code overlay this backfilled split so blank-type rows compare
+   like-for-like with parsed input. The index is created and backfilled by
+   `gnaf_init()` when needed; `gnaf_add()` updates the index for new custom
+   rows and `gnaf_remove_custom()` triggers a rebuild when rows are removed.
+ - Bump the match-cache algorithm (now v16) to reflect the street-type and
+   locality-recovery changes; previously cached matches for affected rows are
+   invalidated.
+- Prefer explicit street numbers over lots in retrieval and scoring, and prevent
+  lot-only labels from supplying a fallback house number. Ignore older cache entries.
+- Add `gnaf_match_features()` for separate identifier conflicts, missing evidence,
+  unweighted component agreement, both text comparisons and returned-candidate ties.
+- Allow `gnaf_text_scores(input = "standardised")`; the default remains normalised
+  raw input. Neither text comparison participates in the current ranking.
+- Add a development workflow for logistic calibration against verified labels,
+  with separate validation and test groups. No learned model is enabled by default.
+- Short-circuit the common DuckDB scoring cases so unchanged values skip
+  expensive work: already-canonical street types use a constant `IN` set instead
+  of walking every abbreviation CASE arm, digitless street-only alias labels skip
+  the street-specific number-token regex, suffixes are only extracted when a
+  digit-letter sequence is present, and zero-padding stripping only runs its
+  regex on values starting with `0`. Returned candidates and scores are unchanged.
+
+## Documentation and validation
+
+- Add `dev/benchmark_match_speed.R` and `simple_benchmark.R` to reproduce
+  end-to-end `gnaf_match()` timings, including optional DuckDB SQL profiles and
+  baseline comparison for the scoring speed-ups above.
+
+# gnafr 0.0.2
+
+## Address parsing
+
+- Recognise the bare `U` unit marker, including addresses such as `U 20, 25 Smith St`.
+- Preserve unit ranges such as `Unit 1-19`, including spaced hyphens, attached
+  markers (`U1-19`), slash notation, and building-name prefixes.
+- Parse `40/B` as street number `40` with suffix `B`, including combinations
+  such as `Unit 3 40/B` and `3/40/B`, without losing the unit.
+- Improve street/locality boundaries for multi-word and hyphenated suburbs,
+  including `Flinders View`, `Eight Mile Plains`, `Kippa-Ring`, and `West End`.
+  Keep `Rocky View` intact as a locality for subsequent reference matching.
+- Preserve directional suburbs such as `North Lakes` and genuine street types
+  in addresses such as `10 High St` and `10 Mount View St`.
+- Support leading postcode/state pairs such as `4012 QLD Nundah`, including
+  locality sections after a street comma and extra commas around geographic fields.
+- Preserve multi-word building names ending in plural dwelling words, such as
+  `Park View Apartments`, while retaining contextual dwelling-marker typo repair.
+- Normalise pasted whitespace, HTML space entities, Unicode hyphens, and spacing
+  around ranges and slash numbers. Repair malformed encoding before parsing and
+  matching while preserving the original `input_raw` value.
+
+## Matching and scoring
+
+- Blend reshaped Jaro-Winkler similarity with squared normalised
+  Damerau-Levenshtein similarity for street and suburb names. Reserve full credit
+  for equal normalised names and halve fuzzy name credit for opposing directions.
+- Award limited postcode credit for a single adjacent-digit transposition when
+  the leading digit is unchanged, alongside the existing numeric proximity tiers.
+- Treat equivalent street-type abbreviations consistently and ignore leading
+  zero padding on numeric lot, unit, and level identifiers while preserving suffixes.
+- Keep R and DuckDB scoring consistent, including fractional weights and UTF-8
+  comparisons. Update candidate pruning to use the revised scoring rules and
+  recognise equivalent zero-padded lot numbers.
+- Invalidate matches cached under earlier scoring or parsing rules, including
+  cases where repaired components leave the standardised address text unchanged.
+
+## Documentation and validation
+
+- Document the scoring formulas and parser normalisation behaviour. Matching
+  scores measure component agreement and are not calibrated probabilities.
+- Add regression coverage for parser edge cases, malformed encoding, cache
+  invalidation, scoring consistency, and candidate pruning, plus a scoring benchmark.

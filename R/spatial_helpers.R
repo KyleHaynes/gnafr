@@ -1,17 +1,31 @@
 ## Spatial helpers: shapefile import, fast lookup, plotting
 
+# The ABS SA2 2021 boundaries bundled in inst/extdata. Resolved at call time
+# rather than baked into the formals so the path is right for wherever the
+# package is installed.
+.default_sa2_shapefile <- function() {
+  system.file("extdata", "SA2", "SA2_2021_AUST_GDA2020.shp", package = "gnafr")
+}
+
 #' Read a shapefile and print available columns
 #'
-#' This reads a polygon shapefile using the `sf` package and verbosely prints
-#' the non-geometry column names and their classes. Default path is
-#' `C:/temp/sa2/SA2_2021_AUST_GDA2020.shp`.
+#' This reads a polygon shapefile using the \code{sf} package and verbosely prints
+#' the non-geometry column names and their classes. It defaults to the ABS SA2
+#' 2021 boundaries shipped with the package, so it works out of the box on any
+#' platform (the previous default was a \file{C:/temp} path that only ever
+#' existed on one machine).
 #'
-#' @param path Path to a shapefile (.shp).
-#' @param quiet If `FALSE` (default), print read messages, CRS and attribute columns.
-#' @param ... Passed to `sf::st_read`.
-#' @return An `sf` object (invisible).
+#' @param path Path to a shapefile (.shp). Defaults to the bundled SA2 2021
+#'   boundaries.
+#' @param quiet If \code{FALSE} (default), print read messages, CRS and attribute columns.
+#' @param ... Passed to \code{sf::st_read}.
+#' @return An \code{sf} object (invisible).
+#' @examples
+#' \dontrun{
+#' sa2 <- read_shapefile()
+#' }
 #' @export
-read_shapefile <- function(path = "C:/temp/sa2/SA2_2021_AUST_GDA2020.shp", quiet = FALSE, ...) {
+read_shapefile <- function(path = .default_sa2_shapefile(), quiet = FALSE, ...) {
   if (!requireNamespace("sf", quietly = TRUE)) stop("Package 'sf' is required; please install it.")
   if (!file.exists(path)) stop(sprintf("Shapefile not found: %s", path))
   sf_obj <- sf::st_read(path, quiet = quiet, ...)

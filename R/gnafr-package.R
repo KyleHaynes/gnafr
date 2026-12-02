@@ -5,8 +5,8 @@
 #' algorithm, DuckDB-backed storage, and custom address additions.
 #'
 #' Loading the package prints the function index below as a tree. Silence it
-#' with `options(gnafr.verbose = FALSE)` before [library()], or wrap the call
-#' in [suppressPackageStartupMessages()].
+#' with \code{options(gnafr.verbose = FALSE)} before \code{\link[base]{library}},
+#' or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 #'
 #' @eval .index_roxygen()
 #'
@@ -35,5 +35,12 @@ utils::globalVariables(c(
   "score_postcode", "score_street_name", "score_street_type",
   "score_suburb", "simulated_address", "street_type", "text_similarity",
   "total_score", "at", "component", "diff", "flagged", "levenshtein_score",
-  "scope", "score"
+  "scope", "score",
+  # data.table columns referenced unquoted in newer code paths: the exact-label
+  # index and its street-type overlay, the postcode-identity search, the PLI
+  # loader's coordinate conversion and summary, and sample_gnaf()'s table list.
+  "address_pid", "alias_type", "i.effective_name", "i.effective_type",
+  "in_street_suffix", "lat", "lat2020", "locality_name", "lon", "lon2020",
+  "n", "number_distance", "pct", "perfect_matches", "principal_pid",
+  "remainder", "street_name", "table_name", "uq_id"
 ))

@@ -5,10 +5,11 @@
 \title{Match a vector of address strings against the GNAF database}
 \usage{
 gnaf_match(
-  addresses,
+  addresses = NULL,
   con,
   max_results = 1L,
   min_score = 60L,
+  address_detail_pid = NULL,
   include_custom = TRUE,
   include_aliases = TRUE,
   alias_types = NULL,
@@ -28,13 +29,29 @@ gnaf_match(
 )
 }
 \arguments{
-\item{addresses}{Character vector of address strings.}
+\item{addresses}{Character vector of address strings. May be
+\code{NULL} when \code{address_detail_pid} is supplied, and individual
+elements may be \code{NA} for rows that carry a PID instead.}
 
 \item{con}{DBI connection from \code{gnaf_connect}.}
 
 \item{max_results}{Maximum number of matches to return per input.}
 
 \item{min_score}{Minimum total score (0-100) to include in results.}
+
+\item{address_detail_pid}{Optional character vector of known GNAF
+\code{address_detail_pid} values, either length 1 or the same length as
+\code{addresses}. Each non-\code{NA} entry is resolved
+\emph{deterministically} by a direct primary-key lookup: that row is
+returned as the match with every component at full weight,
+\code{match_basis = "address_detail_pid"}, and no parsing, scoring, cache
+consultation, \code{min_score} or alias filtering. Exactly one row is
+returned per resolved PID, whatever \code{max_results} says. Derived alias PIDs
+(\code{<pid>_LA<n>}, \code{<pid>_SA<n>}, \code{SO_<hash>}) resolve too.
+A PID that is not in the database does not match: if an address string was
+also supplied for that row it falls through to the normal pipeline, and
+otherwise - or if that fallback also finds nothing - the row is returned
+unmatched with \code{match_status = "pid_not_found"}.}
 
 \item{include_custom}{Include custom addresses in matching.}
 
@@ -125,10 +142,10 @@ See \code{\link{gnaf_list_geographies}}, \code{\link{gnaf_add_geography}} and
 }
 \value{
 A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
-  The \code{match_basis} column is \code{exact_components},
-  \code{postcode_only}, or \code{weighted}, and is \code{NA} for unmatched
-  inputs. Within each basis, candidates sort by descending \code{total_score},
-  then nearest house number, then PID. Includes a standardised input string
+  The \code{match_basis} column is \code{address_detail_pid},
+  \code{exact_components}, \code{postcode_only}, or \code{weighted}, and is
+  \code{NA} for unmatched inputs. Within each basis, candidates sort by
+  descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
   for every row and retains
   unmatched inputs with missing match columns.
 }
@@ -205,12 +222,21 @@ Street numbers compare both range endpoints: exact intervals earn
   are ignored when \code{normalize = FALSE}. For an input answered this way
   \code{input_standardised} is the matched GNAF label, the parsed \code{in_*}
   columns describe the matched address (normalised as the parser would), and a
-  lot-only label is reported as \code{exact_components}. The index is ignored
-  if \code{gnaf_addresses} has changed since it was built, so a stale index can
-  never name the wrong address; rebuild it with
-  \code{\link{gnaf_rebuild_exact_index}} after modifying the table yourself.
-  Inputs answered by the index are not written to the match cache, since they
-  never consult it.
+  lot-only label is reported as \code{exact_components}. A label-shaped key
+  that two addresses can claim - by either one's own label or a written
+  variant of it - names neither, and is resolved by the full matcher instead.
+  The index is skipped entirely when the database holds custom addresses and
+  \code{include_custom = TRUE}: only \code{gnaf_addresses} is indexed, so a
+  competing custom record cannot be seen from the index, and answering from
+  it would hide that record. Pass \code{include_custom = FALSE} to use the
+  index against G-NAF alone.
+
+  The index is also ignored if the number of principal rows in
+  \code{gnaf_addresses} has changed since it was built. That guard does not
+  catch an edit that leaves the row count unchanged, so rebuild the index
+  with \code{\link{gnaf_rebuild_exact_index}} after modifying the table
+  yourself. Inputs answered by the index are not written to the match cache,
+  since they never consult it.
 
   Street directions qualify the street-type score: agreement keeps full
   credit, a missing direction halves it, and conflicting directions score

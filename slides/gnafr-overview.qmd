@@ -548,25 +548,25 @@ A correct record excluded from the candidate set cannot be rescued by a better s
 ::: {.column width="45%"}
 | Component | Default weight |
 |---|---:|
-| Street name | 40 |
-| Postcode | 20 |
-| Suburb / locality | 15 |
+| Number / range / lot | 30 |
+| Flat / level | 20 |
+| Street name | 16 |
+| Postcode | 12 |
+| Suburb / locality | 12 |
 | Street type / direction | 10 |
-| Number / range / lot | 10 |
-| Flat / level | 5 |
 :::
 ::: {.column width="51%"}
 ::: {.card}
-<div class="card-title">An illustrative 91 points</div>
+<div class="card-title">An illustrative 80 points</div>
 
-20 postcode + 15 suburb + **36 street name** + 10 street type + 10 number + **0 flat**
+12 postcode + 12 suburb + 16 street name + 10 street type + 30 number + **0 flat**
 
 Strong overall agreement can still hide a **conflicting unit**.
 :::
 
 `total_score` measures agreement.
 
-**91 points does not mean 91% likely to be correct.**
+**80 points does not mean 80% likely to be correct.**
 :::
 :::
 
@@ -865,7 +865,7 @@ review <- gnaf_threshold_filter(
 # Illustrative rule: replace with the rule agreed from labelled examples.
 accepted <- results[
   matched == TRUE & match_rank == 1L &
-  total_score >= 90L & score_number == 10L & score_flat == 5L
+  total_score >= 90L & score_number == 30L & score_flat == 20L
 ]
 
 source_rows <- data.table(input_id = seq_along(addresses),
@@ -878,7 +878,7 @@ final <- accepted[source_rows, on = "input_id"]
 ::: {.notes}
 - The app returns generated code in review$code$data.table$in_scope. Copy that code into the working script.
 - This displayed rule is an illustration using default component weights; it is not the outcome of our live review or a recommended office-wide threshold.
-- score_number = 10 asks for full number credit with default weights. score_flat = 5 can also mean neither record has a flat or level.
+- score_number = 30 asks for full number credit with default weights. score_flat = 20 can also mean neither record has a flat or level.
 - If the task requires an explicitly known unit, inspect the parsed unit and reference fields as well.
 - When a text-score threshold is used, the app's generated code calls gnaf_text_scores so the extra columns exist.
 - Join back using input_id rather than the address text, because repeated input strings may belong to different source records.

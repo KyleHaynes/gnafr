@@ -43,8 +43,8 @@ Invisibly, a \code{data.table} with one row per stage
 \description{
 Adds the addresses in the Queensland Property Location Index (PLI) that
 G-NAF does not already contain. Run it after the database is built (see
-\code{\link{gnaf_build_db}}); the walkthrough is in the repository's
-\file{Adding PLI.md}.
+\code{\link{gnaf_build_db}}). The walkthrough is \file{Adding PLI.md} at the
+top level of the source repository; it is not part of the installed package.
 }
 \details{
 The PLI ("Property address Queensland - Text data package") can be

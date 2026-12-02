@@ -1,7 +1,7 @@
 Package: gnafr
 Type: Package
 Title: Australian Address Matching Using GNAF
-Version: 0.0.5
+Version: 0.0.6
 Authors@R: person("Kyle", "Haynes", role = c("aut", "cre"),
     email = "kyle@kylehaynes.com.au")
 Description: Fast bulk address matching against the Geocoded National Address
@@ -12,6 +12,8 @@ Description: Fast bulk address matching against the Geocoded National Address
 License: MIT + file LICENSE
 Encoding: UTF-8
 LazyData: false
+Depends:
+    R (>= 4.0)
 Imports:
     bslib,
     cli,
@@ -19,20 +21,24 @@ Imports:
     DBI (>= 1.1.0),
     duckdb (>= 0.9.0),
     fast.string,
-    jsdiffr,
-    stringdist (>= 0.9.0),
-    stringi,
-    sf,
     ggplot2,
-    viridisLite,
+    grDevices,
+    jsdiffr,
     leaflet,
     leaflet.extras,
     reactable,
-    shiny
+    sf,
+    shiny,
+    stats,
+    stringdist (>= 0.9.0),
+    stringi,
+    tools,
+    utils,
+    viridisLite
 Suggests:
     testthat (>= 3.0.0)
 Remotes:
     KyleHaynes/fast.string,
     KyleHaynes/jsdiffr
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.1.0
+Config/roxygen2/version: 8.1.1
