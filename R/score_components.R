@@ -393,8 +393,12 @@
   # Optional similarity is an already-computed credit factor, shared with the
   # pruning bound in the bulk query; it must include every name metric.
   if (is.null(similarity)) similarity <- .name_similarity_sql(input, candidate)
-  input <- .score_name_value_sql(input)
-  candidate <- .score_name_value_sql(candidate)
+  .score_normalised_name_sql(.score_name_value_sql(input),
+                             .score_name_value_sql(candidate), weight, similarity)
+}
+
+# .score_name_sql() for names already passed through .score_name_value_sql().
+.score_normalised_name_sql <- function(input, candidate, weight, similarity) {
   sprintf(paste0(
     "CASE WHEN %1$s IS NULL OR %2$s IS NULL OR %1$s = '' OR %2$s = '' THEN 0",
     " WHEN %1$s = %2$s THEN %3$d",

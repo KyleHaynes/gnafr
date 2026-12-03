@@ -1032,13 +1032,18 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
 #     unrelated similarity floor on calls with custom weights or low min_score.
 #   * candidate_count is set to NA; match_status "below_min_score" vs
 #     "no_candidate" is not distinguishable, which is an acceptable trade-off.
+# street_block: for joins that block on an area rather than a street, a single
+#             gnaf column = input column pair such as c(postcode = "in_postcode")
+#             matching join_clause's equality. The score upper bound is then
+#             applied once per input and distinct street, before any address row
+#             is joined. See .street_pruning_sql().
 .run_duckdb_score_query <- function(con, inputs_tbl, gnaf_tbl, join_clause,
                                     pre_filter, weights, max_results, min_score,
                                     verbose = FALSE, label = "",
-                                    split_number = FALSE, identity_only = FALSE) {
+                                    split_number = FALSE, identity_only = FALSE,
+                                    street_block = NULL) {
   exprs <- .score_sql_exprs(
     weights, i = "c", g = "c",
-    suburb_similarity = "c.suburb_similarity",
     street_similarity = "c.street_similarity",
     street_gate = "c.street_gate"
   )
@@ -1058,10 +1063,11 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # weights, which prunes wrong streets before they are scored in full.
   other_max <- sum(ceiling(unlist(weights[c("suburb", "street_type")])))
   gated_max <- sum(ceiling(unlist(weights[c("number", "flat")])))
-  street_bound <- sprintf(
-    "(%s) + (%s) + %g + CEIL(%g * c.street_gate) + 1 >= %d",
-    exprs$score_postcode, exprs$score_street_name, other_max, gated_max, min_score
+  bound_sql <- function(street_score, street_gate) sprintf(
+    "(%s) + (%s) + %g + CEIL(%g * %s) + 1 >= %d",
+    exprs$score_postcode, street_score, other_max, gated_max, street_gate, min_score
   )
+  street_bound <- bound_sql(exprs$score_street_name, "c.street_gate")
   # Some GNAF rows have a blank street_type with any type word embedded in
   # street_name instead (e.g. "THE POINT CIRCUIT" with street_type NULL -
   # see gnaf_rebuild_street_type_index()). Score those rows against the
@@ -1082,8 +1088,21 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # placeholder below; the sti join is emitted BEFORE the inputs join so the ON
   # clause can see it.
   join_clause <- gsub("{eff_street_name}", eff_name_expr, join_clause, fixed = TRUE)
+  prune_cte <- ""
+  source_tbl <- inputs_tbl
+  similarity_expr <- .name_similarity_sql("i.in_street_name", eff_name_expr)
+  if (!is.null(street_block)) {
+    pruning <- .street_pruning_sql(inputs_tbl, gnaf_tbl, join_clause, street_block,
+                                   has_sti, weights, bound_sql)
+    prune_cte <- pruning$cte
+    source_tbl <- "street_inputs"
+    join_clause <- pruning$join
+    similarity_expr <- "i.street_similarity"
+  }
+  # Only street similarity is needed for the upper bound. Compute suburb
+  # similarity in score_suburb after that bound has removed weak candidates.
   raw_projection <- sprintf("SELECT
-    g.address_detail_pid, g.address_label,
+    g.rowid AS g_rowid, g.address_detail_pid, g.address_label,
     g.postcode, g.locality_name, g.state, g.building_name,
     %s AS street_name,
     %s AS street_type,
@@ -1095,11 +1114,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     i.in_street_name, i.in_street_type, i.in_street_suffix,
     i.in_number_first, i.in_number_last, i.in_number_suffix, i.in_lot_number,
     i.in_flat_type, i.in_flat_number, i.in_level_type, i.in_level_number,
-    %s AS suburb_similarity,
     %s AS street_similarity",
-    eff_name_expr, eff_type_expr,
-    .name_similarity_sql("i.in_locality", "g.locality_name"),
-    .name_similarity_sql("i.in_street_name", eff_name_expr))
+    eff_name_expr, eff_type_expr, similarity_expr)
   candidate_sql <- if (split_number) {
     branch <- function(predicate) sprintf(
       "%s
@@ -1107,7 +1123,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
        %s
        JOIN %s i ON (%s) AND (%s)
        WHERE %s",
-      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, predicate, pre_filter
+      raw_projection, gnaf_tbl, sti_join, source_tbl, join_clause, predicate, pre_filter
     )
     paste(c(
       branch(paste(
@@ -1151,7 +1167,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
        %s
        JOIN %s i ON %s
        WHERE %s",
-      raw_projection, gnaf_tbl, sti_join, inputs_tbl, join_clause, pre_filter
+      raw_projection, gnaf_tbl, sti_join, source_tbl, join_clause, pre_filter
     )
   }
 
@@ -1161,7 +1177,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     "THEN 'exact_components' ELSE 'weighted' END AS match_basis"), identity_sql)
   final_scores <- paste0("r.", names(exprs), collapse = ", ")
   sql <- sprintf("
-WITH raw_candidates AS (
+WITH %sraw_candidates AS (
 %s
 ),
 candidates AS (
@@ -1171,7 +1187,7 @@ candidates AS (
   WHERE %s
 ),
 components AS (
-  SELECT address_detail_pid, input_id, %s,
+  SELECT g_rowid, input_id, address_detail_pid, %s,
     CAST(ABS(c.number_first - c.in_number_first) AS INTEGER) AS number_distance,
 %s
   FROM candidates c
@@ -1190,9 +1206,10 @@ ranked AS (
 )
 SELECT %s, r.input_id, %s, r.total_score, r.match_rank, r.match_basis, r.number_distance
 FROM ranked r
-JOIN %s g ON g.address_detail_pid = r.address_detail_pid
+JOIN %s g ON g.rowid = r.g_rowid
 WHERE r.match_rank <= %d
 ",
+    prune_cte,
     candidate_sql,
     .street_gate_sql("c.street_similarity"),
     street_bound,
@@ -1231,6 +1248,89 @@ WHERE r.match_rank <= %d
   ), by = input_id]
 
   list(matches = dt, diagnostics = diag_dt)
+}
+
+# Street-level pruning for area-blocked joins. A postcode or state holds far
+# more addresses than streets, and the score upper bound depends only on the
+# postcode and the street name. So apply it to each input and distinct street
+# first, then join address rows for the surviving pairs only. The bound and the
+# similarity are the ones the row-level query uses, so the candidates that
+# reach full scoring are the same; most addresses are just never joined.
+#
+# Returns the leading CTEs, which end in street_inputs (the input columns plus
+# one surviving street and its similarity), and the clause joining it to g.
+.street_pruning_sql <- function(inputs_tbl, gnaf_tbl, join_clause, street_block,
+                                has_sti, weights, bound_sql) {
+  stopifnot(length(street_block) == 1L)
+  area <- names(street_block)
+  # The bound reads the candidate postcode, whatever the area column is.
+  columns <- unique(c(area, "postcode"))
+  list_sql <- function(template) paste(sprintf(template, columns), collapse = ", ")
+  axes <- names(.NAME_AXES)
+  directions <- function(name, prefix) paste(sprintf("%s AS %s_%s",
+    vapply(.NAME_AXES, function(axis) .name_direction_sql(name, axis), character(1L)),
+    prefix, axes), collapse = ", ")
+  similarity <- .name_similarity_core_sql("i.i_name", "g.k_name",
+    paste0("i.i_", axes), paste0("g.k_", axes))
+  score <- .score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name,
+                                      "c.street_similarity")
+  # Blank street_type rows are compared on their backfilled name, as in the
+  # row-level query.
+  name <- if (has_sti) "COALESCE(sti.effective_name, g.k_street)" else "g.k_street"
+  sti_join <- if (has_sti) paste(
+    "LEFT JOIN gnaf_street_type_index sti",
+    "ON g.k_untyped AND sti.street_name = g.k_street") else ""
+  cte <- sprintf("street_keys AS (
+  SELECT DISTINCT %s, g.street_name AS k_street, g.street_type IS NULL AS k_untyped
+  FROM %s g
+  WHERE g.%s IN (SELECT %s FROM %s)
+),
+street_names AS (
+  SELECT %s, g.k_street, g.k_untyped, %s AS k_name
+  FROM street_keys g %s
+),
+streets AS (
+  SELECT g.*, %s FROM street_names g
+),
+keyed_inputs AS MATERIALIZED (
+  SELECT n.*, %s
+  FROM (
+    SELECT ROW_NUMBER() OVER () AS k_row, i.*, %s AS i_name
+    FROM %s i
+  ) n
+),
+street_pairs AS MATERIALIZED (
+  SELECT k_row, %s, k_street, k_untyped, street_similarity
+  FROM (
+    SELECT i.k_row, i.in_postcode, i.i_name, g.k_name, %s, g.k_street, g.k_untyped,
+      %s AS street_similarity
+    FROM streets g
+    JOIN keyed_inputs i ON %s
+  ) c
+  WHERE %s
+),
+street_inputs AS (
+  SELECT i.*, %s, p.k_street, p.k_untyped, p.street_similarity
+  FROM street_pairs p
+  JOIN keyed_inputs i USING (k_row)
+),
+",
+    list_sql("g.%s"), gnaf_tbl, area, street_block[[1L]], inputs_tbl,
+    list_sql("g.%s"), .score_name_value_sql(name), sti_join,
+    directions("g.k_name", "k"),
+    directions("n.i_name", "i"), .score_name_value_sql("i.in_street_name"), inputs_tbl,
+    paste(columns, collapse = ", "), list_sql("g.%s"), similarity, join_clause,
+    bound_sql(score, .street_gate_sql("c.street_similarity")),
+    list_sql("p.%1$s AS k_%1$s"))
+  # The area column is an equality in join_clause so is never NULL here; the
+  # street name, and a state block's postcode, can be.
+  join <- paste(c(
+    sprintf("g.%1$s = i.k_%1$s", area),
+    sprintf("g.%1$s IS NOT DISTINCT FROM i.k_%1$s", setdiff(columns, area)),
+    "g.street_name IS NOT DISTINCT FROM i.k_street",
+    "(g.street_type IS NULL) = i.k_untyped"
+  ), collapse = " AND ")
+  list(cte = cte, join = join)
 }
 
 # Combine results from gnaf_addresses + custom_addresses, re-rank.
@@ -1329,6 +1429,9 @@ WHERE r.match_rank <= %d
 
   alias_sql <- .alias_type_sql(alias_types)
   join_on  <- "g.postcode = i.in_postcode"
+  # With a score cutoff, streets that cannot reach it are removed before the
+  # address join. A cutoff of zero removes nothing, so skip the extra pass.
+  street_block <- if (min_score > 0) c(postcode = "in_postcode")
   # Splitting the number predicate into one UNION ALL branch per case lets
   # DuckDB filter each branch at join time, but costs a separate pass over
   # gnaf_addresses per branch (six, measured as ~6x the row groups read).
@@ -1347,7 +1450,10 @@ WHERE r.match_rank <= %d
   # to blur where exactly the crossover falls. 10,000 is a mid-range estimate,
   # not a sharp optimum. Re-measure (interleaved, several reps) before moving
   # it, and if the candidate table or core count changes a lot.
-  split_number <- nrow(inputs_dt) > 10000L
+  # Street pruning leaves the single pass faster at every size: with 30,000
+  # inputs, 15s against 31s for pruning plus the split and 64s for the split
+  # alone. The split therefore applies only to unpruned calls.
+  split_number <- is.null(street_block) && nrow(inputs_dt) > 10000L
   pre_filt <- paste(
     "i.in_postcode IS NOT NULL",
     if (!split_number) paste("AND", .number_prefilter_sql()) else "",
@@ -1357,14 +1463,16 @@ WHERE r.match_rank <= %d
   res <- .run_duckdb_score_query(
     con, "__gnafr_pc_inputs__", "gnaf_addresses",
     join_on, pre_filt, weights, max_results, min_score, verbose,
-    label = "gnaf_addresses (postcode)", split_number = split_number
+    label = "gnaf_addresses (postcode)", split_number = split_number,
+    street_block = street_block
   )
 
   if (include_custom && .table_has_rows(con, "custom_addresses")) {
     r2 <- .run_duckdb_score_query(
       con, "__gnafr_pc_inputs__", "custom_addresses",
       join_on, pre_filt, weights, max_results, min_score, verbose,
-      label = "custom_addresses (postcode)", split_number = split_number
+      label = "custom_addresses (postcode)", split_number = split_number,
+      street_block = street_block
     )
     res <- .combine_path_results(res, r2, max_results)
   }
@@ -1377,29 +1485,47 @@ WHERE r.match_rank <= %d
                                 alias_types = NULL) {
   if (nrow(inputs_dt) == 0L) return(.empty_path_result())
 
+  # Without a street name, no street in the state can be ruled out, and pairing
+  # each such input with all of them would cost far more than the number joins.
+  # Score those inputs separately, unpruned.
+  nameless <- is.na(inputs_dt$in_street_name)
+  if (min_score > 0 && any(nameless) && !all(nameless)) {
+    parts <- lapply(list(inputs_dt[!nameless], inputs_dt[nameless]),
+      .match_state_duckdb, con = con, max_results = max_results,
+      min_score = min_score, weights = weights, include_custom = include_custom,
+      verbose = verbose, alias_types = alias_types)
+    return(.combine_path_results(parts[[1L]], parts[[2L]], max_results))
+  }
+
   duckdb::duckdb_register(con, "__gnafr_st_inputs__", inputs_dt, overwrite = TRUE)
   on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_st_inputs__"), silent = TRUE))
 
   alias_sql <- .alias_type_sql(alias_types)
   join_on  <- "g.state = i.in_state"
-  # The same number pre-filter as the postcode path: without it this path
-  # scores an entire state's rows per input, which dominates its runtime.
+  # A state is a very wide block. With a score cutoff, prune its streets first;
+  # otherwise split the number predicate into selective joins. Either way only
+  # rows passing the postcode path's number pre-filter are scored.
+  street_block <- if (min_score > 0 && !any(nameless)) c(state = "in_state")
+  split_number <- is.null(street_block)
   pre_filt <- paste(
     "i.in_state IS NOT NULL",
+    if (!split_number) paste("AND", .number_prefilter_sql()) else "",
     if (!is.null(alias_sql)) paste("AND", alias_sql) else ""
   )
 
   res <- .run_duckdb_score_query(
     con, "__gnafr_st_inputs__", "gnaf_addresses",
     join_on, pre_filt, weights, max_results, min_score, verbose,
-    label = "gnaf_addresses (state)", split_number = TRUE
+    label = "gnaf_addresses (state)", split_number = split_number,
+    street_block = street_block
   )
 
   if (include_custom && .table_has_rows(con, "custom_addresses")) {
     r2 <- .run_duckdb_score_query(
       con, "__gnafr_st_inputs__", "custom_addresses",
       join_on, pre_filt, weights, max_results, min_score, verbose,
-      label = "custom_addresses (state)", split_number = TRUE
+      label = "custom_addresses (state)", split_number = split_number,
+      street_block = street_block
     )
     res <- .combine_path_results(res, r2, max_results)
   }
@@ -1634,31 +1760,26 @@ WHERE r.match_rank <= %d
   ), add = TRUE)
 
   alias_sql <- .alias_type_sql(alias_types)
-  # Unlike the postcode path, the branch split never pays off here: this path
-  # runs on a small, already-filtered set of weak inputs, so the six extra
-  # passes over gnaf_addresses dwarf any selectivity they buy. Measured on QLD
-  # (13.9M rows, 16 threads), locality path, cache disabled -- split vs single:
-  # n=2,000 8.7s/2.1s (4.1x, mean of 3 interleaved runs), and single-run
-  # n=8,000 10.95s/4.94s, n=15,000 15.58s/9.64s, n=30,000 21.83s/17.19s.
-  # Single wins at every size tested, by roughly 1.3x to 4x, so there is no
-  # threshold to tune here. Results are byte-identical either way.
-  split_number <- FALSE
+  # This path never splits the number predicate: it runs on a small set of weak
+  # inputs, where the six extra passes over gnaf_addresses dwarf any selectivity
+  # they buy (measured 1.3x to 4x slower on QLD from 2,000 to 30,000 inputs).
   pre_filter <- paste(
-    if (split_number) "TRUE" else .number_prefilter_sql(),
+    .number_prefilter_sql(),
     if (!is.null(alias_sql)) paste("AND", alias_sql) else ""
   )
+  street_block <- if (min_score > 0) c(postcode = "alt_postcode")
   res <- .run_duckdb_score_query(
     con, "__gnafr_loc_expanded__", "gnaf_addresses",
     "g.postcode = i.alt_postcode", pre_filter,
     weights, max_results, min_score, verbose,
-    label = "gnaf_addresses (locality)", split_number = split_number
+    label = "gnaf_addresses (locality)", street_block = street_block
   )
   if (include_custom && .table_has_rows(con, "custom_addresses")) {
     custom <- .run_duckdb_score_query(
       con, "__gnafr_loc_expanded__", "custom_addresses",
       "g.postcode = i.alt_postcode", pre_filter,
       weights, max_results, min_score, verbose,
-      label = "custom_addresses (locality)", split_number = split_number
+      label = "custom_addresses (locality)", street_block = street_block
     )
     res <- .combine_path_results(res, custom, max_results)
   }
@@ -1993,31 +2114,18 @@ WHERE r.match_rank <= %d
   alias_sql   <- .alias_type_sql(alias_types)
   alias_where <- if (!is.null(alias_sql)) sprintf("\n     AND %s", alias_sql) else ""
 
-  sql <- sprintf(
-    "WITH exact_keys AS MATERIALIZED (
-       SELECT g.address_detail_pid
-       FROM gnaf_addresses g
-       JOIN __gnafr_exact_lkp__ l ON g.address_label = l.lbl_key%s
-     )
-     SELECT %s FROM gnaf_addresses g
-     JOIN exact_keys k USING (address_detail_pid)",
-    alias_where,
-    .GNAF_SELECT_COLS
-  )
-  cands <- setDT(DBI::dbGetQuery(con, sql))
+  label_candidates <- function(table) {
+    sql <- sprintf(
+      "SELECT %s FROM %s g
+       JOIN __gnafr_exact_lkp__ l ON g.address_label = l.lbl_key%s",
+      .GNAF_SELECT_COLS, table, alias_where
+    )
+    setDT(DBI::dbGetQuery(con, sql))
+  }
+  cands <- label_candidates("gnaf_addresses")
 
   if (include_custom && .table_has_rows(con, "custom_addresses")) {
-    sql2 <- sprintf(
-      "WITH exact_keys AS MATERIALIZED (
-         SELECT g.address_detail_pid
-         FROM custom_addresses g
-         JOIN __gnafr_exact_lkp__ l ON g.address_label = l.lbl_key%s
-       )
-       SELECT %s FROM custom_addresses g
-       JOIN exact_keys k USING (address_detail_pid)",
-      alias_where, .GNAF_SELECT_COLS
-    )
-    cands <- rbindlist(list(cands, setDT(DBI::dbGetQuery(con, sql2))), fill = TRUE)
+    cands <- rbindlist(list(cands, label_candidates("custom_addresses")), fill = TRUE)
   }
 
   if (nrow(cands) == 0L) return(NULL)

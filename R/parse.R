@@ -52,6 +52,7 @@
 # Backtrack over adjacent locality words (WEST END), while keeping a street
 # abbreviation such as ST and rejecting candidates inside building names.
 .locate_street_type <- function(text, st_regex, eligible = rep(TRUE, length(text))) {
+  if (!all(eligible)) text[!eligible] <- NA_character_
   positions <- stringi::stri_locate_last_regex(text, st_regex)
   start <- positions[, 1L]
   end <- positions[, 2L]
@@ -184,14 +185,21 @@ address_parse <- function(addresses, normalize = TRUE) {
   if (length(addresses) == 0L) return(.empty_parse_result())
 
   resources <- .get_parser_resources()
-  structural <- .normalize_addr_keep_commas(addresses)
+  # Repair encodings before comparing strings. Repeated raw inputs can then
+  # share normalization, and different spellings can still share one parse.
+  repaired <- .repair_address_encoding(addresses)
+  unique_raw <- unique(repaired)
+  structural <- .normalize_repaired_addr_keep_commas(unique_raw)
   structural <- .repair_flat_markers(structural, resources$ft_map)
+  if (length(unique_raw) < length(repaired)) {
+    structural <- structural[match(repaired, unique_raw)]
+  }
   unique_idx <- !duplicated(structural)
   unique_structural <- structural[unique_idx]
-  boundaries <- .parse_comma_boundaries(unique_structural, resources)
   normalized <- fast.string::fgsub(",", " ", unique_structural, fixed = TRUE)
   normalized <- fast.string::ftrimws(fast.string::fgsub("\\s+", " ", normalized))
 
+  boundaries <- .parse_comma_boundaries(unique_structural, resources, normalized)
   parsed <- .parse_vectorized(
     normalized, addresses[unique_idx], resources$st_map, resources$st_regex,
     resources$ft_map, resources$ft_re, resources$ft_alt, boundaries,
@@ -325,7 +333,8 @@ address_parse <- function(addresses, normalize = TRUE) {
   list(text = x, state = state, postcode = postcode, leading = leading)
 }
 
-.parse_comma_boundaries <- function(x, resources) {
+.parse_comma_boundaries <- function(x, resources, normalized) {
+  changed <- x != normalized
   geo <- .extract_geo_components(x)
   x <- geo$text
   n <- length(x)
@@ -364,11 +373,18 @@ address_parse <- function(addresses, normalize = TRUE) {
     locality[moved$hit] <- paste(moved$word[moved$hit], locality[moved$hit])
   }
 
+  # A rejected comma can split a state or postcode. Reparse those rows using
+  # the comma-free form. Other free-form rows already used that exact text.
+  recheck <- which(!meaningful & changed)
+  if (length(recheck)) {
+    plain <- .extract_geo_components(normalized[recheck])
+    for (field in names(plain)) geo[[field]][recheck] <- plain[[field]]
+  }
   resolved <- .resolve_boundary_street_types(left, meaningful, resources)
   list(
     meaningful = meaningful, street = left, locality = locality,
     type_start = resolved$start, type_end = resolved$end,
-    type = resolved$canonical, state = geo$state, postcode = geo$postcode
+    type = resolved$canonical, geo = geo
   )
 }
 
@@ -392,11 +408,14 @@ address_parse <- function(addresses, normalize = TRUE) {
     word %in% setdiff(.LOCALITY_COLLISION_WORDS, .STREET_TAIL_WORDS)
   if (!any(candidate)) return(out)
 
+  idx <- idx[candidate]
+  head <- head[candidate]
+  word <- word[candidate]
   loc <- stringi::stri_locate_last_regex(head, resources$st_regex)
   prefix <- fast.string::ftrimws(stringi::stri_sub(head, 1L, pmax(0L, loc[, 1L] - 1L)))
   # Mirrors the sole-name checks in .resolve_boundary_street_types(): a bare
   # number or "THE" before the earlier type means it is the street's whole name.
-  named <- candidate & !is.na(loc[, 1L]) & loc[, 2L] == stringi::stri_length(head) &
+  named <- !is.na(loc[, 1L]) & loc[, 2L] == stringi::stri_length(head) &
     nzchar(prefix) &
     !stringi::stri_detect_regex(prefix, "\\b\\d+[A-Z]?(?:-\\d+[A-Z]?)?$") &
     !stringi::stri_detect_regex(prefix, "\\bTHE$")
@@ -656,7 +675,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # ------------------------------------------------------------------
   # Stage 1: extract geographic fields and apply explicit comma boundaries.
   # ------------------------------------------------------------------
-  geo <- .extract_geo_components(normalized)
+  geo <- boundary$geo
   work <- geo$text
   in_state <- geo$state
   in_postcode <- geo$postcode
@@ -665,8 +684,6 @@ address_parse <- function(addresses, normalize = TRUE) {
   if (any(has_boundary)) {
     work[has_boundary] <- boundary$street[has_boundary]
     in_locality[has_boundary] <- boundary$locality[has_boundary]
-    in_state[has_boundary] <- boundary$state[has_boundary]
-    in_postcode[has_boundary] <- boundary$postcode[has_boundary]
   }
 
   # A leading geo pair with a number-less remainder denotes a locality.

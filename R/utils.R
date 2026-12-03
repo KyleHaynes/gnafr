@@ -192,7 +192,10 @@
 # boundary. Other callers still receive the historical comma-free form through
 # .normalize_addr().
 .normalize_addr_keep_commas <- function(x) {
-  x <- .repair_address_encoding(x)
+  .normalize_repaired_addr_keep_commas(.repair_address_encoding(x))
+}
+
+.normalize_repaired_addr_keep_commas <- function(x) {
   x <- stringi::stri_trans_toupper(fast.string::ftrimws(x))
   x <- stringi::stri_replace_all_regex(
     x, "&(?:NBSP|#0*(?:32|160)|#X0*(?:20|A0));", " "

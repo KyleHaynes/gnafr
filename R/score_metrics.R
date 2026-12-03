@@ -43,16 +43,30 @@
   factor * ifelse(conflict, .NAME_DIRECTION_CONFLICT, 1)
 }
 
+.NAME_AXES <- list(ns = c("NORTH", "SOUTH"), ew = c("EAST", "WEST"))
+
+# +1, -1 or 0 according to which end of a compass axis a normalised name names.
+.name_direction_sql <- function(x, axis) {
+  sprintf(paste0(
+    "(CAST(REGEXP_MATCHES(%1$s, '(^| )%2$s( |$)') AS INTEGER) - ",
+    "CAST(REGEXP_MATCHES(%1$s, '(^| )%3$s( |$)') AS INTEGER))"), x, axis[1L], axis[2L])
+}
+
 .name_similarity_sql <- function(input, candidate) {
   input <- .score_name_value_sql(input)
   candidate <- .score_name_value_sql(candidate)
+  directions <- function(x) vapply(.NAME_AXES, function(axis)
+    .name_direction_sql(x, axis), character(1L))
+  .name_similarity_core_sql(input, candidate, directions(input), directions(candidate))
+}
+
+# The similarity of two names already passed through .score_name_value_sql(),
+# given their direction signs for each of .NAME_AXES. Bulk queries compute
+# both once per name and pass columns here, instead of once per comparison.
+.name_similarity_core_sql <- function(input, candidate, input_directions,
+                                      candidate_directions) {
   jw <- sprintf("jaro_winkler_similarity(%s, %s)", input, candidate)
-  conflicts <- vapply(list(c("NORTH", "SOUTH"), c("EAST", "WEST")), function(axis) {
-    direction <- function(x) sprintf(paste0(
-      "(CAST(REGEXP_MATCHES(%1$s, '(^| )%2$s( |$)') AS INTEGER) - ",
-      "CAST(REGEXP_MATCHES(%1$s, '(^| )%3$s( |$)') AS INTEGER))"), x, axis[1L], axis[2L])
-    sprintf("%s * %s < 0", direction(input), direction(candidate))
-  }, character(1L))
+  conflicts <- sprintf("%s * %s < 0", input_directions, candidate_directions)
   sprintf(paste0(
     "CASE WHEN %1$s = '' OR %2$s = '' THEN 0.0 WHEN %1$s = %2$s THEN 1.0 ELSE ",
     "GREATEST(%3$g, %4$g * %5$s + %6$g * POWER(%7$s, 2)) * ",

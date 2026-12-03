@@ -1,3 +1,18 @@
+# gnafr (unreleased)
+
+## Speed
+
+Matching returns the same rows, values and order as 0.0.6.
+
+- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and
+  state searches, streets that cannot reach `min_score` are now ruled out once
+  per input and street, before any address row is joined. This has no effect
+  when `min_score = 0`.
+- The address columns of ranked matches are fetched by row id, and exact label
+  lookup reads them in a single join.
+- The parser does less repeated work, especially on batches that repeat the
+  same address strings.
+
 # gnafr 0.0.6
 
 The first release since 0.0.3, so it also carries the unreleased 0.0.4 and

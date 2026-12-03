@@ -1,5 +1,103 @@
 # Matching performance investigation
 
+## Street-level pruning, 3 December 2026
+
+End to end against `3658e7e`, on `C:/temp/test3d.duckdb` opened read-only with
+match caching disabled. These figures include the parser and SQL changes in the
+next section. Inputs come from the seed-1 sample of `simulated_inputs.rds`.
+Each time is a single run per version in a separate R process.
+
+| Scenario | Baseline | Changed | Speedup |
+|---|---:|---:|---:|
+| 50,000 inputs, defaults | 151.9 s | 39.5 s | 3.85x |
+| 8,000 inputs, defaults | 39.5 s | 15.8 s | 2.50x |
+| 5,000 inputs, `max_results = 3`, `min_score = 80` | 37.0 s | 14.5 s | 2.56x |
+| 3,000 inputs, fractional weights | 21.7 s | 10.7 s | 2.02x |
+| 2,000 inputs, street-only fallback on, number-relaxed off | 18.0 s | 9.7 s | 1.86x |
+| 3,000 inputs, `include_aliases = FALSE` | 15.1 s | 8.3 s | 1.82x |
+| 300 inputs with the trailing postcode removed | 100.5 s | 20.3 s | 4.96x |
+| 600 inputs, `max_results = 2`, `min_score = 0` | 17.6 s | 12.6 s | 1.39x |
+| 10 separate one-address calls | 21.4 s | 21.4 s | 1.00x |
+
+All returned columns, types, values and row order were identical in every
+scenario. One degenerate batch got slightly slower: 5,000 unmatched
+`<number> BRISBANE QLD <postcode>` strings over five postcodes took a median
+4.4 s before and 4.8 s after (five runs each).
+
+### Cause
+
+The postcode query for 5,117 inputs joined each input to every address in its
+postcode, computed street similarity on 11.2 million pairs, and kept 611,747.
+Its operators took 236 CPU-seconds, mostly in that join and similarity.
+
+### Changes
+
+- The score upper bound depends only on the postcode and street name. The
+  postcode, locality and state searches now apply it to each input and distinct
+  street, then join address rows for the surviving streets
+  (`.street_pruning_sql()`). Names are normalised once per input and street.
+  That query fell from about 18.5 s to 6 s.
+- The state search splits off inputs with no street name and scores them with
+  the previous number joins, since no street can be ruled out for them.
+- The six-branch number split now runs only for unpruned calls. With 30,000
+  inputs the postcode query took 64 s split without pruning, 31 s split with
+  pruning, and 15 s as a single pass with pruning.
+- Ranked candidates fetch their address columns by `rowid` instead of PID. The
+  street-number-relaxed query for 1,970 inputs fell from about 4.4 s to 2.5 s.
+- `min_score = 0` cannot prune, so it keeps the previous plan.
+
+One-address calls are unchanged. Their time goes mainly on passes over the
+address table, one per search path, which this change does not reduce.
+
+## R parser and DuckDB matching, 3 December 2026
+
+The baseline was `3658e7e`. Both versions used the same seed-1 sample from
+`simulated_inputs.rds` and opened `C:/temp/test3d.duckdb` read-only. DuckDB
+2.0.0 used 16 threads and a 25 GiB memory limit. Match caching was disabled.
+
+| Workload | Baseline | Changed |
+|---|---:|---:|
+| Full match, 4,000 inputs | 31.88 s | 28.50 s |
+| Postcode SQL, 1,000 parsed inputs, up to three results | 7.45 s | 6.32 s |
+| Exact-label SQL, 5,000 distinct lookup keys | 2.17 s | 1.76 s |
+| Parse 10,000 distinct numbered streets with a comma before the locality | 0.50 s | 0.36 s |
+| Parse the same 10,000 without commas | 0.63 s | 0.55 s |
+| Parse 100,000 rows repeating four addresses | 0.82 s | 0.14 s |
+
+Times are medians of three runs per version, interleaved in one R session
+with one data.table thread. The 4,000-input experiment exercised the public
+matcher before changing the package source. Baseline times were 31.79, 33.18
+and 31.88 seconds. Prototype times were 28.50, 28.83 and 27.36 seconds.
+All six runs agreed on every output column, type and row position, including
+the 31 unmatched inputs. The SQL rows in the table are separate experiments
+with their own inputs and cannot be added to the end-to-end result.
+
+The baseline postcode profile for a 1,000-address full match computed street
+and suburb similarity on 1,368,480 candidate pairs. Only 82,471 passed the
+street-score bound. The query now evaluates suburb similarity in the scoring
+stage, where it can rank the surviving pairs. Exact-label lookup also retrieves
+the address columns directly from the label join, eliminating a second join
+to the same table by PID. Both GNAF and custom addresses use that query.
+
+A separate prototype reused street similarity across repeated pairs of names.
+It improved the 1,000-input postcode query further but increased median time
+on the 20-input query from 1.66 to 1.76 seconds. The package retains direct
+street scoring.
+
+The parser repairs encodings, normalizes each distinct raw string once, and
+still merges structurally equivalent spellings before parsing. It reuses the
+first state/postcode extraction and searches for street types only where the
+comma rules still need them. A rejected comma inside a state name triggers
+geographic extraction on the comma-free text. A separate comparison of 50,000
+mixed inputs returned identical parser columns in both normalization modes.
+
+To repeat the full-match comparison, run `dev/benchmark_match_speed.R` from
+the package root in each checkout. Set `GNAFR_SPEED_DB` to the same database
+and `GNAFR_SPEED_N` to the desired sample size. On the baseline set
+`GNAFR_SPEED_SAVE` to a new RDS path. On the changed version set
+`GNAFR_SPEED_COMPARE` to that baseline file and unset `GNAFR_SPEED_SAVE` or
+choose another new path. The script stops if any returned column differs.
+
 ## Follow-up: default 50,000-input workload (18 September 2026)
 
 The seed-1 sample from `simulated_inputs.rds` was run against
