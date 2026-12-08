@@ -251,13 +251,18 @@ test_that("standardised label lookup preserves all eligible rows per input", {
   custom <- exact_index_rows()[address_detail_pid == "P2-ALIAS"]
   custom[, address_detail_pid := "CUSTOM-ALIAS"]
   suppressMessages(gnaf_add(con, custom))
-  parsed <- address_parse(rep("11 Rolleston St, Keperra QLD 4054", 2L))
-  parsed[, input_standardised := .standardise_input(parsed)]
-  hits <- .exact_label_match(con, parsed, include_custom = TRUE,
-                             alias_types = "STREET:SYN")
-  data.table::setorder(hits, input_id, address_detail_pid)
-  expect_identical(hits$input_id, c(1L, 1L, 2L, 2L))
-  expect_identical(hits$address_detail_pid, rep(c("CUSTOM-ALIAS", "P2-ALIAS"), 2L))
+  matched <- rep("11 Rolleston St, Keperra QLD 4054", 2L)
+  for (n_keys in c(1L, 50L, 51L)) {
+    misses <- sprintf("%d Missing Road, Keperra QLD 4054", seq_len(n_keys - 1L))
+    parsed <- address_parse(c(matched, misses))
+    parsed[, input_standardised := .standardise_input(parsed)]
+    expect_equal(data.table::uniqueN(parsed$input_standardised), n_keys)
+    hits <- .exact_label_match(con, parsed, include_custom = TRUE,
+                               alias_types = "STREET:SYN")
+    data.table::setorder(hits, input_id, address_detail_pid)
+    expect_identical(hits$input_id, c(1L, 1L, 2L, 2L))
+    expect_identical(hits$address_detail_pid, rep(c("CUSTOM-ALIAS", "P2-ALIAS"), 2L))
+  }
 })
 
 test_that("options that could change the answer bypass the index", {

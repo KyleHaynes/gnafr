@@ -1,5 +1,38 @@
 # Matching performance investigation
 
+## Exact-label lookup and regression checks, 4 December 2026
+
+On the Queensland database, fetching full address rows during exact-label
+lookup became expensive at 51 distinct search labels. The median SQL time
+at 51 keys fell from 1.57 s to 0.11 s when the join materialized just the
+matching row IDs before fetching address columns. At 1,024 keys it fell
+from 1.59 s to 0.25 s. A high-hit lookup using 99,994 distinct reference
+labels returned the same 101,893 rows and took 1.08 s versus 1.81 s.
+Each figure used three runs. Through 50 keys the
+direct join was faster, so those batches keep the existing query. The two
+queries apply the same alias filter and run within a single statement.
+
+| Full `gnaf_match()` workload | Original `3658e7e` | Street pruning `3e7e43b` | With bulk label lookup |
+|---|---:|---:|---:|
+| 18,000 mixed addresses | 72.37, 74.63 s | 23.16, 22.38 s | 20.68, 20.55 s |
+| 5,000 numbered BRISBANE inputs, all unmatched | 8.03, 7.22 s | 7.93, 7.22 s | 5.93, 5.81 s |
+
+The immediate before/after comparison used the current query, prototype,
+prototype and current query in that order, before editing package source.
+The original revision ran in separate R processes. Every column, type and
+row position agreed with the original, including all 180 unmatched inputs in
+the mixed batch. Running the edited package in a fresh process confirmed
+identical results in 21.58 s and 6.79 s respectively for the mixed and
+all-unmatched workloads. A separate trial sharing street similarity between inputs
+with the same name did not improve both workloads consistently.
+
+These runs used DuckDB 2.0.0 with 16 threads, one data.table thread,
+`C:/temp/test3d.duckdb` opened read-only, and `cache = FALSE`. For the mixed
+batch, use the seed-1 sample in `dev/benchmark_match_speed.R` with
+`GNAFR_SPEED_N=18000`. The unmatched inputs were
+`paste(1:5000, "BRISBANE QLD", rep(4000:4004, 1000))`. Timings measure this
+database and these batches.
+
 ## Street-level pruning, 3 December 2026
 
 End to end against `3658e7e`, on `C:/temp/test3d.duckdb` opened read-only with

@@ -8,8 +8,8 @@ Matching returns the same rows, values and order as 0.0.6.
   state searches, streets that cannot reach `min_score` are now ruled out once
   per input and street, before any address row is joined. This has no effect
   when `min_score = 0`.
-- The address columns of ranked matches are fetched by row id, and exact label
-  lookup reads them in a single join.
+- Ranked matches fetch address columns by row ID. Exact-label lookup also
+  fetches only the matching rows for batches above 50 distinct labels.
 - The parser does less repeated work, especially on batches that repeat the
   same address strings.
 

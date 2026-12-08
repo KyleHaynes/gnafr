@@ -3,12 +3,17 @@ test_that("connections reject a cached mode mismatch and allow explicit reopenin
   on.exit(unlink(path), add = TRUE)
   writer <- gnaf_connect(path)
   DBI::dbExecute(writer, "CREATE TABLE demo (id INTEGER)")
-  expect_error(gnaf_connect(path, read_only = TRUE), "already open.*read-write")
+  # DuckDB 2.0 rejects the mode change in duckdb() before gnaf_connect()
+  # receives a cached driver. Older drivers return it for our own check.
+  driver_mismatch <- "`read_only` can't be applied.*already exists"
+  expect_error(gnaf_connect(path, read_only = TRUE),
+               paste("already open.*read-write", driver_mismatch, sep = "|"))
   expect_equal(DBI::dbGetQuery(writer, "SELECT count(*) AS n FROM demo")$n, 0)
   gnaf_disconnect(writer)
 
   reader <- gnaf_connect(path, read_only = TRUE)
-  expect_error(gnaf_connect(path), "already open.*read-only")
+  expect_error(gnaf_connect(path),
+               paste("already open.*read-only", driver_mismatch, sep = "|"))
   expect_error(DBI::dbRemoveTable(reader, "demo"), "read.only")
   gnaf_disconnect(reader)
 
@@ -62,9 +67,10 @@ test_that("shutdown releases overwritten legacy connections after a failed DROP"
   con <- gnaf_connect(path)
   DBI::dbExecute(con, "CREATE TABLE demo (id INTEGER)")
   gnaf_disconnect(con)
-  # Reproduce the old helper's silently reused read-only instance and lost handle.
+  # Lose the first handle to a shared reader, as happened with the old helper.
+  # Explicit reader mode reproduces that state on drivers that check the mode.
   con <- DBI::dbConnect(duckdb::duckdb(), dbdir = path, read_only = TRUE)
-  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = path, read_only = FALSE)
+  con <- DBI::dbConnect(duckdb::duckdb(), dbdir = path, read_only = TRUE)
   expect_error(DBI::dbRemoveTable(con, "demo"), "read.only")
   gnaf_disconnect(con)
   con <- gnaf_connect(path, read_only = FALSE)

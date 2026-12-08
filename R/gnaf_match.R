@@ -2115,11 +2115,22 @@ street_inputs AS (
   alias_where <- if (!is.null(alias_sql)) sprintf("\n     AND %s", alias_sql) else ""
 
   label_candidates <- function(table) {
-    sql <- sprintf(
-      "SELECT %s FROM %s g
-       JOIN __gnafr_exact_lkp__ l ON g.address_label = l.lbl_key%s",
-      .GNAF_SELECT_COLS, table, alias_where
+    label_join <- sprintf(
+      "FROM %s g JOIN __gnafr_exact_lkp__ l ON g.address_label = l.lbl_key%s",
+      table, alias_where
     )
+    # On the QLD database the direct indexed join wins through 50 distinct
+    # labels. Above that it scans wide address columns even for a batch of
+    # misses. Collect row IDs first so only hits need those columns.
+    sql <- if (length(std_upper) <= 50L) {
+      sprintf("SELECT %s %s", .GNAF_SELECT_COLS, label_join)
+    } else {
+      sprintf(
+        "WITH label_hits AS MATERIALIZED (SELECT g.rowid AS rid %s)
+         SELECT %s FROM %s g JOIN label_hits h ON g.rowid = h.rid",
+        label_join, .GNAF_SELECT_COLS, table
+      )
+    }
     setDT(DBI::dbGetQuery(con, sql))
   }
   cands <- label_candidates("gnaf_addresses")
