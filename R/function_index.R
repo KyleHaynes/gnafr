@@ -31,6 +31,7 @@
         address_parse         = "parse address into components",
         gnaf_match             = "match addresses against GNAF",
         gnaf_match_features    = "agreement/conflict features",
+        gnaf_match_diagnostics = "completeness and ambiguity",
         gnaf_text_scores       = "full-string similarity scores",
         gnaf_threshold_filter  = "interactive match thresholding"
     ),

@@ -191,6 +191,32 @@ and ties among returned candidates. The [scoring overhaul workflow](reports/SCOR
 provides a logistic baseline and validation process for verified historical data.
 No probability model is fitted or enabled by default.
 
+For an interpretation of that evidence, use the opt-in diagnostic layer:
+
+```r
+candidates <- gnaf_match(addresses, con, max_results = 5L, cache = FALSE)
+diagnostics <- gnaf_match_diagnostics(candidates)
+diagnostics[, .(input_id, address_label, total_score, match_completeness,
+                returned_candidate_count, candidate_ambiguity, acceptance_status)]
+diagnostics$review_reasons
+```
+
+`match_completeness` distinguishes complete addresses, compatible number ranges,
+missing units/levels, incomplete addresses, street-only evidence, approximate
+matches and explicit structural conflicts. It leaves all scores and ranks intact.
+Optional postcode/state may be omitted, but supplied corrections remain visible.
+`geocode_description` explains the existing point type separately from matching.
+
+`returned_candidate_count` counts original candidate PIDs, preserving distinct
+units even when coordinates or returned primary addresses coincide. Multiple
+returned PIDs are flagged; a single returned PID has `candidate_ambiguity = "unknown"`
+because retrieval and result limits may hide alternatives. `acceptance_status`
+is `review`, `not_assessed`, or `unmatched`; **none means automatic acceptance**.
+Even a complete address needs a separately validated acceptance policy. These
+categories are descriptive, not Queensland confidence scores or probabilities.
+See [the Queensland comparison](reports/QUEENSLAND_GEOCODER_REVIEW.md) for the
+design rationale and evaluation needed before changing retrieval or acceptance.
+
 ### Saved geographies
 
 Register an existing enrichment table once, then request it directly in matches:

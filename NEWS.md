@@ -1,5 +1,12 @@
 # gnafr (unreleased)
 
+## Match interpretation
+
+- `gnaf_match_diagnostics()` adds opt-in completeness categories, counts of
+  returned candidate PIDs, explicit review reasons and geocode descriptions.
+  It preserves scores and ranking, treats single-candidate uniqueness as unknown,
+  and never automatically accepts a match.
+
 ## Speed
 
 Matching returns the same rows, values and order as 0.0.6.

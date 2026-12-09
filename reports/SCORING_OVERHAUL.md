@@ -11,11 +11,12 @@ lots. Lot tokens in candidate labels cannot be recovered as street numbers.
 Cache version 14 prevents reuse of matches computed under the previous rules.
 
 This fixes a concrete defect; it does not turn the existing total into a
-probability. For example, the default five-point unit bucket still allows a
-wrong unit to score 95, a supplied state is not a component of the postcode-path
-score, and lot disagreement needs independent inspection when a street number
-is present. Parser errors, incomplete reference data, and competing candidates
-can also produce misleadingly high agreement. Do not treat 100 as automatic
+probability. For example, the current default 20-point unit bucket still allows a
+wrong unit to score 80 when no level is involved, a supplied state is not a
+component of the postcode-path score, and lot disagreement needs independent
+inspection when a street number is present. Parser errors, incomplete reference
+data, and competing candidates can also produce misleadingly high agreement.
+Do not treat 100 as automatic
 acceptance. No new arbitrary score cap or weight adjustment establishes accuracy.
 
 ## Which text is compared?

@@ -47,6 +47,7 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 \item \code{\link[=address_parse]{address_parse()}} - parse address into components
 \item \code{\link[=gnaf_match]{gnaf_match()}} - match addresses against GNAF
 \item \code{\link[=gnaf_match_features]{gnaf_match_features()}} - agreement/conflict features
+\item \code{\link[=gnaf_match_diagnostics]{gnaf_match_diagnostics()}} - completeness and ambiguity
 \item \code{\link[=gnaf_text_scores]{gnaf_text_scores()}} - full-string similarity scores
 \item \code{\link[=gnaf_threshold_filter]{gnaf_threshold_filter()}} - interactive match thresholding
 }
