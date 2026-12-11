@@ -77,7 +77,8 @@
   if (all(c("in_number_first", "number_first") %in% names(matches)))
     matches[is.na(number_distance),
             number_distance := as.integer(abs(number_first - in_number_first))]
-  matches[, .identity_rank := match(match_basis, c("exact_components", "postcode_only", "weighted"))]
+  matches[, .identity_rank := match(match_basis,
+    c("exact_components", "deterministic", "postcode_only", "weighted"))]
   setorder(matches, input_id, .identity_rank, -total_score, number_distance,
            address_detail_pid, na.last = TRUE)
   matches[, .identity_rank := NULL]

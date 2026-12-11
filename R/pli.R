@@ -614,6 +614,7 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
     .rebuild_street_type_index(con)
   state <- tryCatch(.exact_index_state_any(con), error = function(e) NULL)
   if (!is.null(state)) .rebuild_exact_index(con, variants = state$variants)
+  if (DBI::dbExistsTable(con, "gnaf_det_keys")) .rebuild_det_keys(con)
   # Analyze everything that was just rebuilt, as the other two loaders do.
   # Only gnaf_addresses was listed here, leaving the planner with stale
   # statistics for the indexes the matcher joins against.

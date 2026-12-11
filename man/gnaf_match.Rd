@@ -143,8 +143,11 @@ See \code{\link{gnaf_list_geographies}}, \code{\link{gnaf_add_geography}} and
 \value{
 A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
   The \code{match_basis} column is \code{address_detail_pid},
-  \code{exact_components}, \code{postcode_only}, or \code{weighted}, and is
-  \code{NA} for unmatched inputs. Within each basis, candidates sort by
+  \code{exact_components}, \code{deterministic}, \code{postcode_only}, or
+  \code{weighted}, and is \code{NA} for unmatched inputs.
+  \code{deterministic} means the parsed components named exactly one address
+  after a single correction of the postcode, the locality or the street type
+  (see \code{\link{gnaf_rebuild_det_keys}}). Within each basis, candidates sort by
   descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
   for every row and retains
   unmatched inputs with missing match columns.
@@ -188,6 +191,12 @@ is matched on the spot: it is not parsed, standardised or scored, and is
 returned with every component at full weight and
 \code{match_basis = "exact_components"}. On large batches of clean addresses
 this is many times faster than the full pipeline. See Details.
+
+Parsed inputs then go through deterministic keys (built by the loaders or
+\code{\link{gnaf_rebuild_det_keys}}): when the components name exactly one
+address, allowing one wrong or missing postcode, locality or street type, the
+input is answered without fuzzy scoring. Anything ambiguous goes on to the
+scorer.
 
 Street numbers compare both range endpoints: exact intervals earn
   full number weight, a candidate containing the input earns 70%, a candidate

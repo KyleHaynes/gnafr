@@ -1,5 +1,46 @@
 # Matching performance investigation
 
+## Accuracy baseline and deterministic keys, 12 December 2026
+
+`dev/benchmark_accuracy.R` now uses fixed splits of `simulated_inputs.rds`
+that are disjoint by PID: **tune** (20,000 inputs) for development and
+**test** (20,000) held back for final reporting. Database: a QLD build from
+the November 2026 PSV (13.9M rows including aliases).
+
+Two problems with the simulated truth are corrected in the benchmark:
+
+- The `street_typo` perturbation also scrambles digits ("10 WOLLEMI ST" becomes
+  "01 WOLLEMI ST"), so 1,709 of 20,000 tune inputs name a different real
+  address. Before this correction, 598 "wrong" matches scored 100; almost all
+  were the address as typed. Headline numbers now use the 18,291
+  **recoverable** inputs, whose integer tokens are unchanged.
+- Distinct PIDs can share a label, and an alias and its principal describe
+  the same address. Either counts as correct.
+
+| Tune split, recoverable inputs | Legacy | + deterministic keys |
+|---|---:|---:|
+| Top-1 correct | 99.16% | 99.17% |
+| Wrong matches | 92 | 91 |
+| Matched | 99.67% | 99.67% |
+| Recall@5 (legacy) | 99.67% | |
+| AUC of `total_score` (right vs wrong) | 0.561 | 0.560 |
+| Seconds for 20,000 inputs | 12.5 | 11.2 |
+
+Deterministic keys answered 6,514 inputs (36%) at 99.51% correct, against
+99.08% for the inputs that still went through weighted scoring. Building the
+keys takes about 10 seconds for QLD (45M keys, four correction kinds).
+
+The weak point is the score itself: an AUC of 0.56 means `total_score` barely
+separates right answers from wrong ones (wrong matches average 92.8, correct
+ones 96.0). That is the target of the scoring overhaul (issue #13).
+
+Remaining real errors, for later work: a unit letter dropped against the
+base address ("Unit A 11 Raintree Bvd" to "11 RAINTREE BOULEVARD", score 99);
+a letter written before the number read as no suffix ("B1 EDWARD ST" to "1
+EDWARD STREET" instead of 1B, score 100); and unmatched inputs with typos in
+the street suffix ("STANLEY ST EATS") or abbreviated street names ("CR RD").
+
+
 ## Exact-label lookup and regression checks, 4 December 2026
 
 On the Queensland database, fetching full address rows during exact-label

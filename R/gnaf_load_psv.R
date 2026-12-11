@@ -180,6 +180,8 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
   if (exact_index) {
     message("Rebuilding exact-label index ...")
     .rebuild_exact_index(con)
+    message("Rebuilding deterministic match keys ...")
+    .rebuild_det_keys(con)
   }
   DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   DBI::dbExecute(con, "ANALYZE gnaf_locality_index")

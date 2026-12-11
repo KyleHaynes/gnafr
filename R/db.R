@@ -495,6 +495,8 @@ gnaf_canonicalize_street_types <- function(con) {
     if (!is.null(.exact_index_state_any(con))) {
       gnaf_rebuild_exact_index(con, variants = .exact_index_state_any(con)$variants)
     }
+    # The deterministic keys hold canonical street types too.
+    if (DBI::dbExistsTable(con, "gnaf_det_keys")) gnaf_rebuild_det_keys(con)
   }
   message(sprintf("Updated %s rows.", format(n, big.mark = ",")))
   invisible(n)

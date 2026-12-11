@@ -38,6 +38,12 @@
 #' \code{match_basis = "exact_components"}. On large batches of clean addresses
 #' this is many times faster than the full pipeline. See Details.
 #'
+#' Parsed inputs then go through deterministic keys (built by the loaders or
+#' \code{\link{gnaf_rebuild_det_keys}}): when the components name exactly one
+#' address, allowing one wrong or missing postcode, locality or street type, the
+#' input is answered without fuzzy scoring. Anything ambiguous goes on to the
+#' scorer.
+#'
 #' @param con DBI connection from \code{gnaf_connect}.
 #' @param addresses Character vector of address strings. May be
 #'   \code{NULL} when \code{address_detail_pid} is supplied, and individual
@@ -216,8 +222,11 @@
 #'   summary information using the \pkg{cli} package.
 #' @return A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
 #'   The \code{match_basis} column is \code{address_detail_pid},
-#'   \code{exact_components}, \code{postcode_only}, or \code{weighted}, and is
-#'   \code{NA} for unmatched inputs. Within each basis, candidates sort by
+#'   \code{exact_components}, \code{deterministic}, \code{postcode_only}, or
+#'   \code{weighted}, and is \code{NA} for unmatched inputs.
+#'   \code{deterministic} means the parsed components named exactly one address
+#'   after a single correction of the postcode, the locality or the street type
+#'   (see \code{\link{gnaf_rebuild_det_keys}}). Within each basis, candidates sort by
 #'   descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
 #'   for every row and retains
 #'   unmatched inputs with missing match columns.
@@ -527,6 +536,36 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   }
 
   # ------------------------------------------------------------------
+  # Fast path 1b: deterministic keys
+  # Parsed components that name exactly one address, allowing one slip on the
+  # postcode, the locality or the street type, are answered without fuzzy
+  # scoring (see R/det_keys.R). Keys cover every gnaf_addresses row, aliases
+  # folded to their principal, so they apply only when every row is eligible
+  # and no custom address could compete.
+  # ------------------------------------------------------------------
+  det_usable <- isTRUE(getOption("gnafr.det_keys", TRUE)) &&
+    max_results == 1L && is.null(alias_types) &&
+    !(include_custom && .table_has_rows(con, "custom_addresses")) &&
+    .det_keys_usable(con)
+  verbose_stats$det_inputs <- 0L
+  if (det_usable) {
+    det_timer <- proc.time()[["elapsed"]]
+    det_path <- .det_key_match(con, slow_parsed[!input_id %in% skip_ids],
+                               weights, min_score)
+    det_elapsed <- proc.time()[["elapsed"]] - det_timer
+    if (!is.null(det_path)) {
+      results[["deterministic"]] <- det_path
+      skip_ids <- unique(c(skip_ids, det_path$input_id))
+      verbose_stats$det_inputs <- uniqueN(det_path$input_id)
+    }
+    .cli_match_detail(verbose, sprintf(
+      "%s input(s) matched via deterministic keys in %s.",
+      cli::col_green(format(verbose_stats$det_inputs, big.mark = ",")),
+      cli::col_cyan(sprintf("%.2fs", det_elapsed))
+    ))
+  }
+
+  # ------------------------------------------------------------------
   # Fast path 2: match cache
   # Previously matched addresses above cache_threshold skip the full pipeline.
   # ------------------------------------------------------------------
@@ -808,7 +847,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # ------------------------------------------------------------------
   .cli_match_step(verbose, "Wrangling final match output.")
   wrangle_timer <- proc.time()[["elapsed"]]
-  slow_names <- setdiff(names(results), c("exact", "cache"))
+  # These paths ran on real input ids, before de-duplication.
+  slow_names <- setdiff(names(results), c("exact", "deterministic", "cache"))
   for (nm in slow_names) {
     results[[nm]] <- .fanout_match_rows(results[[nm]], input_fanout)
   }
@@ -869,6 +909,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     matched == TRUE & !input_id %in% unique(c(
       fast_ids,
       results[["exact"]]$input_id %||% integer(0L),
+      results[["deterministic"]]$input_id %||% integer(0L),
       results[["cache"]]$input_id %||% integer(0L)
     )),
     uniqueN(input_id)
@@ -1236,14 +1277,14 @@ scored AS (
 ),
 ranked AS (
   SELECT *,
-    ROW_NUMBER() OVER (PARTITION BY input_id ORDER BY
+    ROW_NUMBER() OVER (PARTITION BY input_id, passes ORDER BY
       (match_basis = 'exact_components') DESC, total_score DESC,
       number_distance ASC NULLS LAST, address_detail_pid) AS match_rank
-  FROM scored
-  WHERE total_score >= %d
-  QUALIFY match_rank <= %d
+  FROM (SELECT *, total_score >= %d AS passes FROM scored) s
+  QUALIFY (passes AND match_rank <= %d) OR (NOT passes AND match_rank = 1)
 )
-SELECT %s, r.input_id, %s, r.total_score, r.match_rank, r.match_basis, r.number_distance
+SELECT %s, r.input_id, %s, r.total_score, r.match_rank, r.match_basis,
+  r.number_distance, r.passes AS passes_min_score
 FROM ranked r
 JOIN candidates o ON o.input_id = r.input_id AND o.g_rowid = r.g_rowid%s
 ",
@@ -1288,11 +1329,17 @@ WHERE r.is_identity" else ""
 
   if (nrow(dt) == 0L) return(.empty_path_result())
 
+  # Each input brings back its retained matches plus, when it has one, its best
+  # scored candidate under min_score. That row only feeds the diagnostics, so
+  # an input whose candidates all fell short reports below_min_score.
   diag_dt <- dt[, .(
-    candidate_count = NA_integer_,
-    retained_count  = .N,
+    candidate_count = .N,
+    retained_count  = sum(passes_min_score),
     best_score      = max(total_score)
   ), by = input_id]
+  dt <- dt[passes_min_score == TRUE]
+  dt[, passes_min_score := NULL]
+  if (nrow(dt) == 0L) dt <- NULL
 
   list(matches = dt, diagnostics = diag_dt)
 }

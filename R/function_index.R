@@ -21,7 +21,8 @@
         gnaf_canonicalize_street_types = "canonicalise street types",
         gnaf_rebuild_locality_index    = "rebuild locality search index",
         gnaf_rebuild_street_type_index = "rebuild street-type index",
-        gnaf_rebuild_exact_index       = "rebuild exact-label index"
+        gnaf_rebuild_exact_index       = "rebuild exact-label index",
+        gnaf_rebuild_det_keys          = "rebuild deterministic match keys"
     ),
     "Custom addresses" = list(
         gnaf_add           = "add custom addresses",

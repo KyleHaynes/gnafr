@@ -7,11 +7,24 @@
   It preserves scores and ranking, treats single-candidate uniqueness as unknown,
   and never automatically accepts a match.
 
+## Matching
+
+- Addresses that are spelt right, or have just one slip (a wrong or missing
+  postcode, suburb or street type), are now matched straight away, without
+  guesswork. These show `match_basis = "deterministic"`. If an address could
+  be more than one place, it still goes through the normal scoring.
+- A result whose candidates all scored too low now says `below_min_score`
+  instead of `no_candidate`.
+
+## Fixes
+
+- Old cached results are no longer reused after the scoring rules changed.
+- Loading the GNAF Core CSV now marks alias addresses as aliases and writes
+  street types in full (STREET, not ST), so exact lookups find them.
+
 ## Speed
 
-Matching returns the same rows, values and order as 0.0.6.
-
-- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and
+- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and is about 2 to 4 times faster.** In the postcode, locality and
   state searches, streets that cannot reach `min_score` are now ruled out once
   per input and street, before any address row is joined. This has no effect
   when `min_score = 0`.
@@ -19,6 +32,8 @@ Matching returns the same rows, values and order as 0.0.6.
   fetches only the matching rows for batches above 50 distinct labels.
 - The parser does less repeated work, especially on batches that repeat the
   same address strings.
+- About a third of typical addresses now skip the slow scoring step, so big
+  batches run roughly 10% faster again.
 
 # gnafr 0.0.6
 
