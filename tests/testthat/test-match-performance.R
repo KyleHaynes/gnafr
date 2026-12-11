@@ -12,7 +12,9 @@ test_that("number token extraction preserves prefixes, boundaries and unusual st
     street_name = c(
       rep("MAIN", 7L), "A+B", "(OLD) MAIN", "3RD", rep("MAIN", 7L),
       "", NA, "MAIN", "MAIN", " main "
-    )
+    ),
+    # A stored number skips extraction unless the label has a suffix letter.
+    number_first = NA_integer_
   )
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)
@@ -158,9 +160,10 @@ test_that("postcode score pruning retains every candidate reaching the threshold
     list(postcode = 50, suburb = 20, street_name = 0, street_type = 10, number = 15, flat = 5))) {
     all <- .run_duckdb_score_query(con, "bound_inputs", "custom_addresses",
       "g.state = i.in_state", .number_prefilter_sql(), weights, 100L, 0L)$matches
-    expect_identical(all$score_suburb, .score_name(
-      inputs$in_locality[match(all$input_id, inputs$input_id)], all$locality_name, weights$suburb
-    ))
+    rescored <- .score_pairs(data.table::data.table(
+      in_locality = inputs$in_locality[match(all$input_id, inputs$input_id)],
+      locality_name = all$locality_name), weights)
+    expect_identical(all$score_suburb, rescored$score_suburb)
     for (threshold in c(60L, 80L, 86L, 95L)) {
       actual <- .run_duckdb_score_query(con, "bound_inputs", "custom_addresses",
         "g.state = i.in_state", .number_prefilter_sql(), weights, 100L, threshold)$matches

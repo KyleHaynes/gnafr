@@ -1011,9 +1011,20 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     "    OR (g.number_first IS NULL AND i.in_number_suffix IS NOT NULL",
     sprintf("        AND %s = CAST(i.in_number_first AS VARCHAR) || i.in_number_suffix)",
             .candidate_number_token_sql()),
+    sprintf("    OR (%s)", .number_as_lot_sql()),
     "  ))",
     ")"
   )
+}
+
+# A house number that is really the lot of a lot-only address ("5 TOBACCO RD"
+# for LOT 5 TOBACCO ROAD). Scored by .score_number_sql().
+.number_as_lot_sql <- function() {
+  sprintf(paste(
+    "g.number_first IS NULL AND g.lot_number IS NOT NULL",
+    "AND i.in_lot_number IS NULL AND i.in_number_last IS NULL",
+    "AND %s = CAST(i.in_number_first AS VARCHAR) || COALESCE(i.in_number_suffix, '')"),
+    .score_identifier_value_sql("g.lot_number"))
 }
 
 # Core query runner shared by all paths.
@@ -1044,6 +1055,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
                                     street_block = NULL) {
   exprs <- .score_sql_exprs(
     weights, i = "c", g = "c",
+    suburb_similarity = "c.suburb_similarity",
     street_similarity = "c.street_similarity",
     street_gate = "c.street_gate"
   )
@@ -1101,7 +1113,13 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   }
   # Only street similarity is needed for the upper bound. Compute suburb
   # similarity in score_suburb after that bound has removed weak candidates.
+  # Output columns ride along as o_* to the materialised candidates, which the
+  # ranked winners join back to: joining them to the table by rowid would scan
+  # every address again, and carrying them through the ranking makes its sort
+  # wide.
+  out_cols <- trimws(strsplit(gsub("g.", "", .GNAF_SELECT_COLS, fixed = TRUE), ",")[[1L]])
   raw_projection <- sprintf("SELECT
+    %s,
     g.rowid AS g_rowid, g.address_detail_pid, g.address_label,
     g.postcode, g.locality_name, g.state, g.building_name,
     %s AS street_name,
@@ -1115,6 +1133,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     i.in_number_first, i.in_number_last, i.in_number_suffix, i.in_lot_number,
     i.in_flat_type, i.in_flat_number, i.in_level_type, i.in_level_number,
     %s AS street_similarity",
+    paste0("g.", out_cols, " AS o_", out_cols, collapse = ", "),
     eff_name_expr, eff_type_expr, similarity_expr)
   candidate_sql <- if (split_number) {
     branch <- function(predicate) sprintf(
@@ -1156,6 +1175,13 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
         sprintf("AND %s = CAST(i.in_number_first AS VARCHAR) || i.in_number_suffix",
                 .candidate_number_token_sql())
       )),
+      # Disjoint from the suffix branch above, so no candidate appears twice.
+      branch(paste(
+        "i.in_number_first IS NOT NULL AND", .number_as_lot_sql(),
+        "AND NOT (i.in_number_suffix IS NOT NULL",
+        sprintf("AND COALESCE(%s = CAST(i.in_number_first AS VARCHAR) || i.in_number_suffix, FALSE))",
+                .candidate_number_token_sql())
+      )),
       branch(
         "i.in_lot_number IS NULL AND i.in_number_first IS NULL"
       )
@@ -1172,25 +1198,37 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   }
 
   identity_sql <- .address_identity_sql("c", "c")
-  if (identity_only) street_bound <- paste0("(", identity_sql, ") AND (", street_bound, ")")
-  identity_basis <- sprintf(paste0("CASE WHEN c.in_postcode = c.postcode AND (%s) ",
-    "THEN 'exact_components' ELSE 'weighted' END AS match_basis"), identity_sql)
   final_scores <- paste0("r.", names(exprs), collapse = ", ")
   sql <- sprintf("
 WITH %sraw_candidates AS (
 %s
 ),
-candidates AS (
+candidates AS MATERIALIZED (
   SELECT * FROM (
     SELECT c.*, %s AS street_gate FROM raw_candidates c
   ) c
   WHERE %s
 ),
+suburbs AS (
+  SELECT in_locality, locality_name, %s AS suburb_similarity
+  FROM (SELECT DISTINCT in_locality, locality_name FROM candidates) c
+),
+numbered AS (
+  SELECT c.*, s.suburb_similarity, %s
+  FROM candidates c
+  LEFT JOIN suburbs s ON s.in_locality IS NOT DISTINCT FROM c.in_locality
+    AND s.locality_name IS NOT DISTINCT FROM c.locality_name
+),
+identified AS (
+  SELECT c.*, COALESCE((%s), FALSE) AS is_identity FROM numbered c
+),
 components AS (
-  SELECT g_rowid, input_id, address_detail_pid, %s,
+  SELECT g_rowid, input_id, address_detail_pid, is_identity,
+    CASE WHEN c.in_postcode = c.postcode AND is_identity
+      THEN 'exact_components' ELSE 'weighted' END AS match_basis,
     CAST(ABS(c.number_first - c.in_number_first) AS INTEGER) AS number_distance,
 %s
-  FROM candidates c
+  FROM identified c
 ),
 scored AS (
   SELECT *, %s AS total_score
@@ -1203,21 +1241,30 @@ ranked AS (
       number_distance ASC NULLS LAST, address_detail_pid) AS match_rank
   FROM scored
   WHERE total_score >= %d
+  QUALIFY match_rank <= %d
 )
 SELECT %s, r.input_id, %s, r.total_score, r.match_rank, r.match_basis, r.number_distance
 FROM ranked r
-JOIN %s g ON g.rowid = r.g_rowid
-WHERE r.match_rank <= %d
+JOIN candidates o ON o.input_id = r.input_id AND o.g_rowid = r.g_rowid%s
 ",
     prune_cte,
     candidate_sql,
     .street_gate_sql("c.street_similarity"),
     street_bound,
-    identity_basis,
+    # Candidates share few suburbs: compare each pair of names once.
+    .name_similarity_sql("c.in_locality", "c.locality_name"),
+    .pair_columns_sql("c", "c"),
+    identity_sql,
     sel_scores,
     score_total,
-    min_score,
-    .GNAF_SELECT_COLS, final_scores, gnaf_tbl, max_results
+    min_score, max_results,
+    paste0("o.o_", out_cols, " AS ", out_cols, collapse = ", "),
+    final_scores,
+    # Filtered after the window, which DuckDB cannot push a filter through.
+    # Below it the identity test's equalities become hash keys of the address
+    # join and are evaluated for every address in the area.
+    if (identity_only) "
+WHERE r.is_identity" else ""
   )
 
   t0 <- proc.time()[["elapsed"]]
@@ -1270,8 +1317,9 @@ WHERE r.match_rank <= %d
   directions <- function(name, prefix) paste(sprintf("%s AS %s_%s",
     vapply(.NAME_AXES, function(axis) .name_direction_sql(name, axis), character(1L)),
     prefix, axes), collapse = ", ")
-  similarity <- .name_similarity_core_sql("i.i_name", "g.k_name",
-    paste0("i.i_", axes), paste0("g.k_", axes))
+  similarity <- .name_similarity_core_sql("c.i_name", "c.k_name",
+    paste0("c.i_", axes), paste0("c.k_", axes))
+  similarity_bound <- .name_similarity_bound_sql("c.i_name", "c.k_name", "c.i_mask", "c.k_mask")
   score <- .score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name,
                                       "c.street_similarity")
   # Blank street_type rows are compared on their backfilled name, as in the
@@ -1290,23 +1338,27 @@ street_names AS (
   FROM street_keys g %s
 ),
 streets AS (
-  SELECT g.*, %s FROM street_names g
+  SELECT g.*, %s, %s AS k_mask FROM street_names g
 ),
 keyed_inputs AS MATERIALIZED (
-  SELECT n.*, %s
+  SELECT n.*, %s, %s AS i_mask
   FROM (
     SELECT ROW_NUMBER() OVER () AS k_row, i.*, %s AS i_name
     FROM %s i
   ) n
 ),
-street_pairs AS MATERIALIZED (
-  SELECT k_row, %s, k_street, k_untyped, street_similarity
-  FROM (
+street_bounds AS MATERIALIZED (
+  SELECT * FROM (
     SELECT i.k_row, i.in_postcode, i.i_name, g.k_name, %s, g.k_street, g.k_untyped,
-      %s AS street_similarity
+      %s, %s, i.i_mask, g.k_mask
     FROM streets g
     JOIN keyed_inputs i ON %s
   ) c
+  WHERE %s
+),
+street_pairs AS MATERIALIZED (
+  SELECT k_row, %s, k_street, k_untyped, street_similarity
+  FROM (SELECT c.*, %s AS street_similarity FROM street_bounds c) c
   WHERE %s
 ),
 street_inputs AS (
@@ -1317,9 +1369,16 @@ street_inputs AS (
 ",
     list_sql("g.%s"), gnaf_tbl, area, street_block[[1L]], inputs_tbl,
     list_sql("g.%s"), .score_name_value_sql(name), sti_join,
-    directions("g.k_name", "k"),
-    directions("n.i_name", "i"), .score_name_value_sql("i.in_street_name"), inputs_tbl,
-    paste(columns, collapse = ", "), list_sql("g.%s"), similarity, join_clause,
+    directions("g.k_name", "k"), .name_letter_mask_sql("g.k_name"),
+    directions("n.i_name", "i"), .name_letter_mask_sql("n.i_name"), .score_name_value_sql("i.in_street_name"), inputs_tbl,
+    list_sql("g.%s"),
+    paste(sprintf("i.i_%s", axes), collapse = ", "), paste(sprintf("g.k_%s", axes), collapse = ", "),
+    join_clause,
+    # The same bound with an optimistic similarity: no edit distances yet.
+    bound_sql(.score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name,
+                                         similarity_bound),
+              .street_gate_sql(similarity_bound)),
+    paste(columns, collapse = ", "), similarity,
     bound_sql(score, .street_gate_sql("c.street_similarity")),
     list_sql("p.%1$s AS k_%1$s"))
   # The area column is an equality in join_clause so is never NULL here; the
@@ -1654,6 +1713,9 @@ street_inputs AS (
   recovered <- which(!is.na(best_locality))
   if (length(recovered) == 0L) return(invisible(NULL))
 
+  # The parser has already expanded ST to SAINT inside the street name; at the
+  # end of the street it was the street type ("LAMBERT ST KANGAROO PNT").
+  best_prefix[recovered] <- sub(" SAINT$", " ST", best_prefix[recovered])
   resources <- .get_parser_resources()
   resolved <- .resolve_boundary_street_types(
     best_prefix[recovered], rep(TRUE, length(recovered)), resources

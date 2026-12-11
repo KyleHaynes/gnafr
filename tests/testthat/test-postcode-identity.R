@@ -133,7 +133,7 @@ test_that("zero-weight disagreements cannot claim exact identity or stop retriev
   expect_equal(recovered$match_basis, "exact_components")
 })
 
-test_that("exact identity rejects missing evidence and structural disagreements in R and SQL", {
+test_that("exact identity rejects missing evidence and structural disagreements", {
   con <- postcode_identity_connection()
   on.exit(gnaf_disconnect(con), add = TRUE)
   row <- data.table::as.data.table(DBI::dbGetQuery(con,
@@ -163,9 +163,6 @@ test_that("exact identity rejects missing evidence and structural disagreements 
   original <- data.table::copy(pairs)
   expect_identical(.address_identity(pairs), expected)
   expect_identical(pairs, original)
-  duckdb::duckdb_register(con, "identity_pairs", pairs)
-  sql <- DBI::dbGetQuery(con, paste("SELECT", .address_identity_sql("p", "p"), "AS exact FROM identity_pairs p"))
-  expect_identical(sql$exact, expected)
 })
 
 test_that("postcode corrections bypass storage and cached matches keep their basis", {

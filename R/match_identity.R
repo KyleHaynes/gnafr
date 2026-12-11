@@ -1,51 +1,41 @@
 # Exact identity is deliberately independent of score weights and rounding.
-# These field rules are shared by the SQL and R comparisons below.
+# Field rules for .address_identity_sql().
 .identity_fields <- function() {
   list(
     street_name = list(candidate = "street_name", required = TRUE),
     locality = list(candidate = "locality_name", required = TRUE),
     state = list(candidate = "state", supplied = TRUE),
-    street_type = list(candidate = "street_type", supplied = TRUE, map = .get_street_type_map()),
-    street_suffix = list(candidate = "street_suffix", map = .SCORE_DIRECTIONS),
-    flat_number = list(candidate = "flat_number", identifier = TRUE),
-    level_number = list(candidate = "level_number", identifier = TRUE),
-    flat_type = list(candidate = "flat_type", map = .get_score_flat_type_map()),
-    level_type = list(candidate = "level_type", map = .get_score_level_type_map()),
-    lot_number = list(candidate = "lot_number", supplied = TRUE, identifier = TRUE),
+    street_type = list(candidate = "street_type", supplied = TRUE, derived = c("mt_in_street_type", "mt_street_type")),
+    street_suffix = list(candidate = "street_suffix", derived = c("mt_in_street_suffix", "mt_street_suffix")),
+    flat_number = list(candidate = "flat_number", derived = c("id_in_flat", "id_flat")),
+    level_number = list(candidate = "level_number", derived = c("id_in_level", "id_level")),
+    flat_type = list(candidate = "flat_type", derived = c("mt_in_flat_type", "mt_flat_type")),
+    level_type = list(candidate = "level_type", derived = c("mt_in_level_type", "mt_level_type")),
+    lot_number = list(candidate = "lot_number", supplied = TRUE, derived = c("id_in_lot", "id_lot")),
     building_name = list(candidate = "building_name", supplied = TRUE)
   )
-}
-
-.identity_mapped_value_sql <- function(x, map) {
-  value <- .score_value_sql(x)
-  map <- map[!duplicated(names(map)) & names(map) != unname(map)]
-  literal <- function(x) paste0("[", paste0("'", gsub("'", "''", x), "'", collapse = ","), "]")
-  # Constant map lookup avoids expanding hundreds of CASE branches each time
-  # the identity predicate is used in both filtering and ranking.
-  sprintf("COALESCE(list_extract(map_extract(MAP(%s, %s), %s), 1), %s)",
-          literal(names(map)), literal(unname(map)), value, value)
 }
 
 .address_identity_sql <- function(i = "i", g = "g") {
   fields <- .identity_fields()
   comparisons <- vapply(names(fields), function(name) {
     rule <- fields[[name]]
-    normalise <- function(x) {
-      if (!is.null(rule$map)) return(.identity_mapped_value_sql(x, rule$map))
-      if (isTRUE(rule$identifier)) return(.score_identifier_value_sql(x))
-      .score_name_value_sql(x)
+    # Identifiers and types are already normalised by .pair_columns_sql().
+    if (!is.null(rule$derived)) {
+      left <- paste0(i, ".", rule$derived[[1L]])
+      right <- paste0(g, ".", rule$derived[[2L]])
+    } else {
+      left <- .score_name_value_sql(paste0(i, ".in_", name))
+      right <- .score_name_value_sql(paste0(g, ".", rule$candidate))
     }
-    left <- normalise(paste0(i, ".in_", name))
-    right <- normalise(paste0(g, ".", rule$candidate))
     equal <- sprintf("%s = %s", left, right)
     if (isTRUE(rule$required)) equal <- sprintf("%s != '' AND (%s)", left, equal)
     if (isTRUE(rule$supplied)) equal <- sprintf("%s = '' OR (%s)", left, equal)
     paste0("(", equal, ")")
   }, character(1L))
-  token <- .candidate_number_token_sql(g)
-  first <- sprintf("COALESCE(%s.number_first, TRY_CAST(REGEXP_EXTRACT(%s, '^[0-9]+') AS INTEGER))", g, token)
-  suffix <- sprintf(paste0("CASE WHEN REGEXP_MATCHES(UPPER(%s.address_label), '[0-9][A-Z]') ",
-    "THEN COALESCE(REGEXP_EXTRACT(%s, '^[0-9]+([A-Z]?)', 1), '') ELSE '' END"), g, token)
+  # Reads the derived pair columns; see .pair_columns_sql().
+  first <- paste0(g, ".cand_number_first")
+  suffix <- paste0(g, ".cand_number_suffix")
   number <- sprintf(paste0("%1$s.in_number_first IS NOT NULL AND ",
     "COALESCE(%1$s.in_number_last, %1$s.in_number_first) >= %1$s.in_number_first AND ",
     "%1$s.in_number_first = %2$s AND ",
@@ -55,23 +45,9 @@
 }
 
 .address_identity <- function(pairs) {
-  exact <- !is.na(pairs$in_number_first) & .score_number(pairs, 100) == 100L
-  fields <- .identity_fields()
-  for (name in names(fields)) {
-    rule <- fields[[name]]
-    normalise <- function(x) {
-      if (!is.null(rule$map)) return(.score_mapped_value(x, rule$map))
-      if (isTRUE(rule$identifier)) return(.score_identifier_value(x))
-      .score_name_value(x)
-    }
-    left <- normalise(.pair_column(pairs, paste0("in_", name)))
-    right <- normalise(.pair_column(pairs, rule$candidate))
-    equal <- left == right
-    if (isTRUE(rule$required)) equal <- left != "" & equal
-    if (isTRUE(rule$supplied)) equal <- left == "" | equal
-    exact <- exact & equal
-  }
-  exact %in% TRUE
+  if (nrow(pairs) == 0L) return(logical())
+  .query_pairs(pairs, sprintf("COALESCE((%s), FALSE) AS exact",
+                              .address_identity_sql("p", "p")))$exact
 }
 
 .set_exact_match_basis <- function(pairs, con) {
@@ -139,7 +115,13 @@
   tables <- c("gnaf_addresses", if (include_custom && .table_has_rows(con, "custom_addresses")) "custom_addresses")
   paths <- lapply(tables, function(table) .run_duckdb_score_query(
     con, "__gnafr_identity_expanded__", table,
-    "g.postcode = i.alt_postcode AND g.locality_name = i.in_locality AND (i.in_state IS NULL OR g.state = i.in_state)",
+    # Identity requires equal street names, so join on them rather than score
+    # every street of every alternative postcode. Stored names are already
+    # upper case and trimmed, as is parsed input: compare them raw, as a
+    # normalising expression here would be evaluated for every address row.
+    paste("g.postcode = i.alt_postcode AND g.locality_name = i.in_locality",
+          "AND {eff_street_name} = i.in_street_name",
+          "AND (i.in_state IS NULL OR g.state = i.in_state)"),
     pre_filter, weights, .Machine$integer.max, 0L, verbose,
     label = paste(table, "(exact identity across postcodes)"), identity_only = TRUE))
   rows <- rbindlist(lapply(paths, `[[`, "matches"), fill = TRUE)

@@ -141,6 +141,29 @@
   "NINETEENTH", "TWENTIETH"
 )
 
+# Street-type abbreviations people also use for whole words inside street and
+# suburb names ("KANGAROO PNT", "THE ESP", "BCH RD"). Only forms that cannot
+# plausibly be a name word themselves; GR, CR and PT stay as written.
+.NAME_WORD_ABBREVIATIONS <- c(
+  BCH = "BEACH", BDY = "BOUNDARY", ESP = "ESPLANADE", FAWY = "FAIRWAY",
+  GDN = "GARDEN", GDNS = "GARDENS", HTS = "HEIGHTS", HVN = "HAVEN",
+  ID = "ISLAND", JNC = "JUNCTION", OTLK = "OUTLOOK", PNT = "POINT",
+  PRDS = "PARADISE", QY = "QUAY", RDGE = "RIDGE", RES = "RESERVE",
+  RTT = "RETREAT", RVR = "RIVER", TCE = "TERRACE", VLGE = "VILLAGE",
+  VLLY = "VALLEY", VW = "VIEW", WD = "WOOD", WTRS = "WATERS"
+)
+
+.expand_name_words <- function(x) {
+  pattern <- paste0("\\b(", paste(names(.NAME_WORD_ABBREVIATIONS), collapse = "|"), ")\\b")
+  hit <- which(!is.na(x) & stringi::stri_detect_regex(x, pattern))
+  if (length(hit)) {
+    x[hit] <- stringi::stri_replace_all_regex(x[hit],
+      paste0("\\b", names(.NAME_WORD_ABBREVIATIONS), "\\b"),
+      unname(.NAME_WORD_ABBREVIATIONS), vectorize_all = FALSE)
+  }
+  x
+}
+
 # Expands common abbreviations in in_locality and in_street_name after the
 # structured fields (street type etc.) have already been extracted.  Runs only
 # when normalize = TRUE in address_parse / gnaf_match.
@@ -151,14 +174,14 @@
   }
   # Locality names such as ST LUCIA use ST literally in G-NAF; only street
   # names use the ST -> SAINT expansion.
-  dt[, in_locality := fast.string::gsub_all(
+  dt[, in_locality := .expand_name_words(fast.string::gsub_all(
     .EXPAND_PATTERNS[-3L], .EXPAND_REPLACEMENTS[-3L], in_locality,
     sequential = TRUE
-  )]
-  dt[, in_street_name := fast.string::gsub_all(
+  ))]
+  dt[, in_street_name := .expand_name_words(fast.string::gsub_all(
     .ORDINAL_PATTERNS, .ORDINAL_REPLACEMENTS, exp_common(in_street_name),
     sequential = TRUE
-  )]
+  ))]
   dt
 }
 
@@ -814,6 +837,17 @@ address_parse <- function(addresses, normalize = TRUE) {
     if (any(split_lot)) {
       split_idx <- idx[split_lot]
       building <- fast.string::ftrimws(lot_parts[split_lot, 2L])
+      # A unit written before the lot ("RESORT UNIT 1108 LOT 4 ROSS ST") is a
+      # sub-address, not the tail of a building name.
+      flat_m <- stringi::stri_match_first_regex(building, paste0(
+        "^(.*?)\\s*\\b(", ft_alt, ")\\s+([A-Z]?\\d+[A-Z]?)$"))
+      has_flat <- !is.na(flat_m[, 1L])
+      if (any(has_flat)) {
+        flat_idx <- split_idx[has_flat]
+        in_flat_type[flat_idx] <- unname(ft_map[flat_m[has_flat, 3L]])
+        in_flat_number[flat_idx] <- flat_m[has_flat, 4L]
+        building[has_flat] <- fast.string::ftrimws(flat_m[has_flat, 2L])
+      }
       in_building_name[split_idx] <- fifelse(
         nzchar(building), building, in_building_name[split_idx]
       )
