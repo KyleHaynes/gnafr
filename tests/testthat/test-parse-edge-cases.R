@@ -124,6 +124,20 @@ test_that("geo fields can lead the locality after a street comma", {
   expect_true(all(is.na(p$in_building_name)))
 })
 
+test_that("mixed comma boundaries and duplicate inputs retain their own geography", {
+  x <- c("NEW,SOUTH WALES,2000 SYDNEY", "42 Main Rd, West End QLD 4101",
+         "19 Excalibur Ct Paradise, Point QLD 4216", NA_character_,
+         "new,south wales,2000 sydney", "NEW,SOUTH WALES,2000 SYDNEY")
+  p <- address_parse(x)
+  expect_identical(p$input_id, seq_along(x))
+  expect_identical(p$input_raw, x)
+  expect_identical(p$in_state, c("NSW", "QLD", "QLD", NA, "NSW", "NSW"))
+  expect_identical(p$in_postcode, c(2000L, 4101L, 4216L, NA, 2000L, 2000L))
+  expect_identical(p$in_locality, c("SYDNEY", "WEST END", "PARADISE POINT", NA,
+                                    "SYDNEY", "SYDNEY"))
+  expect_identical(p$in_street_name, c(NA, "MAIN", "EXCALIBUR", NA, NA, NA))
+})
+
 test_that("extra geo commas preserve the street and locality boundary", {
   x <- c("15 Mollison St, West End, QLD, 4101",
     "15 Mollison St, West End, QLD 4101",

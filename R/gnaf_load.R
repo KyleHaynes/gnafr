@@ -45,7 +45,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
 
   DBI::dbBegin(con)
   committed <- FALSE
-  on.exit(if (!committed) DBI::dbRollback(con), add = TRUE)
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
   # Registered after the rollback handler so the SET runs outside the
   # transaction on the error path.
   on.exit(restore_order(), add = TRUE)
@@ -56,6 +56,19 @@ gnaf_load <- function(con, path, overwrite = FALSE,
   }
 
   st_case_sql <- .street_type_case_sql("STREET_TYPE")
+  # Core labels keep GNAF's abbreviated street type ("23 GILCHRIST ST, MOURA")
+  # while street_type is stored canonical. Spell the type out in the label too,
+  # as the PSV loader does, so label lookups and the exact-label index compare
+  # like with like. The street phrase is anchored on the comma before the
+  # locality, so a building name repeating it is left alone.
+  street_phrase <- function(type_sql) sprintf(
+    "' ' || STREET_NAME || ' ' || %s || COALESCE(' ' || STREET_SUFFIX, '') || ', '",
+    type_sql)
+  label_sql <- sprintf(
+    "CASE WHEN STREET_TYPE IS NULL OR STREET_NAME IS NULL OR (%1$s) = STREET_TYPE
+       THEN ADDRESS_LABEL
+       ELSE replace(ADDRESS_LABEL, %2$s, %3$s) END",
+    st_case_sql, street_phrase("STREET_TYPE"), street_phrase(sprintf("(%s)", st_case_sql)))
   for (p in path) {
     # Normalise to forward slashes (DuckDB accepts them on Windows)
     p_fwd <- gsub("\\\\", "/", p)
@@ -75,7 +88,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
       )
       SELECT
         ADDRESS_DETAIL_PID                     AS address_detail_pid,
-        ADDRESS_LABEL                          AS address_label,
+        (%s)                                   AS address_label,
         ADDRESS_SITE_NAME                      AS address_site_name,
         BUILDING_NAME                          AS building_name,
         FLAT_TYPE                              AS flat_type,
@@ -94,7 +107,9 @@ gnaf_load <- function(con, path, overwrite = FALSE,
         TRY_CAST(LONGITUDE AS DOUBLE)          AS longitude,
         TRY_CAST(LATITUDE  AS DOUBLE)          AS latitude,
         'gnaf'                                 AS source,
-        NULL::VARCHAR                          AS alias_type,
+        -- Core has no alias type code; mirror the PSV loader's fallback.
+        CASE WHEN ALIAS_PRINCIPAL IN ('A', 'ALIAS')
+          THEN 'ADDRESS:ALIAS' END             AS alias_type,
         CAST(TRY_STRPTIME(DATE_CREATED, ['%%d-%%m-%%Y', '%%Y-%%m-%%d']) AS DATE) AS date_created,
         LEGAL_PARCEL_ID                        AS legal_parcel_id,
         CAST(MB_CODE AS VARCHAR)               AS mb_code,
@@ -105,7 +120,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
         GEOCODE_TYPE                           AS geocode_type
       FROM read_csv(?, header = true, all_varchar = true, ignore_errors = true)
       ON CONFLICT DO NOTHING
-    ", st_case_sql), params = list(p_fwd))
+    ", label_sql, st_case_sql), params = list(p_fwd))
 
     message("Done: ", p)
   }
@@ -121,6 +136,8 @@ gnaf_load <- function(con, path, overwrite = FALSE,
   if (exact_index) {
     message("Rebuilding exact-label index ...")
     .rebuild_exact_index(con)
+    message("Rebuilding deterministic match keys ...")
+    .rebuild_det_keys(con)
   }
   DBI::dbExecute(con, "ANALYZE gnaf_addresses")
   DBI::dbExecute(con, "ANALYZE gnaf_locality_index")
@@ -128,6 +145,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
   .invalidate_match_cache(con)
   DBI::dbCommit(con)
   committed <- TRUE
+  .sources_after_gnaf_reload(con)
   invisible(n)
 }
 

@@ -26,6 +26,7 @@ Imports:
     jsdiffr,
     leaflet,
     leaflet.extras,
+    ps,
     reactable,
     sf,
     shiny,

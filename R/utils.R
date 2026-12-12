@@ -58,7 +58,9 @@
 .GNAFR_INTERNAL_TABLES <- c(
   "gnaf_locality_index", "gnaf_street_type_index",
   "gnaf_exact_index", "gnaf_exact_index_meta",
-  "gnaf_match_cache", "gnaf_geographies"
+  "gnaf_det_keys", "gnaf_det_keys_meta",
+  "gnaf_match_cache", "gnaf_geographies",
+  "address_sources", "address_source_links"
 )
 
 # Run `expr` as one committed unit of work, rolling back if it raises.
@@ -192,12 +194,19 @@
 # boundary. Other callers still receive the historical comma-free form through
 # .normalize_addr().
 .normalize_addr_keep_commas <- function(x) {
-  x <- .repair_address_encoding(x)
+  .normalize_repaired_addr_keep_commas(.repair_address_encoding(x))
+}
+
+.normalize_repaired_addr_keep_commas <- function(x) {
   x <- stringi::stri_trans_toupper(fast.string::ftrimws(x))
   x <- stringi::stri_replace_all_regex(
     x, "&(?:NBSP|#0*(?:32|160)|#X0*(?:20|A0));", " "
   )
   x <- stringi::stri_replace_all_regex(x, "[\\p{Z}\\s]+", " ")
+  # Placeholders some suppliers put in empty fields ("XXX, 5 SMITH ST").
+  x <- stringi::stri_replace_all_regex(x, "\\bX{3,}\\b", " ")
+  x <- stringi::stri_replace_all_regex(x, "^[\\s,]+|[\\s,]+$", "")
+  x <- stringi::stri_replace_all_regex(x, ",(?:\\s*,)+", ",")
   x <- stringi::stri_replace_all_regex(x, "[\u2010-\u2015\u2212]", "-")
   x <- stringi::stri_replace_all_regex(
     x, "(?<=[A-Z0-9])\\s*([-/])\\s*(?=[A-Z0-9])", "$1"

@@ -52,6 +52,7 @@
 # Backtrack over adjacent locality words (WEST END), while keeping a street
 # abbreviation such as ST and rejecting candidates inside building names.
 .locate_street_type <- function(text, st_regex, eligible = rep(TRUE, length(text))) {
+  if (!all(eligible)) text[!eligible] <- NA_character_
   positions <- stringi::stri_locate_last_regex(text, st_regex)
   start <- positions[, 1L]
   end <- positions[, 2L]
@@ -140,6 +141,29 @@
   "NINETEENTH", "TWENTIETH"
 )
 
+# Street-type abbreviations people also use for whole words inside street and
+# suburb names ("KANGAROO PNT", "THE ESP", "BCH RD"). Only forms that cannot
+# plausibly be a name word themselves; GR, CR and PT stay as written.
+.NAME_WORD_ABBREVIATIONS <- c(
+  BCH = "BEACH", BDY = "BOUNDARY", ESP = "ESPLANADE", FAWY = "FAIRWAY",
+  GDN = "GARDEN", GDNS = "GARDENS", HTS = "HEIGHTS", HVN = "HAVEN",
+  ID = "ISLAND", JNC = "JUNCTION", OTLK = "OUTLOOK", PNT = "POINT",
+  PRDS = "PARADISE", QY = "QUAY", RDGE = "RIDGE", RES = "RESERVE",
+  RTT = "RETREAT", RVR = "RIVER", TCE = "TERRACE", VLGE = "VILLAGE",
+  VLLY = "VALLEY", VW = "VIEW", WD = "WOOD", WTRS = "WATERS"
+)
+
+.expand_name_words <- function(x) {
+  pattern <- paste0("\\b(", paste(names(.NAME_WORD_ABBREVIATIONS), collapse = "|"), ")\\b")
+  hit <- which(!is.na(x) & stringi::stri_detect_regex(x, pattern))
+  if (length(hit)) {
+    x[hit] <- stringi::stri_replace_all_regex(x[hit],
+      paste0("\\b", names(.NAME_WORD_ABBREVIATIONS), "\\b"),
+      unname(.NAME_WORD_ABBREVIATIONS), vectorize_all = FALSE)
+  }
+  x
+}
+
 # Expands common abbreviations in in_locality and in_street_name after the
 # structured fields (street type etc.) have already been extracted.  Runs only
 # when normalize = TRUE in address_parse / gnaf_match.
@@ -150,14 +174,14 @@
   }
   # Locality names such as ST LUCIA use ST literally in G-NAF; only street
   # names use the ST -> SAINT expansion.
-  dt[, in_locality := fast.string::gsub_all(
+  dt[, in_locality := .expand_name_words(fast.string::gsub_all(
     .EXPAND_PATTERNS[-3L], .EXPAND_REPLACEMENTS[-3L], in_locality,
     sequential = TRUE
-  )]
-  dt[, in_street_name := fast.string::gsub_all(
+  ))]
+  dt[, in_street_name := .expand_name_words(fast.string::gsub_all(
     .ORDINAL_PATTERNS, .ORDINAL_REPLACEMENTS, exp_common(in_street_name),
     sequential = TRUE
-  )]
+  ))]
   dt
 }
 
@@ -184,14 +208,21 @@ address_parse <- function(addresses, normalize = TRUE) {
   if (length(addresses) == 0L) return(.empty_parse_result())
 
   resources <- .get_parser_resources()
-  structural <- .normalize_addr_keep_commas(addresses)
+  # Repair encodings before comparing strings. Repeated raw inputs can then
+  # share normalization, and different spellings can still share one parse.
+  repaired <- .repair_address_encoding(addresses)
+  unique_raw <- unique(repaired)
+  structural <- .normalize_repaired_addr_keep_commas(unique_raw)
   structural <- .repair_flat_markers(structural, resources$ft_map)
+  if (length(unique_raw) < length(repaired)) {
+    structural <- structural[match(repaired, unique_raw)]
+  }
   unique_idx <- !duplicated(structural)
   unique_structural <- structural[unique_idx]
-  boundaries <- .parse_comma_boundaries(unique_structural, resources)
   normalized <- fast.string::fgsub(",", " ", unique_structural, fixed = TRUE)
   normalized <- fast.string::ftrimws(fast.string::fgsub("\\s+", " ", normalized))
 
+  boundaries <- .parse_comma_boundaries(unique_structural, resources, normalized)
   parsed <- .parse_vectorized(
     normalized, addresses[unique_idx], resources$st_map, resources$st_regex,
     resources$ft_map, resources$ft_re, resources$ft_alt, boundaries,
@@ -325,7 +356,8 @@ address_parse <- function(addresses, normalize = TRUE) {
   list(text = x, state = state, postcode = postcode, leading = leading)
 }
 
-.parse_comma_boundaries <- function(x, resources) {
+.parse_comma_boundaries <- function(x, resources, normalized) {
+  changed <- x != normalized
   geo <- .extract_geo_components(x)
   x <- geo$text
   n <- length(x)
@@ -364,11 +396,18 @@ address_parse <- function(addresses, normalize = TRUE) {
     locality[moved$hit] <- paste(moved$word[moved$hit], locality[moved$hit])
   }
 
+  # A rejected comma can split a state or postcode. Reparse those rows using
+  # the comma-free form. Other free-form rows already used that exact text.
+  recheck <- which(!meaningful & changed)
+  if (length(recheck)) {
+    plain <- .extract_geo_components(normalized[recheck])
+    for (field in names(plain)) geo[[field]][recheck] <- plain[[field]]
+  }
   resolved <- .resolve_boundary_street_types(left, meaningful, resources)
   list(
     meaningful = meaningful, street = left, locality = locality,
     type_start = resolved$start, type_end = resolved$end,
-    type = resolved$canonical, state = geo$state, postcode = geo$postcode
+    type = resolved$canonical, geo = geo
   )
 }
 
@@ -392,11 +431,14 @@ address_parse <- function(addresses, normalize = TRUE) {
     word %in% setdiff(.LOCALITY_COLLISION_WORDS, .STREET_TAIL_WORDS)
   if (!any(candidate)) return(out)
 
+  idx <- idx[candidate]
+  head <- head[candidate]
+  word <- word[candidate]
   loc <- stringi::stri_locate_last_regex(head, resources$st_regex)
   prefix <- fast.string::ftrimws(stringi::stri_sub(head, 1L, pmax(0L, loc[, 1L] - 1L)))
   # Mirrors the sole-name checks in .resolve_boundary_street_types(): a bare
   # number or "THE" before the earlier type means it is the street's whole name.
-  named <- candidate & !is.na(loc[, 1L]) & loc[, 2L] == stringi::stri_length(head) &
+  named <- !is.na(loc[, 1L]) & loc[, 2L] == stringi::stri_length(head) &
     nzchar(prefix) &
     !stringi::stri_detect_regex(prefix, "\\b\\d+[A-Z]?(?:-\\d+[A-Z]?)?$") &
     !stringi::stri_detect_regex(prefix, "\\bTHE$")
@@ -656,7 +698,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # ------------------------------------------------------------------
   # Stage 1: extract geographic fields and apply explicit comma boundaries.
   # ------------------------------------------------------------------
-  geo <- .extract_geo_components(normalized)
+  geo <- boundary$geo
   work <- geo$text
   in_state <- geo$state
   in_postcode <- geo$postcode
@@ -665,8 +707,6 @@ address_parse <- function(addresses, normalize = TRUE) {
   if (any(has_boundary)) {
     work[has_boundary] <- boundary$street[has_boundary]
     in_locality[has_boundary] <- boundary$locality[has_boundary]
-    in_state[has_boundary] <- boundary$state[has_boundary]
-    in_postcode[has_boundary] <- boundary$postcode[has_boundary]
   }
 
   # A leading geo pair with a number-less remainder denotes a locality.
@@ -775,6 +815,9 @@ address_parse <- function(addresses, normalize = TRUE) {
   level_m <- stringi::stri_match_first_regex(bst[cand], level_re)
   has_level <- !is.na(level_m[, 1L])
   if (any(has_level)) {
+    has_level[has_level] <- !.level_is_initials(bst[cand][has_level], level_re, ft_alt)
+  }
+  if (any(has_level)) {
     idx <- cand[has_level]
     in_level_type[idx] <- unname(level_map[level_m[has_level, 2L]])
     in_level_number[idx] <- level_m[has_level, 3L]
@@ -797,6 +840,17 @@ address_parse <- function(addresses, normalize = TRUE) {
     if (any(split_lot)) {
       split_idx <- idx[split_lot]
       building <- fast.string::ftrimws(lot_parts[split_lot, 2L])
+      # A unit written before the lot ("RESORT UNIT 1108 LOT 4 ROSS ST") is a
+      # sub-address, not the tail of a building name.
+      flat_m <- stringi::stri_match_first_regex(building, paste0(
+        "^(.*?)\\s*\\b(", ft_alt, ")\\s+([A-Z]?\\d+[A-Z]?)$"))
+      has_flat <- !is.na(flat_m[, 1L])
+      if (any(has_flat)) {
+        flat_idx <- split_idx[has_flat]
+        in_flat_type[flat_idx] <- unname(ft_map[flat_m[has_flat, 3L]])
+        in_flat_number[flat_idx] <- flat_m[has_flat, 4L]
+        building[has_flat] <- fast.string::ftrimws(flat_m[has_flat, 2L])
+      }
       in_building_name[split_idx] <- fifelse(
         nzchar(building), building, in_building_name[split_idx]
       )
@@ -1273,12 +1327,29 @@ address_parse <- function(addresses, normalize = TRUE) {
 # Returns a list with: street_name, number_first, number_last,
 #                      flat_type, flat_number, building_name
 # ---------------------------------------------------------------------------
-.extract_special_designators <- function(s, level_map, level_alt) {
+# TRUE where the first level match in `s` is really a pair of initials, as in
+# "12 L.G. SMITH CRESCENT" (dots are spaces by now): a bare L, one letter, then
+# a word of two or more letters that is not a unit word. LEVEL G, L G 12 and
+# L G SHOP 5 stay levels.
+.level_is_initials <- function(s, level_re, ft_alt = NULL) {
+  m <- stringi::stri_match_first_regex(s, level_re)
+  end <- stringi::stri_locate_first_regex(s, level_re)[, 2L]
+  after <- substring(s, end + 1L)
+  unit_word <- if (is.null(ft_alt)) rep(FALSE, length(s)) else
+    grepl(paste0("^\\s+(?:", ft_alt, ")\\b"), after, perl = TRUE)
+  out <- m[, 2L] %in% "L" & grepl("^[A-Z]$", m[, 3L]) &
+    grepl("^\\s+[A-Z]{2,}\\b", after, perl = TRUE) & !unit_word
+  out[is.na(out)] <- FALSE
+  out
+}
+
+.extract_special_designators <- function(s, level_map, level_alt, ft_alt = NULL) {
   level_type <- level_number <- lot_number <- NA_character_
   level_re <- paste0(
     "\\b(", level_alt, ")\\s+([A-Z0-9]+(?:-[A-Z0-9]+)?)\\b"
   )
   level <- regmatches(s, regexec(level_re, s, perl = TRUE))[[1L]]
+  if (length(level) == 3L && .level_is_initials(s, level_re, ft_alt)) level <- character()
   if (length(level) == 3L) {
     level_type <- unname(level_map[[level[[2L]]]])
     level_number <- level[[3L]]
@@ -1343,7 +1414,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   s <- trimws(s)
   if (!nzchar(s)) return(out)
 
-  special <- .extract_special_designators(s, level_map, level_alt)
+  special <- .extract_special_designators(s, level_map, level_alt, ft_alt)
   s <- special$text
   out$level_type <- special$level_type
   out$level_number <- special$level_number
@@ -1584,7 +1655,12 @@ address_parse <- function(addresses, normalize = TRUE) {
   n     <- length(words)
   if (n < 2L) return(NULL)
 
-  cand <- which(!grepl("^[0-9]", words, perl = TRUE))
+  numeric <- grepl("^[0-9]", words, perl = TRUE)
+  cand <- which(!numeric)
+  # The street type follows the house number: words before it are unit and
+  # building words (VLLA 37 3 TOWNSHIP is a villa, not a VILLA street type).
+  house <- which(numeric & rev(cumsum(rev(!numeric))) > 0L)
+  if (length(house)) cand <- cand[cand > max(house)]
   if (length(cand) == 0L) return(NULL)
 
   st_keys  <- names(st_map)

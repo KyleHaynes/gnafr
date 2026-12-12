@@ -30,12 +30,19 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 \itemize{
 \item \code{\link[=gnaf_load]{gnaf_load()}} - load GNAF data from CSV
 \item \code{\link[=gnaf_load_psv]{gnaf_load_psv()}} - load GNAF data from PSV files
-\item \code{\link[=gnaf_load_pli]{gnaf_load_pli()}} - add Queensland PLI addresses
 \item \code{\link[=gnaf_build_street_aliases]{gnaf_build_street_aliases()}} - street-only fallback rows
 \item \code{\link[=gnaf_canonicalize_street_types]{gnaf_canonicalize_street_types()}} - canonicalise street types
 \item \code{\link[=gnaf_rebuild_locality_index]{gnaf_rebuild_locality_index()}} - rebuild locality search index
 \item \code{\link[=gnaf_rebuild_street_type_index]{gnaf_rebuild_street_type_index()}} - rebuild street-type index
 \item \code{\link[=gnaf_rebuild_exact_index]{gnaf_rebuild_exact_index()}} - rebuild exact-label index
+\item \code{\link[=gnaf_rebuild_det_keys]{gnaf_rebuild_det_keys()}} - rebuild deterministic match keys
+}
+\item \strong{Address sources}
+\itemize{
+\item \code{\link[=gnaf_load_pli]{gnaf_load_pli()}} - add Queensland PLI addresses
+\item \code{\link[=gnaf_add_source]{gnaf_add_source()}} - add what another source has
+\item \code{\link[=gnaf_remove_source]{gnaf_remove_source()}} - remove an address source
+\item \code{\link[=gnaf_join_sources]{gnaf_join_sources()}} - every source's point for a match
 }
 \item \strong{Custom addresses}
 \itemize{
@@ -47,6 +54,7 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 \item \code{\link[=address_parse]{address_parse()}} - parse address into components
 \item \code{\link[=gnaf_match]{gnaf_match()}} - match addresses against GNAF
 \item \code{\link[=gnaf_match_features]{gnaf_match_features()}} - agreement/conflict features
+\item \code{\link[=gnaf_match_diagnostics]{gnaf_match_diagnostics()}} - completeness and ambiguity
 \item \code{\link[=gnaf_text_scores]{gnaf_text_scores()}} - full-string similarity scores
 \item \code{\link[=gnaf_threshold_filter]{gnaf_threshold_filter()}} - interactive match thresholding
 }

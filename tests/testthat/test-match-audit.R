@@ -10,7 +10,8 @@ test_that("candidate pruning honours zero and small street weights", {
   for (street_weight in c(0, 10)) {
     weights <- list(postcode = 100 - street_weight, suburb = 0,
                     street_name = street_weight, street_type = 0, number = 0, flat = 0)
-    out <- gnaf_match("10 ABC Road, Brisbane QLD 4000", con,
+    # Custom weights shape the weighted total, which only legacy scoring returns.
+    out <- gnaf_match("10 ABC Road, Brisbane QLD 4000", con, scoring = "legacy",
                       weights = weights, min_score = 90L, cache = FALSE, verbose = FALSE)
     expect_identical(out$address_detail_pid, "TARGET")
     expect_equal(out$total_score, 100 - street_weight)

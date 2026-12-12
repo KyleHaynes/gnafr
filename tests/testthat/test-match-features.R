@@ -37,13 +37,14 @@ test_that("street numbers locate the correct property despite duplicate lots", {
   lot <- gnaf_match("Lot 7 Main Rd, Brisbane QLD 4000", con,
                     cache = FALSE, verbose = FALSE)
   expect_identical(lot$address_detail_pid, "A_WRONG")
-  expect_identical(lot$score_number, as.integer(round(gnafr:::.default_match_weights()$number)))
+  # Only a numbered address holds the lot, so it earns 90% rather than all.
+  expect_identical(lot$score_number, as.integer(round(0.9 * gnafr:::.default_match_weights()$number)))
 })
 
 test_that("a lot-only candidate label cannot masquerade as a house number", {
   pairs <- data.table::data.table(
     address_label = c("LOT 7 MAIN ROAD", "LOT 7 42A MAIN ROAD", "7 LOT ROAD"),
-    street_name = c("MAIN", "MAIN", "LOT"))
+    street_name = c("MAIN", "MAIN", "LOT"), number_first = NA_integer_)
   expect_identical(.candidate_number_token(pairs), c(NA_character_, "42A", "7"))
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)

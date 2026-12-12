@@ -46,7 +46,13 @@
 # entirely. A label-shaped key that two addresses can claim is also no longer
 # answered from the exact-label index, and flat/level designators in
 # address_label are canonicalised - previously-cached winners are stale.
-.CACHE_ALGORITHM_VERSION <- 21L
+# v22: number/flat factors changed (same unit with another type 0.75, lot and
+# number-as-lot credit, inverted input ranges) without a version bump; cached
+# scores from v21 used the old formulas.
+# v23: ladder scoring re-ranks candidates, so the stored winner can differ.
+# v24: parse repairs (missing street type, spaced number suffix), alias-aware
+#      shortlists and the name-plus-type key change which address wins.
+.CACHE_ALGORITHM_VERSION <- 24L
 
 #' Show the current state of the match cache
 #'

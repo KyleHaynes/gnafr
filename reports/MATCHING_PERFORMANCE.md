@@ -1,5 +1,311 @@
 # Matching performance investigation
 
+## Addresses with missing parts, 12 December 2026
+
+`dev/benchmark_edge_cases.R` samples 2,000 real principal addresses (a third
+with a unit) and writes each one in up to 24 ways: no state, no postcode, no
+suburb, no street type, combinations of these, no commas, unit as `2/66` or
+`U2`, `ST.`, lower case, a spaced number suffix, a care-of line, an `XXX`
+placeholder. Every version is matched and scored against the address it came
+from.
+
+Labels that differ only by SAINT/ST or MOUNT/MT count as the same address:
+G-NAF holds some addresses twice that way, and no input can tell them apart.
+"Accepted" means `action = "accept"`.
+
+What failed, and the fix for each:
+
+- **The last word of a street name read as the street type.** "52 HOME HILL"
+  parsed as HOME + type HILL, so HOME HILL ROAD scored 37.
+  - The ladder now also reads the name plus the input's type word as the
+    candidate's name, with the real type left out (`ST:O`).
+  - With no type, the parser respells the last word as the nearest type
+    (FOUR as FORD, PAULS as PALMS), so the word as typed is compared too.
+  - When the type word is a real one (8 PARK RISE for PARK RISE LANE), the
+    right street was never shortlisted. A second deterministic-key reading,
+    name plus type word with no type, finds it. It only wins when exactly one
+    address fits, and it beats the reading that needs the type changed.
+- **No street type and no commas.** The parser can't tell where the street
+  ends ("122 MOUNT COTTON CAPALABA" gave street MOUNT, suburb COTTON
+  CAPALABA).
+  - When the parsed suburb isn't one the postcode has (exactly or within one
+    slip), words move back to the street until the rest is a known suburb of
+    the postcode.
+  - If no ending is a suburb, the input named none.
+  - A comma before the suburb blocks this, so a misspelt suburb stays a
+    suburb.
+  - A compass word read as the type (5 SMITH NORTH LAKES) moves only into a
+    suburb it begins.
+- **A spaced number suffix.** "12 A SMITH ST" put the A in the street name.
+  Real street names start with initials (T E PETERS DRIVE, 173 streets in
+  QLD), so the A moves to the number only when the lookup has SMITH but not
+  A SMITH in that postcode or suburb.
+- **Ties hidden by aliases.** With no suburb, the suburb-alias rows of one
+  address filled all three shortlist places. The same number on the same
+  street in another suburb of the postcode was never seen, so a coin-flip
+  was accepted at 98.
+  - Each address now takes at most two places before any of its further rows.
+  - In SQL this runs on a shortlist of 15 per input, which keeps the extra
+    sort cheap.
+- **Parser:**
+  - initials ("L.G. SMITH") were read as level G;
+  - `XXX` placeholders became a building name;
+  - with no street type, the type guess also looked at words before the
+    house number (VLLA 37 3 TOWNSHIP gave a VILLA street type);
+  - an input range with the same number at both ends (3A-3B) lost its end in
+    the deterministic key.
+
+| Case | n | Correct before | Correct after | Accepted wrong before | after |
+|---|---:|---:|---:|---:|---:|
+| Full address | 2000 | 99.90% | 99.90% | 2 | 2 |
+| No suburb (state + postcode) | 2000 | 99.25% | 99.35% | 12 | 0 |
+| Postcode only | 2000 | 99.20% | 99.30% | 12 | 0 |
+| No street type | 2000 | 95.30% | 99.10% | 3 | 0 |
+| No street type, no commas | 2000 | 89.95% | 98.35% | 4 | 1 |
+| No street type, no postcode | 2000 | 95.15% | 96.30% | 2 | 2 |
+| No street type, no suburb | 2000 | 89.20% | 96.40% | 19 | 4 |
+| Spaced number suffix (12 A) | 55 | 0.00% | 94.55% | 0 | 0 |
+| Street and state only | 2000 | 86.05% | 86.05% | 0 | 0 |
+| **All 41,281 inputs** | | **97.49%** | **98.64%** | **77** | **27** |
+
+**Unchanged:** the other cases were already at 98.5% or better, among them:
+- no state, no postcode, no commas;
+- state written in full, postcode before state;
+- `ST.`, units written as 2/66 or U2;
+- care-of lines and placeholders.
+
+**Street and state only:** no suburb and no postcode. Such inputs are honestly
+ambiguous across the state, and the ties are now reported: 1,508 of
+2,000 were tied or ambiguous, against 283 before.
+
+**Held-out test split** (the simulated benchmark above):
+- 99.34% correct, 84 wrong, against 99.35% and 85 before;
+- 18.1 s against 17.9 s.
+
+**The edge-case run itself was faster:** 119 s against 149 s, because fewer
+inputs fall through to the second search.
+
+## Ladder scoring, 12 December 2026
+
+`scoring = "ladder"` (now the default, `R/score_ladder.R`) re-scores the best
+three candidates the weighted search finds for each input:
+
+- `confidence` = the ceiling of the deepest level reached, less fixed
+  deductions per component code. Ceilings: ADDRESS/SUBADDRESS 100, RANGE 96,
+  PRIMARY 88, UNIT_MISMATCH 84, STREET 70, LOCALITY 40.
+- Caps of 69 when both the locality and the postcode are doubtful, and 75 for
+  a state conflict.
+- `status` compares against the runner-up. Aliases and same-label rows of one
+  address are not competitors, and an identity match beats a fuzzy runner-up.
+
+Two pieces mattered beyond the ladder itself:
+
+- **Word-by-word street comparison.** Whole-name similarity rejected
+  SKLN/SKYLINE, FERN GLY/FERN GULLY and MOUNT MEE/MT MEE. Words are now
+  compared after expanding street-type words used inside names and the
+  SAINT/ST and MOUNT/MT swaps, allowing a contraction or one typing slip per
+  word. Name, type and suffix are also read together, which catches a street
+  type the parser left in the name ("CASTLES RD" + "SOUTH" = CASTLES ROAD S).
+- **A second search.** The weighted search keeps its floor of 60. Inputs still
+  unmatched are searched again on a floor of 40. A floor of 40 for every input
+  found the same answers but took 22 s; the retry costs about 5 s, and on the
+  tune split it recovered 41 inputs (29 right, most of the rest below 70).
+
+Recoverable inputs, same database as below:
+
+| | Tune legacy + det | Tune ladder | **Test legacy + det** | **Test ladder** |
+|---|---:|---:|---:|---:|
+| Top-1 correct | 99.17% | 99.35% | 99.08% | **99.35%** |
+| Wrong matches | 91 | 86 | 98 | **85** |
+| Matched | 99.67% | 99.83% | 99.62% | **99.81%** |
+| AUC of score (right vs wrong) | 0.56 | 0.69 | 0.52 | **0.66** |
+| Accepted at score 95+ (share of inputs) | | 98.5% | 77.3% | **98.6%** |
+| Precision at score 95+ | | 99.64% | 99.48% | **99.61%** |
+| Seconds for 20,000 inputs | 11.2 | 17.4 | 11.4 | 17.9 |
+
+The test split was run once, after tuning on the tune split only.
+
+By status on the test split:
+- `matched`: 99.62% correct
+- `ambiguous`: 93.8% correct
+- `tied`: 81.5% correct
+
+The extra time is mostly a fixed cost of about 0.3 s per database step,
+regardless of batch size, which the retry pays again. It is tracked
+separately.
+
+## Accuracy baseline and deterministic keys, 12 December 2026
+
+`dev/benchmark_accuracy.R` now uses fixed splits of `simulated_inputs.rds`
+that are disjoint by PID: **tune** (20,000 inputs) for development and
+**test** (20,000) held back for final reporting. Database: a QLD build from
+the November 2026 PSV (13.9M rows including aliases).
+
+Two problems with the simulated truth are corrected in the benchmark:
+
+- The `street_typo` perturbation also scrambles digits ("10 WOLLEMI ST" becomes
+  "01 WOLLEMI ST"), so 1,709 of 20,000 tune inputs name a different real
+  address. Before this correction, 598 "wrong" matches scored 100; almost all
+  were the address as typed. Headline numbers now use the 18,291
+  **recoverable** inputs, whose integer tokens are unchanged.
+- Distinct PIDs can share a label, and an alias and its principal describe
+  the same address. Either counts as correct.
+
+| Tune split, recoverable inputs | Legacy | + deterministic keys |
+|---|---:|---:|
+| Top-1 correct | 99.16% | 99.17% |
+| Wrong matches | 92 | 91 |
+| Matched | 99.67% | 99.67% |
+| Recall@5 (legacy) | 99.67% | |
+| AUC of `total_score` (right vs wrong) | 0.561 | 0.560 |
+| Seconds for 20,000 inputs | 12.5 | 11.2 |
+
+Deterministic keys answered 6,514 inputs (36%) at 99.51% correct, against
+99.08% for the inputs that still went through weighted scoring. Building the
+keys takes about 10 seconds for QLD (45M keys, four correction kinds).
+
+The weak point is the score itself: an AUC of 0.56 means `total_score` barely
+separates right answers from wrong ones (wrong matches average 92.8, correct
+ones 96.0). That is the target of the scoring overhaul (issue #13).
+
+Remaining real errors, for later work: a unit letter dropped against the
+base address ("Unit A 11 Raintree Bvd" to "11 RAINTREE BOULEVARD", score 99);
+a letter written before the number read as no suffix ("B1 EDWARD ST" to "1
+EDWARD STREET" instead of 1B, score 100); and unmatched inputs with typos in
+the street suffix ("STANLEY ST EATS") or abbreviated street names ("CR RD").
+
+
+## Exact-label lookup and regression checks, 4 December 2026
+
+On the Queensland database, fetching full address rows during exact-label
+lookup became expensive at 51 distinct search labels. The median SQL time
+at 51 keys fell from 1.57 s to 0.11 s when the join materialized just the
+matching row IDs before fetching address columns. At 1,024 keys it fell
+from 1.59 s to 0.25 s. A high-hit lookup using 99,994 distinct reference
+labels returned the same 101,893 rows and took 1.08 s versus 1.81 s.
+Each figure used three runs. Through 50 keys the
+direct join was faster, so those batches keep the existing query. The two
+queries apply the same alias filter and run within a single statement.
+
+| Full `gnaf_match()` workload | Original `3658e7e` | Street pruning `3e7e43b` | With bulk label lookup |
+|---|---:|---:|---:|
+| 18,000 mixed addresses | 72.37, 74.63 s | 23.16, 22.38 s | 20.68, 20.55 s |
+| 5,000 numbered BRISBANE inputs, all unmatched | 8.03, 7.22 s | 7.93, 7.22 s | 5.93, 5.81 s |
+
+The immediate before/after comparison used the current query, prototype,
+prototype and current query in that order, before editing package source.
+The original revision ran in separate R processes. Every column, type and
+row position agreed with the original, including all 180 unmatched inputs in
+the mixed batch. Running the edited package in a fresh process confirmed
+identical results in 21.58 s and 6.79 s respectively for the mixed and
+all-unmatched workloads. A separate trial sharing street similarity between inputs
+with the same name did not improve both workloads consistently.
+
+These runs used DuckDB 2.0.0 with 16 threads, one data.table thread,
+`C:/temp/test3d.duckdb` opened read-only, and `cache = FALSE`. For the mixed
+batch, use the seed-1 sample in `dev/benchmark_match_speed.R` with
+`GNAFR_SPEED_N=18000`. The unmatched inputs were
+`paste(1:5000, "BRISBANE QLD", rep(4000:4004, 1000))`. Timings measure this
+database and these batches.
+
+## Street-level pruning, 3 December 2026
+
+End to end against `3658e7e`, on `C:/temp/test3d.duckdb` opened read-only with
+match caching disabled. These figures include the parser and SQL changes in the
+next section. Inputs come from the seed-1 sample of `simulated_inputs.rds`.
+Each time is a single run per version in a separate R process.
+
+| Scenario | Baseline | Changed | Speedup |
+|---|---:|---:|---:|
+| 50,000 inputs, defaults | 151.9 s | 39.5 s | 3.85x |
+| 8,000 inputs, defaults | 39.5 s | 15.8 s | 2.50x |
+| 5,000 inputs, `max_results = 3`, `min_score = 80` | 37.0 s | 14.5 s | 2.56x |
+| 3,000 inputs, fractional weights | 21.7 s | 10.7 s | 2.02x |
+| 2,000 inputs, street-only fallback on, number-relaxed off | 18.0 s | 9.7 s | 1.86x |
+| 3,000 inputs, `include_aliases = FALSE` | 15.1 s | 8.3 s | 1.82x |
+| 300 inputs with the trailing postcode removed | 100.5 s | 20.3 s | 4.96x |
+| 600 inputs, `max_results = 2`, `min_score = 0` | 17.6 s | 12.6 s | 1.39x |
+| 10 separate one-address calls | 21.4 s | 21.4 s | 1.00x |
+
+All returned columns, types, values and row order were identical in every
+scenario. One degenerate batch got slightly slower: 5,000 unmatched
+`<number> BRISBANE QLD <postcode>` strings over five postcodes took a median
+4.4 s before and 4.8 s after (five runs each).
+
+### Cause
+
+The postcode query for 5,117 inputs joined each input to every address in its
+postcode, computed street similarity on 11.2 million pairs, and kept 611,747.
+Its operators took 236 CPU-seconds, mostly in that join and similarity.
+
+### Changes
+
+- The score upper bound depends only on the postcode and street name. The
+  postcode, locality and state searches now apply it to each input and distinct
+  street, then join address rows for the surviving streets
+  (`.street_pruning_sql()`). Names are normalised once per input and street.
+  That query fell from about 18.5 s to 6 s.
+- The state search splits off inputs with no street name and scores them with
+  the previous number joins, since no street can be ruled out for them.
+- The six-branch number split now runs only for unpruned calls. With 30,000
+  inputs the postcode query took 64 s split without pruning, 31 s split with
+  pruning, and 15 s as a single pass with pruning.
+- Ranked candidates fetch their address columns by `rowid` instead of PID. The
+  street-number-relaxed query for 1,970 inputs fell from about 4.4 s to 2.5 s.
+- `min_score = 0` cannot prune, so it keeps the previous plan.
+
+One-address calls are unchanged. Their time goes mainly on passes over the
+address table, one per search path, which this change does not reduce.
+
+## R parser and DuckDB matching, 3 December 2026
+
+The baseline was `3658e7e`. Both versions used the same seed-1 sample from
+`simulated_inputs.rds` and opened `C:/temp/test3d.duckdb` read-only. DuckDB
+2.0.0 used 16 threads and a 25 GiB memory limit. Match caching was disabled.
+
+| Workload | Baseline | Changed |
+|---|---:|---:|
+| Full match, 4,000 inputs | 31.88 s | 28.50 s |
+| Postcode SQL, 1,000 parsed inputs, up to three results | 7.45 s | 6.32 s |
+| Exact-label SQL, 5,000 distinct lookup keys | 2.17 s | 1.76 s |
+| Parse 10,000 distinct numbered streets with a comma before the locality | 0.50 s | 0.36 s |
+| Parse the same 10,000 without commas | 0.63 s | 0.55 s |
+| Parse 100,000 rows repeating four addresses | 0.82 s | 0.14 s |
+
+Times are medians of three runs per version, interleaved in one R session
+with one data.table thread. The 4,000-input experiment exercised the public
+matcher before changing the package source. Baseline times were 31.79, 33.18
+and 31.88 seconds. Prototype times were 28.50, 28.83 and 27.36 seconds.
+All six runs agreed on every output column, type and row position, including
+the 31 unmatched inputs. The SQL rows in the table are separate experiments
+with their own inputs and cannot be added to the end-to-end result.
+
+The baseline postcode profile for a 1,000-address full match computed street
+and suburb similarity on 1,368,480 candidate pairs. Only 82,471 passed the
+street-score bound. The query now evaluates suburb similarity in the scoring
+stage, where it can rank the surviving pairs. Exact-label lookup also retrieves
+the address columns directly from the label join, eliminating a second join
+to the same table by PID. Both GNAF and custom addresses use that query.
+
+A separate prototype reused street similarity across repeated pairs of names.
+It improved the 1,000-input postcode query further but increased median time
+on the 20-input query from 1.66 to 1.76 seconds. The package retains direct
+street scoring.
+
+The parser repairs encodings, normalizes each distinct raw string once, and
+still merges structurally equivalent spellings before parsing. It reuses the
+first state/postcode extraction and searches for street types only where the
+comma rules still need them. A rejected comma inside a state name triggers
+geographic extraction on the comma-free text. A separate comparison of 50,000
+mixed inputs returned identical parser columns in both normalization modes.
+
+To repeat the full-match comparison, run `dev/benchmark_match_speed.R` from
+the package root in each checkout. Set `GNAFR_SPEED_DB` to the same database
+and `GNAFR_SPEED_N` to the desired sample size. On the baseline set
+`GNAFR_SPEED_SAVE` to a new RDS path. On the changed version set
+`GNAFR_SPEED_COMPARE` to that baseline file and unset `GNAFR_SPEED_SAVE` or
+choose another new path. The script stops if any returned column differs.
+
 ## Follow-up: default 50,000-input workload (18 September 2026)
 
 The seed-1 sample from `simulated_inputs.rds` was run against

@@ -283,30 +283,6 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
   list(variants = isTRUE(meta$variants))
 }
 
-# The score every component earns when the input is the address itself: each
-# weight in full, produced by the real scorer so custom weights, rounding and
-# any future component keep working.
-.perfect_scores <- function(weights) {
-  chr <- NA_character_
-  int <- NA_integer_
-  pair <- data.table::data.table(
-    in_postcode = 4000L, postcode = 4000L, in_state = "QLD", state = "QLD",
-    in_locality = "X", locality_name = "X",
-    in_street_name = "Y", street_name = "Y",
-    in_street_type = "STREET", street_type = "STREET",
-    in_street_suffix = chr, street_suffix = chr,
-    in_number_first = 1L, number_first = 1L,
-    in_number_last = int, number_last = int, in_number_suffix = chr,
-    in_flat_type = chr, flat_type = chr, in_flat_number = chr, flat_number = chr,
-    in_level_type = chr, level_type = chr, in_level_number = chr, level_number = chr,
-    in_lot_number = chr, lot_number = chr, in_building_name = chr, building_name = chr,
-    address_label = "1 Y STREET, X QLD 4000")
-  scored <- .score_pairs(pair, weights)
-  as.list(scored[, c("score_postcode", "score_suburb", "score_street_name",
-                     "score_street_type", "score_number", "score_flat",
-                     "total_score"), with = FALSE])
-}
-
 # Look every input up in the index. Returns NULL when nothing hits, otherwise
 # list(rows, parsed, ids): `rows` are complete match rows for the hit inputs
 # (candidate columns, perfect scores, match_basis, match_rank), `parsed` the

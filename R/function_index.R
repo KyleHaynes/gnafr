@@ -16,12 +16,18 @@
     "Data loading" = list(
         gnaf_load                      = "load GNAF data from CSV",
         gnaf_load_psv                  = "load GNAF data from PSV files",
-        gnaf_load_pli                  = "add Queensland PLI addresses",
         gnaf_build_street_aliases      = "street-only fallback rows",
         gnaf_canonicalize_street_types = "canonicalise street types",
         gnaf_rebuild_locality_index    = "rebuild locality search index",
         gnaf_rebuild_street_type_index = "rebuild street-type index",
-        gnaf_rebuild_exact_index       = "rebuild exact-label index"
+        gnaf_rebuild_exact_index       = "rebuild exact-label index",
+        gnaf_rebuild_det_keys          = "rebuild deterministic match keys"
+    ),
+    "Address sources" = list(
+        gnaf_load_pli      = "add Queensland PLI addresses",
+        gnaf_add_source    = "add what another source has",
+        gnaf_remove_source = "remove an address source",
+        gnaf_join_sources  = "every source's point for a match"
     ),
     "Custom addresses" = list(
         gnaf_add           = "add custom addresses",
@@ -31,6 +37,7 @@
         address_parse         = "parse address into components",
         gnaf_match             = "match addresses against GNAF",
         gnaf_match_features    = "agreement/conflict features",
+        gnaf_match_diagnostics = "completeness and ambiguity",
         gnaf_text_scores       = "full-string similarity scores",
         gnaf_threshold_filter  = "interactive match thresholding"
     ),

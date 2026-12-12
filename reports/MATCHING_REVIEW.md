@@ -40,8 +40,8 @@ returns passed at score 100 with locality fallback disabled.
 ## Interpretation and limits
 
 - Scores measure weighted agreement, not a probability that an address is correct.
-  A conflicting unit can still score highly because the flat component has only
-  five points by default. Inspect component scores and alternatives for important
+  A conflicting unit can still score highly; the current flat component has
+  20 points by default. Inspect component scores and alternatives for important
   decisions; changing the weights needs evaluation on labelled examples.
 - Search is deliberately restricted. A typo in a street number can exclude the
   correct address before scoring; a high-confidence result can also prevent a

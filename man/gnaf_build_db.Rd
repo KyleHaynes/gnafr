@@ -11,7 +11,8 @@ gnaf_build_db(
   overwrite = FALSE,
   load_aliases = TRUE,
   build_street_aliases = TRUE,
-  collapse_same_coordinates = FALSE
+  collapse_same_coordinates = FALSE,
+  sources = NULL
 )
 }
 \arguments{
@@ -39,6 +40,15 @@ alias variants. Default \code{TRUE}.}
 \item{collapse_same_coordinates}{Passed to \code{gnaf_load_psv}; remove
 secondaries and their aliases when the linked GNAF primary has exactly
 the same finite coordinates. Default \code{FALSE} preserves unit detail.}
+
+\item{sources}{Optional named list of address sources to add on top of
+G-NAF, in order, each adding only what the lookup lacks. An element named
+\code{pli} is the path to the Queensland PLI extract
+(\code{\link{gnaf_load_pli}}); any other element is a data.frame for
+\code{\link{gnaf_add_source}}, with its name as the source name. Sources
+are added again from scratch (\code{overwrite = TRUE}), so they stay in
+step with the G-NAF just loaded. For example
+\code{sources = list(pli = "DP_PROP_LOCATION_INDEX_QLD.zip")}.}
 }
 \value{
 Invisibly, the result of \code{gnaf_status(con)}.
