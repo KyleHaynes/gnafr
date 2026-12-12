@@ -26,7 +26,8 @@ gnaf_match(
   return_principal = FALSE,
   return_primary = FALSE,
   geographies = NULL,
-  scoring = c("ladder", "legacy")
+  scoring = c("ladder", "legacy"),
+  sources = TRUE
 )
 }
 \arguments{
@@ -151,6 +152,13 @@ applies to \code{confidence}; inputs left unmatched are searched once more
 on a lower candidate floor. \code{"legacy"} returns the weighted
 \code{total_score} ranking of earlier versions, without the ladder columns,
 and is the only mode in which \code{weights} change the score.}
+
+\item{sources}{If \code{TRUE} (default) and other address sources have been
+added (\code{\link{gnaf_load_pli}}, \code{\link{gnaf_add_source}}), adds
+\code{n_sources}, how many sources hold the matched address (G-NAF and
+each source that agrees), and \code{source_distance_m}, the furthest any
+of their points lies from the returned one (\code{NA} when only one
+source has it). \code{\link{gnaf_join_sources}} returns every point.}
 }
 \value{
 A \code{data.table} ordered by \code{input_id} then \code{match_rank}.

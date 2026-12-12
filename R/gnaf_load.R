@@ -145,6 +145,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
   .invalidate_match_cache(con)
   DBI::dbCommit(con)
   committed <- TRUE
+  .sources_after_gnaf_reload(con)
   invisible(n)
 }
 

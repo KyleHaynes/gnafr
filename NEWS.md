@@ -17,6 +17,16 @@
 - Shortened or reworded street names now match, such as "Gly" for Gully,
   "Saint" for St or "Mount" for Mt.
 - The old scoring is still there for now: use `scoring = "legacy"`.
+
+## Address sources
+
+- When G-NAF and the Queensland PLI both have an address, the PLI's point is now kept
+  instead of thrown away. Results show how many sources agree (`n_sources`) and how far
+  apart their points are (`source_distance_m`).
+- You can add other address lists with `gnaf_add_source()`. Only addresses the database
+  doesn't already have are added; the rest are linked.
+- `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in one go.
+  `gnaf_remove_source()` takes a source out again.
 - Addresses that are spelt right, or have just one slip (a wrong or missing
   postcode, suburb or street type), are now matched straight away, without
   guesswork. These show `match_basis = "deterministic"`. If an address could

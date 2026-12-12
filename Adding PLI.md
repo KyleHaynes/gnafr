@@ -31,6 +31,14 @@ con <- gnaf_connect("C:/temp/gnaf.duckdb")     # a database built with gnaf_buil
 pli <- gnaf_load_pli(con, "C:/Users/me/Downloads/DP_PROP_LOCATION_INDEX_QLD.zip")
 ```
 
+Or build G-NAF and add the PLI in one call:
+
+```r
+con <- gnaf_connect("C:/temp/gnaf.duckdb")
+gnaf_build_db(con, "C:/temp/G-NAF/G-NAF MAY 2026/Standard", states = "QLD",
+              sources = list(pli = "C:/Users/me/Downloads/DP_PROP_LOCATION_INDEX_QLD.zip"))
+```
+
 It takes about a minute for the whole of Queensland (most of it unzipping and reading the file) and prints a summary of what
 it found. On a Queensland G-NAF database and the 26 September 2026 extract it looked
 like this:
@@ -55,12 +63,17 @@ Coordinates: for 20,000 addresses in both, the PLI point was 1.52 m from G-NAF's
 supplied and 0.00 m after conversion to GDA2020.
 ```
 
-The same table is returned invisibly (`stage`, `n`, `pct`, `pct_of`), with the datum and
-coordinate check as attributes:
+The summary ends with a `Points:` line. It says, for the addresses in both, how far the
+PLI's point is from G-NAF's: the median, the distance 90% fall within, and how many are
+more than 50 m and 250 m apart.
+
+The same table is returned invisibly (`stage`, `n`, `pct`, `pct_of`). The datum, the
+coordinate check and the distances are attributes:
 
 ```r
 pli
 attr(pli, "coordinate_check")
+attr(pli, "distances")
 ```
 
 Most of the PLI is already in G-NAF (about 95% here), so expect the added addresses to
@@ -113,14 +126,26 @@ A few added addresses will still have a G-NAF look-alike written differently, su
 `UNIT 139 176 TORRENS ROAD` against `UNIT 139 176-208 TORRENS ROAD` or `17A` against `17`.
 They are a small share (2-3% of those added) and sit at the same point.
 
+### Addresses in both are linked, not dropped
+
+A PLI address that G-NAF already has is not added. It is kept as a link instead, in
+the `address_source_links` table, pointing at the G-NAF address. The link holds:
+- the PLI's point, converted to GDA2020;
+- its `ADDRESS_PID`, lot/plan and geocode type;
+- the distance in metres from G-NAF's point.
+
+So where the two datasets put the same address in different places, you can see it.
+`address_sources` logs each load: when it ran, how many addresses were added and
+linked, the median distance, and how many are more than 50 m apart.
+
 ### Coordinates and datum
 
 The PLI states its datum in the file (`GDA94`) and G-NAF is GDA2020, a difference of about
 1.5 m to the north-east. `gnaf_load_pli()` converts with PROJ's standard GDA94 to GDA2020
 transformation (through `sf`), leaves points already in GDA2020 alone, and refuses any other
-datum. It then checks itself: for a sample of addresses in both datasets it reports how
-far the PLI point is from G-NAF's as supplied and after conversion. The second figure should
-be close to zero, as it is above.
+datum. It then checks itself: for every address in both datasets (same label) it reports
+how far the PLI point is from G-NAF's as supplied and after conversion. The second figure
+should be close to zero, as it is above.
 
 ## 4. Using the new addresses
 
@@ -132,9 +157,25 @@ res <- gnaf_match(addresses, con)
 res[source == "pli"]
 ```
 
-The load also rebuilds what depends on the address table: the locality and street-type
-indexes, the exact-label index (`gnaf_rebuild_exact_index()`) if the database has one
-(keeping its settings), and it clears the match cache.
+Each result also says whether the two datasets agree:
+- `n_sources` is 2 when the PLI also holds the matched G-NAF address, and 1 when only one
+  of them has it.
+- `source_distance_m` is how far apart their points are (`NA` when only one has it).
+
+```r
+res[source_distance_m > 50]                 # the two datasets disagree on the spot
+both <- gnaf_join_sources(res, con)         # one row per dataset, with its own point
+```
+
+Pass `sources = FALSE` to `gnaf_match()` to leave these columns out.
+
+The load also rebuilds what depends on the address table:
+- the locality and street-type indexes;
+- the exact-label index (`gnaf_rebuild_exact_index()`), if the database has one, keeping
+  its settings;
+- the deterministic match keys.
+
+It also clears the match cache.
 
 To use the PLI in a database built without an exact-label index, nothing more is needed;
 to add that index, run `gnaf_rebuild_exact_index(con)`.
@@ -143,12 +184,32 @@ to add that index, run `gnaf_rebuild_exact_index(con)`.
 
 * **A new PLI extract** (weekly): load it with `overwrite = TRUE`. This replaces the earlier
   PLI rows and re-tests every PLI address against G-NAF.
-* **A new G-NAF release:** reloading G-NAF does not remove PLI rows, so run
-  `gnaf_load_pli(con, path, overwrite = TRUE)` afterwards. Addresses G-NAF now has are
-  then no longer added.
-* **Removing the PLI:** `DBI::dbExecute(con, "DELETE FROM gnaf_addresses WHERE source = 'pli'")`,
-  then `gnaf_rebuild_locality_index(con)`, `gnaf_rebuild_street_type_index(con)` and
-  `gnaf_rebuild_exact_index(con)` if you use it.
+* **A new G-NAF release:** reloading G-NAF does not remove PLI rows (it warns that it
+  did not), so run `gnaf_load_pli(con, path, overwrite = TRUE)` afterwards. Addresses G-NAF
+  now has are then no longer added. `gnaf_build_db(..., sources = list(pli = path))` does
+  both steps at once.
+* **Removing the PLI:** `gnaf_remove_source(con, "pli")` deletes its addresses and links
+  and rebuilds the indexes.
+
+## 6. Other address sources
+
+The PLI is the first of what can be several sources on top of G-NAF.
+`gnaf_add_source()` does the same for any address table using `gnaf_add()`'s column
+names plus the source's own ID:
+- adds only what the lookup (G-NAF, then earlier sources) lacks;
+- links the rest, with the distance between points;
+- fills missing postcodes from G-NAF;
+- converts GDA94 points.
+
+```r
+council <- data.frame(source_pid = "C1", number_first = 7, street_name = "OAK",
+                      street_type = "STREET", locality_name = "KEPERRA", state = "QLD",
+                      longitude = 152.96, latitude = -27.42)
+gnaf_add_source(con, council, source = "council")
+```
+
+Sources are applied in order, so a later source never re-adds what an earlier one added.
+It links to it instead.
 
 ## Caveats
 

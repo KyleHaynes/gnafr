@@ -36,7 +36,8 @@ Invisibly, a \code{data.table} with one row per stage
   (\code{stage}, \code{n}, \code{pct}) describing what happened to the PLI
   records, with \code{pct} taken over \code{n} of the unique addresses
   considered. Attributes \code{datum} and \code{coordinate_check} describe
-  the coordinate conversion and its check against G-NAF, and
+  the coordinate conversion and its check against G-NAF, \code{distances}
+  how far the PLI's points lie from G-NAF's for addresses in both, and
   \code{postcode_methods} counts the addresses given a postcode from the
   locality, the street or the nearest address.
 }
@@ -88,11 +89,22 @@ address is not added, and the summary counts it separately from an exact
 label match. Addresses already loaded from an earlier PLI file count as
 already present, and a label that occurs twice in the PLI is added once.
 
-A summary of what was in G-NAF already and what was added is printed and
-returned.
+A PLI address G-NAF already has is not added, but it is not thrown away
+either: it is linked to the G-NAF address in \code{address_source_links},
+with the PLI's point (converted to GDA2020), its PID, its lot/plan and the
+distance from G-NAF's point. \code{\link{gnaf_match}} then reports
+\code{n_sources} and \code{source_distance_m} for each match, and
+\code{\link{gnaf_join_sources}} returns both points.
 
-After loading, the street-type and locality indexes, the exact-label index
-(when the database has one) and the match cache are refreshed. Reloading
-G-NAF does not remove PLI rows; run this again with \code{overwrite = TRUE}
-afterwards, so PLI addresses G-NAF now has are not added twice.
+A summary of what was in G-NAF already and what was added is printed and
+returned, with how far apart the two sources' points are.
+
+This is \code{\link{gnaf_add_source}} with the PLI's own reading and
+cleaning in front. After loading, the street-type and locality indexes, the
+exact-label index (when the database has one), the deterministic keys and
+the match cache are refreshed. Reloading G-NAF does not remove PLI rows (it
+warns); run this again with \code{overwrite = TRUE} afterwards, so PLI
+addresses G-NAF now has are not added twice. \code{gnaf_build_db(sources =
+list(pli = path))} does both steps in one call, and
+\code{gnaf_remove_source(con, "pli")} takes the PLI out again.
 }

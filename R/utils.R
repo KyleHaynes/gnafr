@@ -58,7 +58,9 @@
 .GNAFR_INTERNAL_TABLES <- c(
   "gnaf_locality_index", "gnaf_street_type_index",
   "gnaf_exact_index", "gnaf_exact_index_meta",
-  "gnaf_match_cache", "gnaf_geographies"
+  "gnaf_det_keys", "gnaf_det_keys_meta",
+  "gnaf_match_cache", "gnaf_geographies",
+  "address_sources", "address_source_links"
 )
 
 # Run `expr` as one committed unit of work, rolling back if it raises.

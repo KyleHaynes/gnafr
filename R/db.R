@@ -235,6 +235,9 @@ gnaf_init <- function(con) {
   DBI::dbExecute(con,
     "CREATE INDEX IF NOT EXISTS idx_cust_label ON custom_addresses(address_label)")
 
+  # Address sources added on top of G-NAF and their links (R/sources.R).
+  .ensure_source_tables(con)
+
   invisible(con)
 }
 
@@ -537,12 +540,33 @@ gnaf_canonicalize_street_types <- function(con) {
 #' @param collapse_same_coordinates Passed to \code{gnaf_load_psv}; remove
 #'   secondaries and their aliases when the linked GNAF primary has exactly
 #'   the same finite coordinates. Default \code{FALSE} preserves unit detail.
+#' @param sources Optional named list of address sources to add on top of
+#'   G-NAF, in order, each adding only what the lookup lacks. An element named
+#'   \code{pli} is the path to the Queensland PLI extract
+#'   (\code{\link{gnaf_load_pli}}); any other element is a data.frame for
+#'   \code{\link{gnaf_add_source}}, with its name as the source name. Sources
+#'   are added again from scratch (\code{overwrite = TRUE}), so they stay in
+#'   step with the G-NAF just loaded. For example
+#'   \code{sources = list(pli = "DP_PROP_LOCATION_INDEX_QLD.zip")}.
 #' @return Invisibly, the result of \code{gnaf_status(con)}.
 #' @export
 gnaf_build_db <- function(con, gnaf_dir, states = "QLD", overwrite = FALSE,
                           load_aliases = TRUE, build_street_aliases = TRUE,
-                          collapse_same_coordinates = FALSE) {
+                          collapse_same_coordinates = FALSE, sources = NULL) {
   .validate_collapse_same_coordinates(collapse_same_coordinates)
+  if (!is.null(sources)) {
+    if (!is.list(sources) || is.data.frame(sources) || is.null(names(sources)) ||
+        any(!nzchar(names(sources))))
+      stop("'sources' must be a named list, e.g. list(pli = path)", call. = FALSE)
+    for (nm in names(sources)) {
+      ok <- if (nm == "pli") is.character(sources[[nm]]) && length(sources[[nm]]) == 1L &&
+        file.exists(sources[[nm]]) else is.data.frame(sources[[nm]])
+      if (!ok) stop("sources$", nm, " must be ",
+                    if (nm == "pli") "the path to the PLI extract" else "a data.frame",
+                    call. = FALSE)
+      if (nm != "pli") .validate_source_name(nm)
+    }
+  }
   gnaf_dir <- normalizePath(gnaf_dir, mustWork = TRUE)
 
   if (identical(toupper(states), "ALL")) {
@@ -554,11 +578,26 @@ gnaf_build_db <- function(con, gnaf_dir, states = "QLD", overwrite = FALSE,
   }
 
   gnaf_init(con)
-  gnaf_load_psv(con, gnaf_dir, state = states, overwrite = overwrite,
-               load_aliases = load_aliases,
-               collapse_same_coordinates = collapse_same_coordinates)
+  withCallingHandlers(
+    gnaf_load_psv(con, gnaf_dir, state = states, overwrite = overwrite,
+                  load_aliases = load_aliases,
+                  collapse_same_coordinates = collapse_same_coordinates),
+    # The sources named here are re-applied below.
+    warning = function(w) {
+      if (length(sources) && startsWith(conditionMessage(w), "G-NAF was reloaded under"))
+        invokeRestart("muffleWarning")
+    })
 
   if (isTRUE(build_street_aliases)) gnaf_build_street_aliases(con)
+
+  # Each source is re-applied in full, so the reload warning does not apply.
+  for (nm in names(sources)) {
+    if (nm == "pli") {
+      gnaf_load_pli(con, sources[[nm]], overwrite = TRUE)
+    } else {
+      gnaf_add_source(con, sources[[nm]], source = nm, overwrite = TRUE)
+    }
+  }
 
   status <- gnaf_status(con)
   print(status)

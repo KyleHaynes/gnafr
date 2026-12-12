@@ -230,6 +230,12 @@
 #'   on a lower candidate floor. \code{"legacy"} returns the weighted
 #'   \code{total_score} ranking of earlier versions, without the ladder columns,
 #'   and is the only mode in which \code{weights} change the score.
+#' @param sources If \code{TRUE} (default) and other address sources have been
+#'   added (\code{\link{gnaf_load_pli}}, \code{\link{gnaf_add_source}}), adds
+#'   \code{n_sources}, how many sources hold the matched address (G-NAF and
+#'   each source that agrees), and \code{source_distance_m}, the furthest any
+#'   of their points lies from the returned one (\code{NA} when only one
+#'   source has it). \code{\link{gnaf_join_sources}} returns every point.
 #' @return A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
 #'   The \code{match_basis} column is \code{address_detail_pid},
 #'   \code{exact_components}, \code{deterministic}, \code{postcode_only}, or
@@ -289,7 +295,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
                        return_principal = FALSE,
                        return_primary = FALSE,
                        geographies = NULL,
-                       scoring = c("ladder", "legacy")) {
+                       scoring = c("ladder", "legacy"),
+                       sources = TRUE) {
 
   legacy_order <- tryCatch(DBI::dbIsValid(addresses), error = function(e) FALSE) &&
     is.character(con)
@@ -346,7 +353,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
       stop("'", arg, "' must be one number between 0 and 100", call. = FALSE)
   }
   for (arg in c("include_custom", "include_aliases", "resolve_principal",
-                "return_principal", "return_primary",
+                "return_principal", "return_primary", "sources",
                 "locality_fallback", "street_number_fallback", "street_only_fallback",
                 "normalize", "cache", "verbose")) {
     value <- get(arg)
@@ -961,7 +968,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
         street_number_fallback = street_number_fallback,
         street_only_fallback = street_only_fallback,
         fallback_threshold = fallback_threshold, weights = weights,
-        normalize = normalize, cache = FALSE, verbose = FALSE, scoring = "ladder"),
+        normalize = normalize, cache = FALSE, verbose = FALSE, scoring = "ladder",
+        sources = FALSE),
         finally = options(old_floor))
       again <- again[matched == TRUE]
       if (nrow(again)) {
@@ -1033,6 +1041,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   }
 
   if (nrow(geography_specs)) out <- .join_geography_specs(out, con, geography_specs)
+  if (isTRUE(sources)) out <- .append_source_agreement(out, con)
 
   .cli_match_summary(verbose, parsed, out, total_timer, verbose_stats)
   out[]

@@ -189,6 +189,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
   .invalidate_match_cache(con)
   DBI::dbCommit(con)
   committed <- TRUE
+  .sources_after_gnaf_reload(con)
 
   invisible(total)
 }
@@ -219,13 +220,18 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 # Builds the address label SQL expression.
 # street_name / street_type / street_suffix / locality_name / postcode are
 # SQL expressions; callers substitute alias-table columns for alias variants.
+# `state` is a literal state code; `state_sql`, if given, is an expression
+# instead (address sources that span several states).
 .psv_label_sql <- function(state,
                            street_name   = "sl.STREET_NAME",
                            street_type   = "sl.STREET_TYPE_CODE",
                            street_suffix = "sl.STREET_SUFFIX_CODE",
                            locality_name = "l.LOCALITY_NAME",
                            postcode      = sprintf("CAST(%s AS VARCHAR)",
-                                                   .PSV_DETAIL_POSTCODE)) {
+                                                   .PSV_DETAIL_POSTCODE),
+                           state_sql     = NULL) {
+  state_part <- if (is.null(state_sql)) sprintf("' %s '", state) else
+    sprintf("' ' || (%s) || ' '", state_sql)
   canon_st <- .street_type_case_sql(street_type)
   canon_ft <- .flat_type_case_sql("d.FLAT_TYPE_CODE")
   canon_lt <- .level_type_case_sql("d.LEVEL_TYPE_CODE")
@@ -262,10 +268,10 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
        (%s) ||
        COALESCE(' ' || NULLIF((%s), ''), '') ||
        COALESCE(' ' || NULLIF((%s), ''), '') ||
-       ', ' || (%s) || ' %s ' || (%s)
+       ', ' || (%s) || %s || (%s)
      )",
     canon_ft, canon_lt,
-    street_name, canon_st, street_suffix, locality_name, state, postcode
+    street_name, canon_st, street_suffix, locality_name, state_part, postcode
   )
 }
 
