@@ -31,6 +31,10 @@
 - Batch results stay quick to page through, even with 100,000 addresses and
   100 rows a page. A row's full details load when you open it.
   ([#38](https://github.com/KyleHaynes/gnafr/issues/38))
+- Batch now says why when a CSV has no addresses in it, or when few or none
+  match, instead of finishing with no results. A one-column CSV of addresses
+  with commas in them is now read correctly; before, each address was split
+  in two. ([#40](https://github.com/KyleHaynes/gnafr/issues/40))
 
 ## Match interpretation
 

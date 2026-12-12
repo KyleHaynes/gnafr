@@ -3,9 +3,10 @@
 # downloads, so browsing the last batch is safe while the next one runs.
 
 .app_batch_input <- function(mode, addresses, pids, path = NULL) {
+  csv <- NULL
   if (identical(mode, "csv")) {
     if (is.null(path) || !nzchar(path) || !file.exists(path)) stop("Choose an address CSV first.")
-    rows <- data.table::fread(file = path, colClasses = "character")
+    rows <- csv <- .app_read_batch_csv(path)
     if (!any(c("address", "address_detail_pid") %in% names(rows)))
       stop("The CSV needs an address column, an address_detail_pid column, or both.")
     addresses <- rows[["address"]]
@@ -25,6 +26,8 @@
   }
   rows <- data.table(address = clean(addresses), pid = clean(pids))
   if (all(is.na(rows$address) & is.na(rows$pid))) stop("Enter an address or an address ID.")
+  .app_check_batch_addresses(rows$address, csv, attr(csv, "notes"))
+  attr(rows, "notes") <- attr(csv, "notes")
   rows
 }
 
@@ -174,6 +177,7 @@
                 class = "btn-outline-danger")),
           shiny::uiOutput("batch_progress"),
           shiny::div(class = "g-hint", shiny::textOutput("batch_status")),
+          shiny::uiOutput("batch_notes"),
           .app_label("Download the last finished batch"),
           shiny::div(class = "g-row",
             ctl(shiny::downloadButton, "download_results", "All rows", class = "btn-sm btn-outline-primary"),
@@ -274,6 +278,8 @@
                               prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL) {
   active <- shiny::reactiveVal(NULL)
   completed <- shiny::reactiveVal(NULL)
+  notes <- shiny::reactiveVal(NULL)
+  output$batch_notes <- shiny::renderUI(.app_batch_notes_ui(notes()))
   progress <- shiny::reactiveVal("")
   counter <- shiny::reactiveVal(list())
   cancelled <- new.env(parent = emptyenv())
@@ -304,6 +310,8 @@
   finish <- function(job, matched = NULL, error = NULL) {
     force(matched)
     reopen(job)
+    notes(c(job$notes, if (is.null(error))
+      .app_batch_match_note(reader, job$directory, job$total, matched)))
     active(NULL)
     counter(list())
     if (!is.null(error)) {
@@ -340,6 +348,8 @@
                                input$batch_file$datapath %||% input$batch_path)
       dir.create(directory)
       job$total <- nrow(rows)
+      job$notes <- attr(rows, "notes")
+      notes(NULL)
       job$script <- list(mode = input$batch_mode, rows = rows, opts = options,
                          path = if (is.null(input$batch_file)) trimws(input$batch_path %||% ""),
                          upload = input$batch_file$name)
