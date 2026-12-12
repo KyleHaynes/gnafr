@@ -149,6 +149,9 @@
   worked, so matching was slower than it should be. If your database was
   built before this fix, run `gnaf_rebuild_det_keys(con)` once, or rebuild it.
   ([#31](https://github.com/KyleHaynes/gnafr/issues/31))
+- `address_perturb_sample()` no longer puts a typo into the house number, which
+  turned a test address into a different real address and made right answers
+  look wrong. ([#41](https://github.com/KyleHaynes/gnafr/issues/41))
 
 ## Speed
 
