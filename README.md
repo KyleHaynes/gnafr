@@ -20,6 +20,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 - Clean addresses are matched straight away, with no guesswork. [#12](https://github.com/KyleHaynes/gnafr/issues/12)
 - G-NAF and the Queensland PLI build one lookup, keeping both map points. [#16](https://github.com/KyleHaynes/gnafr/issues/16)
 - Bulk matching is 2 to 4 times faster. [#28](https://github.com/KyleHaynes/gnafr/issues/28)
+- Building a database works on 32 GB computers. [#30](https://github.com/KyleHaynes/gnafr/issues/30)
 
 Details in [NEWS.md](NEWS.md).
 
@@ -440,18 +441,17 @@ Re-using a single connection across multiple `gnaf_match` calls is faster than r
 A hard crash of R (RStudio's "R Session Aborted" bomb, not an R error) during a
 bulk load is almost always DuckDB running out of memory — a DuckDB
 out-of-memory abort takes the whole R process down rather than raising a
-catchable error. Two DuckDB defaults make this machine-dependent:
+catchable error.
 
-- **`memory_limit`** defaults to 80% of *physical* RAM. On a locked-down work
-  machine, endpoint security agents, mandated antivirus, and other corporate
-  software can already hold enough memory that 80% of physical RAM simply
-  isn't available — DuckDB over-allocates and the OS kills the process. More
-  installed RAM does not help if less of it is free.
-- **`threads`** defaults to every logical core. Each parallel pipeline holds
-  its own buffers, so a many-core work machine has a much higher peak memory
-  footprint for the *same* load than a smaller home machine.
+`gnaf_connect()` caps DuckDB's memory to suit the computer: half the memory free
+when you connect, at most 40% of the total, and at least 4 GB (a Queensland
+build needs about that). DuckDB's own default, 80% of *all* memory, runs a
+32 GB computer out of memory because other software already holds part of it.
+Set your own cap for the session with `options(gnafr.memory_limit = "6GB")`,
+and likewise `gnafr.threads` and `gnafr.temp_directory`.
 
-Fix: cap both at connect time and give DuckDB somewhere to spill:
+If a load still fails, lower the cap and the threads, and give DuckDB somewhere
+to spill:
 
 ```r
 con <- gnaf_connect(

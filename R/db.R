@@ -2,24 +2,22 @@
 #'
 #' @param path Path to the DuckDB file. Pass ":memory:" for an in-memory DB.
 #' @param read_only Open in read-only mode.
-#' @param memory_limit Optional DuckDB memory cap, e.g. \code{"8GB"} or
-#'   \code{"75\%"}. DuckDB's default is 80\% of \emph{physical} RAM, which on a
-#'   machine where other software (corporate endpoint agents, antivirus,
-#'   browsers) already holds a lot of memory can exceed what is actually
-#'   available and crash the whole R session mid-load instead of raising an R
-#'   error. If \code{gnaf_load()}/\code{gnaf_load_psv()} terminates R
-#'   unexpectedly, set this well below the machine's free RAM (e.g.
-#'   \code{"4GB"}) — DuckDB then spills to disk instead of over-allocating.
-#' @param threads Optional number of DuckDB worker threads. Defaults to every
-#'   logical core, and each concurrent pipeline holds its own buffers, so
-#'   many-core machines have a substantially higher peak memory footprint for
-#'   the same load. Lowering this (e.g. \code{4}) is the other half of taming
-#'   memory spikes during bulk loads.
-#' @param temp_directory Optional directory DuckDB uses to spill data that
-#'   exceeds \code{memory_limit}. For file-backed databases DuckDB defaults to
-#'   \file{<path>.tmp} next to the database file; set this explicitly if that
-#'   drive is small, quota-limited, or synced/scanned (OneDrive, DFS,
-#'   aggressive antivirus).
+#' @param memory_limit DuckDB memory cap, e.g. \code{"8GB"} or \code{"75\%"}.
+#'   By default gnafr picks one from the memory free when you connect: half of
+#'   it, at most 40\% of the computer's total and at least 4 GB, so other
+#'   programs keep room and DuckDB spills to disk instead of running out. On a
+#'   32 GB computer with 20 GB free that is 10 GB. DuckDB's own default, 80\%
+#'   of all memory, runs a 32 GB computer out of memory while building a
+#'   database. Set a value once per session with
+#'   \code{options(gnafr.memory_limit = "16GB")}.
+#' @param threads Number of DuckDB worker threads. Defaults to
+#'   \code{getOption("gnafr.threads")}, or DuckDB's own default of every
+#'   logical core when that is unset.
+#' @param temp_directory Directory DuckDB uses to spill data that exceeds
+#'   \code{memory_limit}. Defaults to \code{getOption("gnafr.temp_directory")},
+#'   or for file-backed databases \file{<path>.tmp} next to the database file;
+#'   set this if that drive is small, quota-limited, or synced/scanned
+#'   (OneDrive, DFS, aggressive antivirus).
 #' @details DuckDB shares file-backed database instances within an R session.
 #'   A connection cannot change the mode of an existing instance. Close its
 #'   connections and release the instance with [gnaf_disconnect()] before
@@ -30,10 +28,13 @@
 #'   instance is reused.
 #' @return A DBI connection object.
 #' @export
-gnaf_connect <- function(path, read_only = FALSE, memory_limit = NULL,
-                         threads = NULL, temp_directory = NULL) {
+gnaf_connect <- function(path, read_only = FALSE,
+                         memory_limit = getOption("gnafr.memory_limit"),
+                         threads = getOption("gnafr.threads"),
+                         temp_directory = getOption("gnafr.temp_directory")) {
   if (!is.logical(read_only) || length(read_only) != 1L || is.na(read_only))
     stop("'read_only' must be TRUE or FALSE", call. = FALSE)
+  if (is.null(memory_limit)) memory_limit <- .default_memory_limit()
   if (!is.null(memory_limit) &&
       (!is.character(memory_limit) || length(memory_limit) != 1L ||
        is.na(memory_limit) || !nzchar(memory_limit)))
@@ -65,6 +66,23 @@ gnaf_connect <- function(path, read_only = FALSE, memory_limit = NULL,
     ))
 
   con
+}
+
+# The memory cap gnaf_connect() uses when none is given: half the memory free
+# now, at most 40% of the total, and never below 4 GB (a QLD build fails at 3).
+# NULL, leaving DuckDB's own default, when memory can't be read.
+.default_memory_limit <- function(mem = .system_memory()) {
+  if (is.null(mem)) return(NULL)
+  gb <- min(0.5 * mem$avail, 0.4 * mem$total) / 2^30
+  sprintf("%dGB", max(4L, as.integer(floor(gb))))
+}
+
+.system_memory <- function() {
+  tryCatch({
+    m <- ps::ps_system_memory()
+    if (!is.finite(m$avail) || !is.finite(m$total) || m$total <= 0) NULL
+    else list(total = m$total, avail = m$avail)
+  }, error = function(e) NULL)
 }
 
 #' Disconnect from a gnafr database

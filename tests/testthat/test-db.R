@@ -48,6 +48,35 @@ test_that("gnaf_connect applies and validates resource settings", {
   expect_error(gnaf_connect(":memory:", temp_directory = NA), "'temp_directory'")
 })
 
+test_that("the default memory cap leaves room for other programs", {
+  gb <- 2^30
+  # 32 GB computer with 20 GB free: half the free memory.
+  expect_equal(.default_memory_limit(list(total = 32 * gb, avail = 20 * gb)), "10GB")
+  # Plenty free: no more than 40% of the total.
+  expect_equal(.default_memory_limit(list(total = 64 * gb, avail = 60 * gb)), "25GB")
+  # Little free: never below the 4 GB a build needs.
+  expect_equal(.default_memory_limit(list(total = 16 * gb, avail = 2 * gb)), "4GB")
+  # Memory unreadable: DuckDB's own default.
+  expect_null(.default_memory_limit(NULL))
+
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  set_gb <- DBI::dbGetQuery(con, "SELECT current_setting('memory_limit') AS v")$v
+  total <- ps::ps_system_memory()$total / gb
+  expect_lt(as.numeric(sub(" .*", "", set_gb)), 0.8 * total)
+})
+
+test_that("gnafr options set connection defaults", {
+  old <- options(gnafr.memory_limit = "1GB", gnafr.threads = 3)
+  on.exit(options(old), add = TRUE)
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  expect_equal(
+    as.integer(DBI::dbGetQuery(con, "SELECT current_setting('threads') AS v")$v), 3L)
+  expect_match(DBI::dbGetQuery(con, "SELECT current_setting('memory_limit') AS v")$v,
+               "^(1\\.0 GiB|9[0-9]{2}\\.[0-9] MiB)$")
+})
+
 test_that(".disable_insertion_order turns ordering off and restores it", {
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)

@@ -121,7 +121,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 
   DBI::dbBegin(con)
   committed <- FALSE
-  on.exit(if (!committed) DBI::dbRollback(con), add = TRUE)
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
   # Registered after the rollback handler so the SET runs outside the
   # transaction on the error path.
   on.exit(restore_order(), add = TRUE)
@@ -151,21 +151,27 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 
   message(sprintf("Loading GNAF state '%s' ...", state))
 
+  message("Reading G-NAF files ...")
+  src <- .psv_stage_files(con, fps, load_aliases)
+  on.exit(.psv_drop_staged(con, src), add = TRUE)
+
   message("Loading standard GNAF addresses ...")
-  n1 <- .psv_insert_standard(con, fps, state)
+  n1 <- .psv_insert_standard(con, src, state)
   message(sprintf("  Inserted %s address records.", format(n1, big.mark = ",")))
 
   if (load_aliases) {
     message("Loading locality alias records ...")
-    n2 <- .psv_insert_locality_aliases(con, fps, state)
+    n2 <- .psv_insert_locality_aliases(con, src, state)
     message(sprintf("  Inserted %s locality alias records.",
                     format(n2, big.mark = ",")))
 
     message("Loading street alias records ...")
-    n3 <- .psv_insert_street_aliases(con, fps, state)
+    n3 <- .psv_insert_street_aliases(con, src, state)
     message(sprintf("  Inserted %s street alias records.",
                     format(n3, big.mark = ",")))
   }
+  # Free the staged files before the index builds need the memory.
+  .psv_drop_staged(con, src)
 
   if (collapse_same_coordinates) .collapse_gnaf_secondaries(con, state)
 
@@ -359,11 +365,49 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
   )
 }
 
+# Read each G-NAF file into its own temp table, one at a time, before the
+# inserts join them. One query reading seven files at once holds read and
+# aggregate buffers for all of them together, which DuckDB cannot spill: on a
+# 32 GB machine that failed a QLD load at caps under 12 GB. Read separately,
+# each file needs only its own buffers, and the three inserts reuse them
+# instead of reading every file again. Returns the table names, named as in `fps`.
+.psv_stage_files <- function(con, fps, load_aliases = TRUE) {
+  retired <- "WHERE DATE_RETIRED IS NULL OR DATE_RETIRED = ''"
+  queries <- list(
+    detail     = sprintf("SELECT * FROM %s %s", .psv_csv(fps$detail), retired),
+    street     = sprintf("SELECT * FROM %s", .psv_csv(fps$street)),
+    locality   = sprintf("SELECT * FROM %s", .psv_csv(fps$locality)),
+    addr_alias = sprintf("SELECT * FROM %s", .psv_csv(fps$addr_alias)),
+    geocode    = sprintf("SELECT * FROM %s", .psv_geocode_cte(fps$geocode)),
+    primary_secondary = sprintf("SELECT * FROM %s",
+                                .psv_primary_secondary_cte(fps$primary_secondary)),
+    address_site = sprintf("SELECT * FROM %s", .psv_address_site_cte(fps$address_site)),
+    mesh_block = sprintf("SELECT * FROM %s", .psv_mesh_block_cte(fps$mesh_block, fps$mb))
+  )
+  if (load_aliases) queries <- c(queries, list(
+    loc_alias = sprintf("SELECT * FROM %s", .psv_csv(fps$loc_alias)),
+    str_alias = sprintf("SELECT * FROM %s", .psv_csv(fps$str_alias))
+  ))
+  src <- list()
+  for (nm in names(queries)) {
+    tbl <- paste0("__gnafr_psv_", nm, "__")
+    DBI::dbExecute(con, sprintf("CREATE OR REPLACE TEMP TABLE %s AS %s", tbl, queries[[nm]]))
+    src[[nm]] <- tbl
+  }
+  src
+}
+
+.psv_drop_staged <- function(con, src) {
+  for (tbl in unlist(src))
+    try(DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", tbl)), silent = TRUE)
+  invisible(NULL)
+}
+
 # Common trailing FROM/JOIN fragment shared by all three insert queries: pulls
-# in the geocode, primary/secondary, address-site and mesh-block subqueries
+# in the staged geocode, primary/secondary, address-site and mesh-block tables
 # used by .psv_detail_cols_sql(). `d` must already be in scope as the alias
 # for ADDRESS_DETAIL.
-.psv_common_joins_sql <- function(fps) {
+.psv_common_joins_sql <- function(src) {
   sprintf("
     LEFT JOIN %s g
       ON  g.ADDRESS_DETAIL_PID = d.ADDRESS_DETAIL_PID
@@ -373,10 +417,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       ON  asite.ADDRESS_SITE_PID = d.ADDRESS_SITE_PID
     LEFT JOIN %s mbq
       ON  mbq.ADDRESS_DETAIL_PID = d.ADDRESS_DETAIL_PID",
-    .psv_geocode_cte(fps$geocode),
-    .psv_primary_secondary_cte(fps$primary_secondary),
-    .psv_address_site_cte(fps$address_site),
-    .psv_mesh_block_cte(fps$mesh_block, fps$mb)
+    src$geocode, src$primary_secondary, src$address_site, src$mesh_block
   )
 }
 
@@ -395,13 +436,20 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       alias_principal, principal_pid
 "
 
+# Insert the rows of `select_sql` (columns in .PSV_INSERT_COLS order) into
+# gnaf_addresses, skipping PIDs already there. `select_sql` reads the tables
+# .psv_stage_files() made, not the files themselves.
+.psv_insert_rows <- function(con, select_sql) {
+  DBI::dbExecute(con, sprintf("INSERT INTO gnaf_addresses (%s) %s ON CONFLICT DO NOTHING",
+                              .PSV_INSERT_COLS, select_sql))
+}
+
 # ---------------------------------------------------------------------------
 # Step 1: load ADDRESS_DETAIL (principal + alias records)
 # ---------------------------------------------------------------------------
-.psv_insert_standard <- function(con, fps, state) {
+.psv_insert_standard <- function(con, src, state) {
   st_case_sql <- .street_type_case_sql("sl.STREET_TYPE_CODE")
-  DBI::dbExecute(con, sprintf("
-    INSERT INTO gnaf_addresses (%s)
+  .psv_insert_rows(con, sprintf("
     SELECT
       d.ADDRESS_DETAIL_PID,
       %s                                                    AS address_label,
@@ -437,18 +485,17 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     ) aa ON aa.ALIAS_PID = d.ADDRESS_DETAIL_PID
     %s
     WHERE (d.DATE_RETIRED IS NULL OR d.DATE_RETIRED = '')
-    ON CONFLICT DO NOTHING",
-    .PSV_INSERT_COLS,
+    ",
     .psv_label_sql(state),
     .psv_detail_cols_sql(),
     st_case_sql,
     state,
     .PSV_DETAIL_POSTCODE,
-    .psv_csv(fps$detail),
-    .psv_csv(fps$street),
-    .psv_csv(fps$locality),
-    .psv_csv(fps$addr_alias),
-    .psv_common_joins_sql(fps)
+    src$detail,
+    src$street,
+    src$locality,
+    src$addr_alias,
+    .psv_common_joins_sql(src)
   ))
 }
 
@@ -458,10 +505,9 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 # Derived PID: <original_pid>_LA<alias_pid>. principal_pid always points back
 # at the real ADDRESS_DETAIL_PID this variant was derived from.
 # ---------------------------------------------------------------------------
-.psv_insert_locality_aliases <- function(con, fps, state) {
+.psv_insert_locality_aliases <- function(con, src, state) {
   st_case_sql <- .street_type_case_sql("sl.STREET_TYPE_CODE")
-  DBI::dbExecute(con, sprintf("
-    INSERT INTO gnaf_addresses (%s)
+  .psv_insert_rows(con, sprintf("
     SELECT
       d.ADDRESS_DETAIL_PID || '_LA' || la.LOCALITY_ALIAS_PID,
       %s                                                    AS address_label,
@@ -491,19 +537,18 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     %s
     WHERE (d.DATE_RETIRED IS NULL OR d.DATE_RETIRED = '')
       AND d.ALIAS_PRINCIPAL = 'P'
-    ON CONFLICT DO NOTHING",
-    .PSV_INSERT_COLS,
+    ",
     .psv_label_sql(state, locality_name = "la.NAME",
                    postcode = sprintf("CAST(%s AS VARCHAR)", .PSV_ALIAS_POSTCODE)),
     .psv_detail_cols_sql(),
     st_case_sql,
     state,
     .PSV_ALIAS_POSTCODE,
-    .psv_csv(fps$detail),
-    .psv_csv(fps$street),
-    .psv_csv(fps$locality),
-    .psv_csv(fps$loc_alias),
-    .psv_common_joins_sql(fps)
+    src$detail,
+    src$street,
+    src$locality,
+    src$loc_alias,
+    .psv_common_joins_sql(src)
   ))
 }
 
@@ -513,10 +558,9 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 # Derived PID: <original_pid>_SA<alias_pid>. principal_pid always points back
 # at the real ADDRESS_DETAIL_PID this variant was derived from.
 # ---------------------------------------------------------------------------
-.psv_insert_street_aliases <- function(con, fps, state) {
+.psv_insert_street_aliases <- function(con, src, state) {
   st_case_sql <- .street_type_case_sql("sla.STREET_TYPE_CODE")
-  DBI::dbExecute(con, sprintf("
-    INSERT INTO gnaf_addresses (%s)
+  .psv_insert_rows(con, sprintf("
     SELECT
       d.ADDRESS_DETAIL_PID || '_SA' || sla.STREET_LOCALITY_ALIAS_PID,
       %s                                                    AS address_label,
@@ -546,8 +590,7 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     %s
     WHERE (d.DATE_RETIRED IS NULL OR d.DATE_RETIRED = '')
       AND d.ALIAS_PRINCIPAL = 'P'
-    ON CONFLICT DO NOTHING",
-    .PSV_INSERT_COLS,
+    ",
     .psv_label_sql(state, street_name   = "sla.STREET_NAME",
                    street_type   = "sla.STREET_TYPE_CODE",
                    street_suffix = "sla.STREET_SUFFIX_CODE"),
@@ -555,10 +598,10 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
     st_case_sql,
     state,
     .PSV_DETAIL_POSTCODE,
-    .psv_csv(fps$detail),
-    .psv_csv(fps$street),
-    .psv_csv(fps$str_alias),
-    .psv_csv(fps$locality),
-    .psv_common_joins_sql(fps)
+    src$detail,
+    src$street,
+    src$str_alias,
+    src$locality,
+    .psv_common_joins_sql(src)
   ))
 }

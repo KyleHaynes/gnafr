@@ -72,6 +72,10 @@
   ([#10](https://github.com/KyleHaynes/gnafr/issues/10))
 - Our accuracy test now uses fixed test addresses and no longer counts some
   right answers as wrong. ([#7](https://github.com/KyleHaynes/gnafr/issues/7))
+- Building a database no longer runs out of memory on a 32 GB computer. gnafr
+  now limits its memory use to suit what's free when you connect, and a
+  Queensland build needs only about 4 GB.
+  ([#30](https://github.com/KyleHaynes/gnafr/issues/30))
 
 ## Speed
 

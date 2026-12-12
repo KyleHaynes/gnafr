@@ -45,7 +45,7 @@ gnaf_load <- function(con, path, overwrite = FALSE,
 
   DBI::dbBegin(con)
   committed <- FALSE
-  on.exit(if (!committed) DBI::dbRollback(con), add = TRUE)
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
   # Registered after the rollback handler so the SET runs outside the
   # transaction on the error path.
   on.exit(restore_order(), add = TRUE)
