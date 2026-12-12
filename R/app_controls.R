@@ -1,0 +1,357 @@
+# Controls and their help. Each control has a one-line hover tip and,
+# where there is more to say, an "i" beside its label with what it does and
+# when to change it. Keep the text with the input ID here, so every control is
+# explained in one place.
+
+.APP_HELP <- list(
+  db_path = list(tip = "The DuckDB file holding the address lookup, on the computer running R.",
+    more = c("Enter the full path, for example C:/data/gnaf_qld.duckdb. To build a new lookup, enter a path that does not exist yet, connect, then use Build on this page.")),
+  read_only = list(tip = "Open the database without the right to change it.",
+    more = c("Use this when another R session already has the database open: DuckDB lets several sessions read one file, but only one write to it. Matching works read-only, but the match cache is not updated and the Database page cannot change anything.")),
+  connect = list(tip = "Open the database at this path. Any open database is closed first."),
+  inspect_address = list(tip = "Type one address as you would write it. Press Enter to search, or / from anywhere to jump here."),
+  inspect_pid = list(tip = "Optional: a G-NAF address ID such as GAQLD155009319. It is looked up directly."),
+  inspect_n = list(tip = "How many candidates to show for this search. Only affects this page.",
+    more = c("More candidates make it easier to see what else came close. The best candidate and its label are the same however many you ask for.")),
+  inspect = list(tip = "Search for this address with the current settings."),
+  batch_mode = list(tip = "Paste a few addresses, or use a CSV file for a large batch."),
+  addresses = list(tip = "One address per line. Leave a line blank if that row has only an address ID."),
+  address_detail_pid = list(tip = "Optional: G-NAF address IDs, one per line, lined up with the addresses above.",
+    more = c("An ID is looked up directly. Put it on the same line number as its address, or give IDs alone. If an ID is not found, its address (if any) is matched in the usual way.")),
+  batch_file = list(tip = "A CSV with an address column, an address_detail_pid column, or both. Other columns are ignored."),
+  batch_path = list(tip = "For a large file already on the computer running R, type its path instead of uploading it."),
+  run_match = list(tip = "Match every row with the current settings. The last finished batch stays browsable while it runs."),
+  cancel_match = list(tip = "Stop the running batch. Nothing it has done so far is kept."),
+  download_results = list(tip = "Every row of the last finished batch, all candidates included, as CSV."),
+  download_top = list(tip = "One row per input: just the best candidate (or the unmatched row), as CSV."),
+  download_review = list(tip = "Only the inputs whose best candidate needs a check (accept with changes, review or no match), as CSV."),
+  max_results = list(tip = "How many candidates to return for each address in a batch.",
+    more = c("1 is fastest and is what most work needs: the best candidate.",
+             "More than 1 returns runners-up too, which helps when reviewing ties, but it switches off the match cache and the exact-label shortcut, so large batches run slower.")),
+  min_score = list(tip = "Candidates scoring under this are not returned.",
+    more = c("Under the default ladder scoring this is confidence (0 to 100); under legacy scoring it is the weighted total.",
+             "The default, 60, drops guesses. Lower it to see weak candidates for addresses that found nothing; raise it to 90 to return only matches you could accept.")),
+  scoring = list(tip = "How candidates are scored and ranked.",
+    more = c("Confidence ladder (default): each candidate gets a confidence, a match level, match codes, a status and an action. This is what every explanation in the app is about.",
+             "Legacy weights: the older weighted total, made of six parts whose weights you can set. No action, level or codes.")),
+  sources = list(tip = "Add how many sources hold each match, and how far apart their points are.",
+    more = c("Only matters once another source, such as Queensland's PLI, has been loaded. Adds n_sources and source_distance_m. Points far apart mean the location is less certain.")),
+  include_custom = list(tip = "Also search the addresses you added yourself.",
+    more = c("Custom addresses (added on the Database page, or with gnaf_add()) compete with G-NAF's. Clear this to match against G-NAF alone, which also lets the fast exact-label shortcut work.")),
+  include_aliases = list(tip = "Also search alternative names for addresses, streets and suburbs.",
+    more = c("G-NAF knows many addresses by more than one name: a suburb's old name, a street's other name, an address's alternative. Including them finds more matches. Clear it to search official names only.")),
+  alias_types = list(tip = "Search only some kinds of alternative names. Empty means all of them.",
+    more = c("Choose \"Core rows\" to keep the official addresses, plus any alias kinds you want. Leave it empty to search everything. Has no effect when \"Include aliases\" is off.")),
+  resolve_principal = list(tip = "For a match on an alternative name, add the official address alongside it.",
+    more = c("Adds principal_address_label, principal_longitude and friends. The match itself is not changed.")),
+  return_principal = list(tip = "Return the official address instead of an alternative name.",
+    more = c("When the match is an alias, its address fields are replaced with those of the official address. The original is kept in matched_ columns, and scores still describe the original.")),
+  return_primary = list(tip = "Return the building instead of the unit.",
+    more = c("When the match is a unit (a secondary address), its address fields are replaced with those of its building. Use this for building-level work. The original is kept in matched_ columns.")),
+  locality_fallback = list(tip = "When the suburb looks wrong, search again by suburb name across postcodes.",
+    more = c("Catches addresses whose postcode is wrong or missing, and suburbs that span postcodes. Leave it on unless you are testing.")),
+  street_number_fallback = list(tip = "When the house number is not found, still find the street.",
+    more = c("G-NAF lags new houses by months. With this on, an address whose number is missing is matched to its street (match level Street only) instead of nothing. Leave it on.")),
+  street_only_fallback = list(tip = "As a last resort, match anything left to a street on its own.",
+    more = c("Needs street-level aliases in the database (built with the database by default). Gives a rough location for addresses that otherwise find nothing. Off by default because the points are only approximate.")),
+  fallback_threshold = list(tip = "Results at or below this weighted score get a second search.",
+    more = c("Default 90. A clean, correct match scores 95 or more; one at 90 or less usually has a real problem in its suburb, street or number, so it is worth searching again. Raise it to search again more often (slower); lower it to search again less.")),
+  normalize = list(tip = "Tidy the text before reading it: spacing, punctuation and common spellings.",
+    more = c("Leave it on. Turn it off only to test how the raw text behaves.")),
+  cache = list(tip = "Remember confident matches and reuse them next time.",
+    more = c("Matches at or above the cache threshold are stored in the database, and the same address is answered instantly next time. Only used with the default settings and one result per input. Clear the cache on the Database page after changing the lookup.")),
+  cache_threshold = list(tip = "Only matches at least this confident are remembered.", more = character()),
+  verbose = list(tip = "Print progress and timings to the R console. Useful for finding what is slow."),
+  geographies = list(tip = "Add the area each address falls in, from boundary layers loaded into the database.",
+    more = c("For example SA2 or local government area. Load layers with gnaf_add_geography(). Empty adds none.")),
+  diff_pair = list(tip = "Which two versions of the address to compare."),
+  diff_granularity = list(tip = "Highlight whole changed words, or single changed letters."),
+  diff_changes_only = list(tip = "Hide rows where the two texts are the same."),
+  diff_extra_cols = list(tip = "Show other columns, such as confidence, beside the comparison."),
+  gnaf_dir = list(tip = "The folder of G-NAF's Standard files, unzipped. It holds one set of PSV files for each state."),
+  build_states = list(tip = "Which states to load. ALL loads every state in the folder.",
+    more = c("Queensland alone is about 3 million addresses and takes a few minutes. All of Australia is about 15 million and needs more memory and time.")),
+  pli_path = list(tip = "Optional: Queensland's property index (PLI) file or zip. Leave empty for G-NAF only.",
+    more = c("The PLI adds Queensland addresses G-NAF is missing (often new estates and rural lots) and a second point for addresses both hold.")),
+  build = list(tip = "Build the lookup into the connected database. This replaces what is there and can take several minutes."),
+  load_pli = list(tip = "Add the PLI to the lookup that is already built."),
+  add_kind = list(tip = "How to store the addresses you add.",
+    more = c("Custom addresses are matched like G-NAF's, competing with them.",
+             "A named source (such as council) is linked to the G-NAF addresses it shares, adding only those G-NAF lacks. Each keeps its own point, and you can remove the whole source later.")),
+  add_mode = list(tip = "Type one address, or upload many as a CSV."),
+  add_file = list(tip = "A CSV with the columns listed below, and a header row."),
+  source_name = list(tip = "A short lower-case name for the source, such as council. Used to remove it later."),
+  source_pid = list(tip = "The source's own ID for this address. Leading zeroes are kept."),
+  number_first = list(tip = "The house number, such as 12."),
+  street_name = list(tip = "The street name without its type, such as George."),
+  street_type = list(tip = "The street type, such as STREET or ROAD."),
+  locality_name = list(tip = "The suburb or town."),
+  state = list(tip = "The state, such as QLD."),
+  postcode = list(tip = "The four-digit postcode."),
+  longitude = list(tip = "Optional: east-west position in decimal degrees, such as 153.0251."),
+  latitude = list(tip = "Optional: north-south position in decimal degrees, such as -27.4698."),
+  add_rows = list(tip = "Save these addresses into the connected database."),
+  remove_source = list(tip = "The named source to remove."),
+  remove = list(tip = "Remove the chosen source. You will be asked to confirm."),
+  confirm_remove = list(tip = "Permanently remove this source's addresses and links."),
+  cancel_remove = list(tip = "Keep the source."),
+  rebuild_exact = list(tip = "Rebuild the exact-label shortcut. Do this after changing gnaf_addresses yourself."),
+  rebuild_det = list(tip = "Rebuild the one-slip keys. Do this after changing gnaf_addresses yourself."),
+  rebuild_locality = list(tip = "Rebuild the suburb index used when a postcode is wrong."),
+  clear_cache = list(tip = "Forget every remembered match. Do this after changing the lookup or upgrading gnafr."),
+  confirm_clear_cache = list(tip = "Empty the match cache."),
+  cancel_clear_cache = list(tip = "Keep the match cache.")
+)
+
+.app_help_tip <- function(id) {
+  if (startsWith(id, "w_")) return("Points this part adds to the legacy weighted score. The six weights must add up to 100.")
+  if (endsWith(id, "_page")) return("Which page of results to show. Pages are fetched from the server as you go.")
+  if (endsWith(id, "_size")) return("How many rows to show on each page.")
+  if (endsWith(id, "_field")) return("Search only this column. Empty searches the address text and ID.")
+  if (endsWith(id, "_sort")) return("Order every page by this column.")
+  if (endsWith(id, "_descending")) return("Largest values, or the end of the alphabet, first.")
+  if (endsWith(id, "_search")) return("Find text in every page of results, not just this one.")
+  if (endsWith(id, "_action")) return("Show only inputs whose best candidate has one of these actions.")
+  if (endsWith(id, "_status")) return("Show only inputs whose best candidate has one of these statuses.")
+  if (endsWith(id, "_top")) return("Show only the best candidate for each input.")
+  if (endsWith(id, "_cols")) return("Add more columns to the table.")
+  .APP_HELP[[id]]$tip %||% ""
+}
+
+# A control wrapped with its hover tip. A text `label` gets an "i" when the
+# control has more to explain.
+.app_input <- function(widget, id, label = NULL, ...) {
+  more <- .APP_HELP[[id]]$more
+  if (is.character(label) && length(more)) {
+    label <- shiny::tagList(label, .app_info(title = label, lapply(more, shiny::tags$p)))
+  }
+  args <- c(list(id, label), list(...))
+  shiny::tags$div(class = "gnafr-control", `data-gnafr-tip` = .app_help_tip(id), do.call(widget, args))
+}
+
+# A button that is switched off while a batch runs.
+.app_locked <- function(tag) htmltools::tagAppendAttributes(tag, `data-gnafr-lock` = "true")
+
+# ---- Settings ---------------------------------------------------------------
+
+.APP_ALIAS_CHOICES <- c(
+  "Core rows (official addresses)" = "__core__",
+  "Street-only aliases" = "street_only",
+  "Address aliases (ADDRESS:RA)" = "ADDRESS:RA",
+  "Address synonyms (ADDRESS:SYN)" = "ADDRESS:SYN",
+  "Locality synonyms (LOCALITY:SYN)" = "LOCALITY:SYN",
+  "Locality street refs (LOCALITY:SR)" = "LOCALITY:SR",
+  "Street synonyms (STREET:SYN)" = "STREET:SYN",
+  "Street alternatives (STREET:ALT)" = "STREET:ALT"
+)
+.gnaf_alias_type_choices <- function() .APP_ALIAS_CHOICES
+
+# gnaf_match()'s own defaults, except that the app is quiet in the console.
+.app_defaults <- function() {
+  w <- .default_match_weights()
+  list(max_results = 1L, min_score = 60L, scoring = "ladder", sources = TRUE,
+       include_custom = TRUE, include_aliases = TRUE, alias_types = character(),
+       resolve_principal = FALSE, return_principal = FALSE, return_primary = FALSE,
+       locality_fallback = TRUE, street_number_fallback = TRUE, street_only_fallback = FALSE,
+       fallback_threshold = 90L, normalize = TRUE, cache = TRUE, cache_threshold = 95L,
+       verbose = FALSE, geographies = character(),
+       w_postcode = w$postcode, w_suburb = w$suburb, w_street_name = w$street_name,
+       w_street_type = w$street_type, w_number = w$number, w_flat = w$flat)
+}
+
+.APP_PRESETS <- list(
+  standard = list(label = "Standard", icon = "check",
+    about = "gnaf_match()'s defaults: the best candidate for each address, guesses dropped. Right for most work.",
+    set = list()),
+  explore = list(label = "Show alternatives", icon = "layer-group",
+    about = "Up to 5 candidates for each address, down to confidence 40. For reviewing ties and close calls.",
+    set = list(max_results = 5L, min_score = 40L)),
+  strict = list(label = "Only sure matches", icon = "shield-halved",
+    about = "Return a match only when its confidence is 90 or more. Everything else comes back unmatched.",
+    set = list(min_score = 90L)),
+  everything = list(label = "Find something for everything", icon = "magnifying-glass-location",
+    about = "No minimum score, and a street-level last resort. Every address gets some location, however rough.",
+    set = list(min_score = 0L, street_only_fallback = TRUE, max_results = 3L))
+)
+
+.app_settings_ui <- function() {
+  d <- .app_defaults()
+  ctl <- .app_input
+  num <- function(id, label, min = 0, max = 100) ctl(shiny::numericInput, id, label, value = d[[id]], min = min, max = max, step = 1)
+  chk <- function(id, label) ctl(shiny::checkboxInput, id, label, value = d[[id]])
+  card <- function(title, info, ...) bslib::card(.app_card_header(title, info), bslib::card_body(...))
+  shiny::div(class = "g-page",
+    shiny::div(class = "g-page-head",
+      shiny::div(shiny::h2("Settings"),
+        shiny::p("How addresses are matched, for both Single search and Batch. Every option is gnaf_match()'s own; the box at the bottom shows the same call in R.")),
+      shiny::actionButton("preset_standard_top", "Reset to standard", icon = shiny::icon("rotate-left"),
+                          class = "btn-outline-secondary btn-sm")),
+    bslib::card(class = "g-accent-card", .app_card_header("Start from a preset",
+        .app_info(title = "Presets", shiny::tags$p("A preset sets several options at once. You can change any of them afterwards."))),
+      bslib::card_body(bslib::layout_column_wrap(width = "240px", heights_equal = "row",
+        !!!lapply(names(.APP_PRESETS), function(id) {
+          p <- .APP_PRESETS[[id]]
+          shiny::div(
+            .app_tip(shiny::actionButton(paste0("preset_", id), p$label, icon = shiny::icon(p$icon),
+                                         class = "btn-outline-primary w-100"), p$about),
+            .app_hint(style = "margin-top:6px;", p$about))
+        })))),
+    bslib::layout_column_wrap(width = "380px", heights_equal = "row",
+      card("What comes back", .app_info(title = "What comes back",
+          shiny::tags$p("How many candidates each address returns, the lowest score worth returning, and how scores are worked out.")),
+        num("max_results", "Candidates per address (batch)", 1, 50),
+        num("min_score", "Minimum score"),
+        ctl(shiny::radioButtons, "scoring", "Scoring", c("Confidence ladder" = "ladder", "Legacy weights" = "legacy"),
+            selected = d$scoring, inline = TRUE),
+        chk("sources", "Report agreement between sources")),
+      card("Searching harder", .app_info(title = "Second searches",
+          shiny::tags$p("When the first search finds nothing good, gnafr can search again in other ways. Each is cheap and safe; the defaults suit nearly everyone.")),
+        chk("locality_fallback", "Search again by suburb name"),
+        chk("street_number_fallback", "Find the street when the number is missing"),
+        chk("street_only_fallback", "Street-level last resort"),
+        num("fallback_threshold", "Search again at or below")),
+      card("Alternative names and linked addresses", .app_info(title = "Aliases",
+          shiny::tags$p("G-NAF holds alternative names for many addresses, streets and suburbs, and links units to their buildings. These options choose what is searched and what is returned.")),
+        chk("include_aliases", "Include alternative names"),
+        ctl(shiny::selectizeInput, "alias_types", "Only these kinds", choices = .APP_ALIAS_CHOICES,
+            multiple = TRUE, options = list(placeholder = "All kinds (default)")),
+        chk("resolve_principal", "Add the official address for an alias"),
+        chk("return_principal", "Return the official address instead"),
+        chk("return_primary", "Return the building instead of the unit")),
+      card("What is searched and added", NULL,
+        chk("include_custom", "Include your custom addresses"),
+        ctl(shiny::selectizeInput, "geographies", "Add areas from boundary layers", choices = NULL, multiple = TRUE,
+            options = list(placeholder = "None"))),
+      card("Speed and tidying", NULL,
+        chk("normalize", "Tidy the text before reading it"),
+        chk("cache", "Remember confident matches"),
+        num("cache_threshold", "Remember at or above"),
+        chk("verbose", "Print progress in the R console")),
+      card("Legacy weights", .app_info(title = "Weights",
+          shiny::tags$p("Only used with Legacy scoring. Each part of the address earns up to this many points, and the six must add up to 100. The confidence ladder ignores them.")),
+        bslib::layout_column_wrap(width = "140px",
+          num("w_postcode", "Postcode"), num("w_suburb", "Suburb"), num("w_street_name", "Street name"),
+          num("w_street_type", "Street type"), num("w_number", "House number"), num("w_flat", "Unit and level")),
+        shiny::uiOutput("weights_check"))),
+    bslib::card(.app_card_header("The same call in R",
+        .app_info(title = "Reproduce in R", shiny::tags$p("Only options that differ from gnaf_match()'s defaults are written out. Paste this into R to get exactly what the app gets.")),
+        .app_copy_button("settings_code_text", "Copy")),
+      bslib::card_body(shiny::uiOutput("settings_code"))))
+}
+
+# The current settings as gnaf_match() arguments.
+.app_match_options <- function(input) {
+  include_aliases <- isTRUE(input$include_aliases)
+  raw_types <- input$alias_types
+  alias_types <- if (!include_aliases || !length(raw_types)) NULL else if ("__core__" %in% raw_types) {
+    c(NA_character_, setdiff(raw_types, "__core__"))
+  } else raw_types
+  geo <- input$geographies
+  geographies <- if (!length(geo)) NULL else if ("__all__" %in% geo) TRUE else setdiff(geo, "__all__")
+  weights <- list(postcode = as.numeric(input$w_postcode), suburb = as.numeric(input$w_suburb),
+                  street_name = as.numeric(input$w_street_name), street_type = as.numeric(input$w_street_type),
+                  number = as.numeric(input$w_number), flat = as.numeric(input$w_flat))
+  if (anyNA(unlist(weights)) || length(unlist(weights)) != 6L ||
+      !isTRUE(all.equal(sum(unlist(weights)), 100, tolerance = 1e-8)))
+    stop("The legacy weights must add up to 100. Fix them in Settings.")
+  int <- function(x, default) { x <- suppressWarnings(as.integer(x)); if (length(x) != 1L || is.na(x)) default else x }
+  list(
+    max_results = max(1L, int(input$max_results, 1L)), min_score = int(input$min_score, 60L),
+    include_custom = isTRUE(input$include_custom), include_aliases = include_aliases,
+    alias_types = alias_types, resolve_principal = isTRUE(input$resolve_principal),
+    return_principal = isTRUE(input$return_principal), return_primary = isTRUE(input$return_primary),
+    locality_fallback = isTRUE(input$locality_fallback), street_only_fallback = isTRUE(input$street_only_fallback),
+    fallback_threshold = int(input$fallback_threshold, 90L), weights = weights,
+    normalize = isTRUE(input$normalize), cache = isTRUE(input$cache),
+    cache_threshold = int(input$cache_threshold, 95L), verbose = isTRUE(input$verbose),
+    street_number_fallback = isTRUE(input$street_number_fallback),
+    scoring = input$scoring %||% "ladder", sources = isTRUE(input$sources), geographies = geographies)
+}
+
+.app_apply_preset <- function(session, id) {
+  d <- utils::modifyList(.app_defaults(), .APP_PRESETS[[id]]$set)
+  for (k in c("max_results", "min_score", "fallback_threshold", "cache_threshold",
+              grep("^w_", names(d), value = TRUE)))
+    shiny::updateNumericInput(session, k, value = d[[k]])
+  for (k in c("sources", "include_custom", "include_aliases", "resolve_principal", "return_principal",
+              "return_primary", "locality_fallback", "street_number_fallback", "street_only_fallback",
+              "normalize", "cache", "verbose"))
+    shiny::updateCheckboxInput(session, k, value = d[[k]])
+  shiny::updateRadioButtons(session, "scoring", selected = d$scoring)
+  shiny::updateSelectizeInput(session, "alias_types", selected = character())
+}
+
+# R code for a gnaf_match() call with these options, writing out only what
+# differs from the function's defaults.
+.app_r_code <- function(opts, addresses = NULL, pid = NULL, db_path = NULL, max_results = NULL) {
+  if (!is.null(max_results)) opts$max_results <- max_results
+  defaults <- formals(gnaf_match)
+  value <- function(x) {
+    if (is.null(x)) return("NULL")
+    if (!length(x)) return(paste0(class(x)[1L], "()"))
+    if (is.list(x)) return(paste0("list(", paste(sprintf("%s = %s", names(x), vapply(x, value, "")), collapse = ", "), ")"))
+    if (length(x) > 1L) return(paste0("c(", paste(vapply(x, value, ""), collapse = ", "), ")"))
+    if (is.na(x)) return("NA")
+    if (is.character(x)) return(encodeString(x, quote = "\""))
+    if (is.logical(x)) return(if (x) "TRUE" else "FALSE")
+    if (is.numeric(x) && x == round(x)) return(paste0(format(x, scientific = FALSE), if (is.integer(x)) "L" else ""))
+    format(x)
+  }
+  is_default <- function(name, x) {
+    d <- defaults[[name]]
+    if (name == "verbose") return(TRUE)
+    if (name == "scoring") return(identical(x, "ladder"))
+    if (name == "weights") return(isTRUE(all.equal(unlist(x)[names(.default_match_weights())],
+                                                   unlist(.default_match_weights()))))
+    d <- tryCatch(eval(d), error = function(e) NULL)
+    if (is.numeric(d) && is.numeric(x)) return(isTRUE(all.equal(as.numeric(d), as.numeric(x))))
+    identical(d, x)
+  }
+  args <- character()
+  if (length(addresses)) args <- c(args, if (length(addresses) == 1L) value(addresses)
+                                         else paste0("c(\n    ", paste(vapply(addresses, value, ""), collapse = ",\n    "), "\n  )"))
+  args <- c(args, "con")
+  if (length(pid) && any(nzchar(pid))) args <- c(args, paste("address_detail_pid =", value(pid)))
+  for (name in names(opts)) if (!is_default(name, opts[[name]])) args <- c(args, paste(name, "=", value(opts[[name]])))
+  paste0("library(gnafr)\n",
+         "con <- gnaf_connect(", value(db_path %||% "path/to/lookup.duckdb"), ")\n",
+         "result <- gnaf_match(", paste(args, collapse = ", "), ")\n",
+         "gnaf_match_diagnostics(result)   # checks and warnings\n",
+         "gnaf_join_sources(result, con)   # every source's point")
+}
+
+# One line of badges saying how matching is set up.
+.app_settings_summary <- function(opts) {
+  if (inherits(opts, "error")) return(shiny::div(class = "g-hint", style = "color:var(--g-danger-text);",
+                                                 conditionMessage(opts), " ", .app_nav_link("Open Settings", "settings")))
+  bits <- list(
+    .app_badge(if (identical(opts$scoring, "legacy")) "Legacy scoring" else "Confidence ladder", "info",
+               "How candidates are scored. Change it in Settings."),
+    .app_badge(paste("Minimum", opts$min_score), "muted", "Candidates scoring under this are not returned."),
+    .app_badge(paste(opts$max_results, if (opts$max_results == 1L) "candidate per address" else "candidates per address"),
+               "muted", "How many candidates a batch returns for each address."))
+  off <- c(if (!opts$locality_fallback) "suburb search", if (!opts$street_number_fallback) "street search")
+  if (length(off)) bits <- c(bits, list(.app_badge(paste("Off:", paste(off, collapse = ", ")), "warn",
+                                                   "Second searches that are switched off.")))
+  if (opts$street_only_fallback) bits <- c(bits, list(.app_badge("Street-level last resort", "warn",
+                                                                 "Unmatched addresses get a rough street point.")))
+  if (!opts$include_aliases) bits <- c(bits, list(.app_badge("No alternative names", "warn", "Alternative names are not searched.")))
+  if (!opts$cache) bits <- c(bits, list(.app_badge("Cache off", "muted", "Matches are not remembered.")))
+  shiny::div(class = "g-row", style = "font-size:12px;", shiny::tags$span(class = "g-hint", style = "margin:0;", "Matching with:"),
+             bits, .app_nav_link("Change", "settings"))
+}
+
+.app_page_controls <- function(view, filters = FALSE) {
+  shiny::div(class = "g-pager",
+    shiny::div(style = "min-width:260px;flex:1;", .app_input(shiny::textInput, paste0(view, "_search"), NULL,
+      placeholder = "Search every page: address text or ID")),
+    .app_input(shiny::selectInput, paste0(view, "_field"), NULL, choices = c("Address text or ID" = ""), width = "170px"),
+    .app_input(shiny::selectInput, paste0(view, "_sort"), NULL, choices = c("Input order" = ""), width = "160px"),
+    .app_input(shiny::checkboxInput, paste0(view, "_descending"), "Descending"),
+    shiny::tags$span("Page"),
+    .app_input(shiny::numericInput, paste0(view, "_page"), NULL, 1L, min = 1L, step = 1L),
+    shiny::textOutput(paste0(view, "_pages"), inline = TRUE),
+    .app_input(shiny::selectInput, paste0(view, "_size"), NULL, choices = c("12 rows" = 12, "25 rows" = 25,
+                                                                           "50 rows" = 50, "100 rows" = 100),
+               width = "105px"))
+}

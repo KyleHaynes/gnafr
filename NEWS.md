@@ -1,5 +1,26 @@
 # gnafr (unreleased)
 
+## Geocoder app
+
+- The app has been rebuilt with a cleaner look, a dark mode, and pages for
+  Home, Single search, Batch, Database, Settings and Help.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Every result explains itself. Hover over a label such as "Review" or
+  "Building only" for a short meaning, or click it for the full explanation on
+  the new Help page, which covers every label, code and output column.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Single search shows how the confidence was worked out point by point, each
+  part of your address beside the match, every candidate, and where each
+  source puts the address on a map.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Batch matches a CSV of any size in the background, with progress and a
+  cancel button. It gives a summary of what to accept and what to check,
+  filters, a map, and a download of only the rows that need a check.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- You can build the database, add your own addresses, and remove sources from
+  the app. Settings has presets and shows the same match as R code.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+
 ## Match interpretation
 
 - `gnaf_match_diagnostics()` explains each match: how complete the address

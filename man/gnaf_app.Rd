@@ -2,7 +2,7 @@
 % Please edit documentation in R/app.R
 \name{gnaf_app}
 \alias{gnaf_app}
-\title{Launch an interactive geocoding app for GNAF matching}
+\title{Launch the gnafr geocoder app}
 \usage{
 gnaf_app(
   con = NULL,
@@ -12,10 +12,10 @@ gnaf_app(
 )
 }
 \arguments{
-\item{con}{Optional DBI connection created by [gnaf_connect()]. If omitted,
-the app can open a connection from `db_path`.}
+\item{con}{Optional DBI connection created by [gnaf_connect()]. The app
+uses it and leaves it open when the session ends.}
 
-\item{db_path}{Optional DuckDB path to pre-fill in the app and connect to on
+\item{db_path}{Optional DuckDB path to pre-fill in the app and open on
 launch when `con` is `NULL`.}
 
 \item{launch.browser}{Passed to [shiny::runApp()] when `run = TRUE`.}
@@ -28,8 +28,32 @@ Invisibly returns the app object when `run = TRUE`, otherwise returns
   the app object.
 }
 \description{
-Opens a Shiny app that lets you connect to a DuckDB database, submit one
-address per line, review `gnaf_match()` results, and inspect full-string
-Jaro-Winkler and Jaccard similarity diagnostics between the input string and
-the matched address label.
+A point-and-click front end to everything gnafr does, for people who would
+rather not write R:
+}
+\details{
+* **Single search**: type one address and see every step: how it was read,
+  each candidate, the verdict (accept, accept with changes or review), how
+  its confidence was worked out point by point, the checks that apply, and
+  every source's point on a map. The same search is shown as R code.
+* **Batch**: paste addresses or use a CSV of any size. Large files run in
+  a background R process, with progress, speed and time left, and can be
+  cancelled. Results come with a summary (how many to accept, check or
+  review), a table that filters, searches and sorts across every page, a
+  map, how each input was read, a text comparison, and downloads of every
+  row, the best match per address, or only those that need a check.
+* **Database**: build the lookup from G-NAF and Queensland's PLI, add your
+  own addresses or a named source, remove a source, rebuild indexes and
+  clear the match cache.
+* **Settings**: every [gnaf_match()] option, explained, with presets and the
+  equivalent R call.
+* **Help**: what every label, code and column means. Every coloured label
+  in the app links to its entry, and every control and column heading
+  explains itself on hover. Hover tips can be switched off in the header,
+  which also has a light/dark switch; both choices are remembered.
+}
+\examples{
+\dontrun{
+gnaf_app(db_path = "C:/data/gnaf_qld.duckdb")
+}
 }

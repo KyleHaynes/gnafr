@@ -1,0 +1,183 @@
+// gnafr geocoder: everything that is the browser's business. The light/dark
+// and tooltip choices are remembered in localStorage, so they survive a
+// restart. Nothing here talks to the server except the inspect requests.
+(function () {
+  var root = document.documentElement;
+  var THEME = "gnafr-theme", TIPS = "gnafr-tips";
+  function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function store(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+
+  // ---- light / dark: applied before the page paints, so there is no flash.
+  var mode = stored(THEME) === "dark" ? "dark" : "light";
+  root.setAttribute("data-bs-theme", mode);
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.customElements) return;
+    customElements.whenDefined("bslib-input-dark-mode").then(function () {
+      setTimeout(function () {
+        root.setAttribute("data-bs-theme", mode);
+        new MutationObserver(function () {
+          store(THEME, root.getAttribute("data-bs-theme"));
+        }).observe(root, { attributes: true, attributeFilter: ["data-bs-theme"] });
+      }, 0);
+    });
+  });
+
+  // ---- tooltips: one delegated Bootstrap tooltip for any [data-gnafr-tip].
+  var tipsOn = stored(TIPS) !== "off";
+  root.classList.toggle("gnafr-no-tips", !tipsOn);
+  var active = null;
+  function hideTip() { if (active) { active.dispose(); active = null; } }
+  function showTip(event) {
+    if (!tipsOn || !window.bootstrap) return;
+    var el = event.target.closest ? event.target.closest("[data-gnafr-tip]") : null;
+    if (!el || (event.relatedTarget && el.contains(event.relatedTarget))) return;
+    if (el.closest(".g-info.open")) return;
+    hideTip();
+    active = new bootstrap.Tooltip(el, {
+      title: el.getAttribute("data-gnafr-tip"), trigger: "manual", placement: "auto",
+      container: document.body, html: false
+    });
+    active.show();
+  }
+  function leaveTip(event) {
+    var el = event.target.closest ? event.target.closest("[data-gnafr-tip]") : null;
+    if (el && !(event.relatedTarget && el.contains(event.relatedTarget))) hideTip();
+  }
+  document.addEventListener("mouseover", showTip);
+  document.addEventListener("focusin", showTip);
+  document.addEventListener("mouseout", leaveTip);
+  document.addEventListener("focusout", leaveTip);
+  document.addEventListener("click", hideTip, true);
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var box = document.getElementById("gnafr-tips");
+    if (!box) return;
+    box.checked = tipsOn;
+    box.addEventListener("change", function () {
+      tipsOn = box.checked;
+      store(TIPS, tipsOn ? "on" : "off");
+      root.classList.toggle("gnafr-no-tips", !tipsOn);
+      hideTip();
+    });
+  });
+
+  // ---- "i" overlays: click or Enter opens, a click elsewhere or Escape closes.
+  function closeInfo() {
+    document.querySelectorAll(".g-info.open").forEach(function (x) { x.classList.remove("open"); });
+  }
+  function openInfo(btn) {
+    var box = btn.closest(".g-info"), was = box.classList.contains("open");
+    closeInfo();
+    hideTip();
+    if (was) return;
+    box.classList.add("open");
+    var pop = box.querySelector(".g-info-pop");
+    pop.classList.remove("flip");
+    if (pop.getBoundingClientRect().right > window.innerWidth - 8) pop.classList.add("flip");
+  }
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".g-info-btn");
+    if (btn) { e.preventDefault(); e.stopPropagation(); openInfo(btn); return; }
+    if (e.target.closest(".g-info-pop")) {
+      // A click inside a label must not tick its checkbox.
+      if (!e.target.closest("a")) e.preventDefault();
+      return;
+    }
+    closeInfo();
+  });
+  document.addEventListener("keydown", function (e) {
+    var btn = e.target.closest ? e.target.closest(".g-info-btn") : null;
+    if (btn && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openInfo(btn); }
+    if (e.key === "Escape") { closeInfo(); hideTip(); }
+  });
+
+  // ---- moving between pages
+  function showPanel(value) {
+    var link = document.querySelector('.navbar [data-bs-toggle="tab"][data-value="' + value + '"], ' +
+                                      '.navbar [data-bs-toggle="pill"][data-value="' + value + '"]');
+    if (link && window.bootstrap) bootstrap.Tab.getOrCreateInstance(link).show();
+    return link;
+  }
+  function goToTerm(id) {
+    var link = showPanel("help");
+    var jump = function () {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+    };
+    setTimeout(jump, link ? 180 : 0);
+  }
+  document.addEventListener("click", function (e) {
+    var gl = e.target.closest('a.g-gl[href^="#gl-"], a[href^="#gl-"]');
+    if (gl) { e.preventDefault(); closeInfo(); goToTerm(gl.getAttribute("href").slice(1)); return; }
+    var nav = e.target.closest("[data-gnafr-nav]");
+    if (nav) { e.preventDefault(); closeInfo(); showPanel(nav.getAttribute("data-gnafr-nav")); window.scrollTo(0, 0); }
+  });
+
+  // ---- copy to clipboard
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-gnafr-copy]");
+    if (!btn) return;
+    var src = document.getElementById(btn.getAttribute("data-gnafr-copy"));
+    if (!src || !navigator.clipboard) return;
+    navigator.clipboard.writeText(src.innerText).then(function () {
+      var old = btn.innerHTML;
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.innerHTML = old; }, 1200);
+    });
+  });
+
+  // ---- single search: Enter searches, examples fill the box, "/" focuses it
+  function runInspect() { var b = document.getElementById("inspect"); if (b && !b.disabled) b.click(); }
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target && (e.target.id === "inspect_address" || e.target.id === "inspect_pid")) {
+      e.preventDefault();
+      if (window.jQuery) jQuery(e.target).trigger("change");
+      setTimeout(runInspect, 60);
+    }
+    var typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+    if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      var box = document.getElementById("inspect_address");
+      if (box) { e.preventDefault(); showPanel("search"); setTimeout(function () { box.focus(); box.select(); }, 150); }
+    }
+  });
+  document.addEventListener("click", function (e) {
+    var ex = e.target.closest("[data-gnafr-example]");
+    if (ex) {
+      e.preventDefault();
+      var box = document.getElementById("inspect_address"), pid = document.getElementById("inspect_pid");
+      if (!box) return;
+      box.value = ex.getAttribute("data-gnafr-example");
+      if (pid) pid.value = "";
+      if (window.jQuery) { jQuery(box).trigger("change"); if (pid) jQuery(pid).trigger("change"); }
+      setTimeout(runInspect, 80);
+      return;
+    }
+    var ins = e.target.closest("[data-gnafr-inspect]");
+    if (ins && window.Shiny) {
+      e.preventDefault();
+      e.stopPropagation();
+      Shiny.setInputValue("inspect_request", {
+        address: ins.getAttribute("data-gnafr-inspect") || "",
+        pid: ins.getAttribute("data-gnafr-inspect-pid") || "",
+        nonce: Date.now()
+      }, { priority: "event" });
+      showPanel("search");
+      window.scrollTo(0, 0);
+    }
+  });
+
+  // ---- busy: a batch is running, so nothing may change the database
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.Shiny) return;
+    Shiny.addCustomMessageHandler("gnafr-busy", function (running) {
+      root.classList.toggle("gnafr-busy", !!running);
+      document.querySelectorAll("[data-gnafr-lock]").forEach(function (el) {
+        var target = el.matches("button, input") ? el : el.querySelector("button, input");
+        if (target) target.disabled = !!running;
+      });
+    });
+    Shiny.addCustomMessageHandler("gnafr-panel", function (value) { showPanel(value); window.scrollTo(0, 0); });
+  });
+})();

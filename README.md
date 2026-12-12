@@ -15,6 +15,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 
 ## What's new
 
+- The geocoder app is rebuilt: every result explains itself, single searches show the working, and batches get a summary, filters and a map. [#20](https://github.com/KyleHaynes/gnafr/issues/20)
 - Each match gets a 0–100 confidence and a suggested action: accept or check. [#13](https://github.com/KyleHaynes/gnafr/issues/13)
 - Addresses missing a street type, suburb or commas match far more often. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
 - Clean addresses are matched straight away, with no guesswork. [#12](https://github.com/KyleHaynes/gnafr/issues/12)
@@ -257,6 +258,34 @@ gnaf_app(db_path = "C:/temp/gnafx23.duckdb")
 # or reuse an existing connection:
 gnaf_app(con = con)
 ```
+
+The app has six pages:
+
+- **Home**: open a database and see what it holds.
+- **Single search**: type one address and see every step: the verdict, how
+  the confidence was worked out point by point, each part of the address
+  beside the match, every candidate, the checks, and a map with each source's
+  point. Example addresses are one click away, and the same search is shown as
+  R code.
+- **Batch**: paste addresses or use a CSV of any size. Large files run in the
+  background with progress and a cancel button. You get a summary (how many to
+  accept, how many to check, why some found nothing), filters, a map, and
+  downloads of every row, the best match only, or only the rows that need a
+  check.
+- **Database**: build the lookup from G-NAF and the Queensland PLI, add your
+  own addresses, remove sources, and rebuild indexes or clear the match cache.
+- **Settings**: every `gnaf_match()` option, with presets, and the same call
+  as R code.
+- **Help**: every label, code and output column explained in plain words.
+
+Every coloured label in the app shows a short meaning on hover and opens its
+full explanation in Help when clicked. Each control has a tooltip, and the
+small "i" icons open longer notes. Tooltips can be turned off from the top bar.
+
+Uploads are limited to 100 MiB by default (`options(shiny.maxRequestSize = ...)`
+in bytes); a file path on the computer running R works for larger files.
+Batches run in a separate R process when the app opened the database itself.
+With a connection you supply, smaller chunks run inside the app instead.
 
 ### Threshold filter (find false positives)
 

@@ -16,6 +16,7 @@ Depends:
     R (>= 4.0)
 Imports:
     bslib,
+    callr,
     cli,
     data.table (>= 1.14.0),
     DBI (>= 1.1.0),
@@ -24,6 +25,7 @@ Imports:
     ggplot2,
     grDevices,
     jsdiffr,
+    later,
     leaflet,
     leaflet.extras,
     ps,
@@ -37,6 +39,7 @@ Imports:
     utils,
     viridisLite
 Suggests:
+    pkgload,
     testthat (>= 3.0.0)
 Remotes:
     KyleHaynes/fast.string,
