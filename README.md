@@ -13,6 +13,16 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 
 Full documentation: <https://kylehaynes.github.io/gnafr>
 
+## What's new
+
+- Each match gets a 0–100 confidence and a suggested action: accept or check. [#13](https://github.com/KyleHaynes/gnafr/issues/13)
+- Addresses missing a street type, suburb or commas match far more often. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
+- Clean addresses are matched straight away, with no guesswork. [#12](https://github.com/KyleHaynes/gnafr/issues/12)
+- G-NAF and the Queensland PLI build one lookup, keeping both map points. [#16](https://github.com/KyleHaynes/gnafr/issues/16)
+- Bulk matching is 2 to 4 times faster. [#28](https://github.com/KyleHaynes/gnafr/issues/28)
+
+Details in [NEWS.md](NEWS.md).
+
 ---
 
 ## Installation

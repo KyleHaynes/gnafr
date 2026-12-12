@@ -2,10 +2,10 @@
 
 ## Match interpretation
 
-- `gnaf_match_diagnostics()` adds opt-in completeness categories, counts of
-  returned candidate PIDs, explicit review reasons and geocode descriptions.
-  It preserves scores and ranking, treats single-candidate uniqueness as unknown,
-  and never automatically accepts a match.
+- `gnaf_match_diagnostics()` explains each match: how complete the address
+  was, how many candidates came back, and why a match may need checking. It
+  never accepts a match for you.
+  ([#27](https://github.com/KyleHaynes/gnafr/issues/27))
 
 ## Matching
 
@@ -14,63 +14,78 @@
   (matched, tied or ambiguous) and a suggested `action` (accept, accept with
   changes, or review). In our tests 98.6% of addresses can now be accepted
   without checking, up from 77%, and there are fewer wrong answers.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
 - Shortened or reworded street names now match, such as "Gly" for Gully,
   "Saint" for St or "Mount" for Mt.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
 - The old scoring is still there for now: use `scoring = "legacy"`.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
 - Addresses that are spelt right, or have just one slip (a wrong or missing
   postcode, suburb or street type), are now matched straight away, without
   guesswork. These show `match_basis = "deterministic"`. If an address could
   be more than one place, it still goes through the normal scoring.
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
 - A result whose candidates all scored too low now says `below_min_score`
   instead of `no_candidate`.
+  ([#9](https://github.com/KyleHaynes/gnafr/issues/9))
 
 ## Addresses with missing parts
 
 - Addresses written without a street type now match far more often, for
   example "52 Home Hill, Ayr" for Home Hill Road, or "8 Park Rise, Bli Bli" for
-  Park Rise Lane.
+  Park Rise Lane. ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - Without a street type or commas, the known suburbs are used to tell where
   the street ends: "122 Mount Cotton Capalaba 4157" and "5 Smith North Lakes"
-  now match.
+  now match. ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - A letter written apart from the house number ("12 A Smith St") is now read
   as 12A when the street confirms it.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - When the suburb is left out and the same address exists in two suburbs with
   that postcode, the result is marked tied for review instead of picking one.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - Initials such as "L.G. Smith" are no longer read as a level, and "XXX"
   placeholders are ignored.
-- `dev/benchmark_edge_cases.R` measures how matching copes with each of
-  these, plus other common slips.
+  ([#22](https://github.com/KyleHaynes/gnafr/issues/22))
+- A new test, `dev/benchmark_edge_cases.R`, measures how matching copes with
+  each of these and other common slips.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 
 ## Address sources
 
-- When G-NAF and the Queensland PLI both have an address, the PLI's point is now kept
-  instead of thrown away. Results show how many sources agree (`n_sources`) and how far
-  apart their points are (`source_distance_m`).
-- You can add other address lists with `gnaf_add_source()`. Only addresses the database
-  doesn't already have are added; the rest are linked.
-- `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in one go.
-  `gnaf_remove_source()` takes a source out again.
+- When G-NAF and the Queensland PLI both have an address, the PLI's point is
+  now kept instead of thrown away. Results show how many sources agree
+  (`n_sources`) and how far apart their points are (`source_distance_m`).
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- You can add other address lists with `gnaf_add_source()`. Only addresses the
+  database doesn't already have are added; the rest are linked.
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in
+  one go. `gnaf_remove_source()` takes a source out again.
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
 
 ## Fixes
 
 - Old cached results are no longer reused after the scoring rules changed.
+  ([#8](https://github.com/KyleHaynes/gnafr/issues/8))
 - Loading the GNAF Core CSV now marks alias addresses as aliases and writes
   street types in full (STREET, not ST), so exact lookups find them.
+  ([#10](https://github.com/KyleHaynes/gnafr/issues/10))
+- Our accuracy test now uses fixed test addresses and no longer counts some
+  right answers as wrong. ([#7](https://github.com/KyleHaynes/gnafr/issues/7))
 
 ## Speed
 
-- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and
-  state searches, streets that cannot reach `min_score` are now ruled out once
-  per input and street, before any address row is joined. This has no effect
-  when `min_score = 0`.
-- Ranked matches fetch address columns by row ID. Exact-label lookup also
-  fetches only the matching rows for batches above 50 distinct labels.
-- The parser does less repeated work, especially on batches that repeat the
-  same address strings.
+- **Bulk matching is about 2 to 4 times faster.** Streets that can't be a good
+  match are ruled out early, before any addresses are compared.
+  ([#28](https://github.com/KyleHaynes/gnafr/issues/28))
+- Matching reads less from the database, and repeated addresses in a batch are
+  only worked out once. ([#28](https://github.com/KyleHaynes/gnafr/issues/28))
 - About a third of typical addresses now skip the slow scoring step, so big
   batches run roughly 10% faster again.
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
 - The new scoring makes big batches about 50% slower than the old scoring.
   `scoring = "legacy"` is the quicker option if you don't need it.
+  ([#15](https://github.com/KyleHaynes/gnafr/issues/15))
 
 # gnafr 0.0.6
 

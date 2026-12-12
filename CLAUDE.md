@@ -32,6 +32,18 @@
 - Every NEWS entry is written in plain, lay language: short, simple, and about
   what changed for the user, not how the code works. No jargon, no internal
   function plumbing. One or two sentences per item.
+- Every NEWS entry ends with a link to its GitHub issue, for example
+  `([#17](https://github.com/KyleHaynes/gnafr/issues/17))`. Use the full URL,
+  because a bare `#17` is not a link in a file. If the change has no issue,
+  create one first.
+
+## README
+
+- Keep a short "What's new" list near the top of `README.md`: one lay
+  sentence per change, then a bare issue link
+  (`[#17](https://github.com/KyleHaynes/gnafr/issues/17)`). Minimalist: only
+  the headline changes, with the detail left to NEWS. Update it whenever NEWS
+  gains a headline change.
 
 ## Versions
 
