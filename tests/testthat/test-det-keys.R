@@ -63,6 +63,30 @@ test_that("an exact input is answered deterministically", {
   expect_identical(out$match_basis, "exact_components")
 })
 
+test_that("keys built in the loading transaction still work after it commits", {
+  # The loaders insert the rows and build the keys in one transaction; row
+  # numbers given to uncommitted rows change at commit.
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  DBI::dbBegin(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(det_rows()))
+  gnafr:::.rebuild_locality_index(con)
+  gnafr:::.rebuild_det_keys(con)
+  DBI::dbCommit(con)
+  out <- det_match(c("12 SMITH ST, KEPERRA QLD 4000", "10 SMITH STREET, GROVELY QLD"), con)
+  expect_identical(out$address_detail_pid, c("P2", "LA1"))
+  expect_identical(out$match_basis, rep("deterministic", 2L))
+})
+
+test_that("out-of-date keys say how to rebuild them", {
+  con <- det_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  DBI::dbExecute(con, "UPDATE gnaf_det_keys_meta SET version = version - 1")
+  expect_message(gnaf_match("12 SMITH ST, KEPERRA QLD 4054", con, cache = FALSE),
+                 "gnaf_rebuild_det_keys")
+})
+
 test_that("one slip on postcode, locality or street type is corrected", {
   con <- det_connection()
   on.exit(gnaf_disconnect(con), add = TRUE)

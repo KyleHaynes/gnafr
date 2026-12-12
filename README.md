@@ -21,6 +21,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 - G-NAF and the Queensland PLI build one lookup, keeping both map points. [#16](https://github.com/KyleHaynes/gnafr/issues/16)
 - Bulk matching is 2 to 4 times faster. [#28](https://github.com/KyleHaynes/gnafr/issues/28)
 - Building a database works on 32 GB computers. [#30](https://github.com/KyleHaynes/gnafr/issues/30)
+- Large batches match about twice as fast again: 700,000 addresses in about 5 minutes. [#32](https://github.com/KyleHaynes/gnafr/issues/32)
 
 Details in [NEWS.md](NEWS.md).
 

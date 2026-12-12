@@ -76,9 +76,19 @@
   now limits its memory use to suit what's free when you connect, and a
   Queensland build needs only about 4 GB.
   ([#30](https://github.com/KyleHaynes/gnafr/issues/30))
+- On a newly built database, the quick route for clean addresses never
+  worked, so matching was slower than it should be. If your database was
+  built before this fix, run `gnaf_rebuild_det_keys(con)` once, or rebuild it.
+  ([#31](https://github.com/KyleHaynes/gnafr/issues/31))
 
 ## Speed
 
+- **Large batches are about twice as fast again.** 100,000 addresses now take
+  about 35 seconds on a Queensland database, so 700,000 take 4 to 5 minutes.
+  Addresses are now stored in postcode order, so a search reads only the part
+  of the database it needs. Rebuild your database to get this; building it is
+  also quicker.
+  ([#32](https://github.com/KyleHaynes/gnafr/issues/32))
 - **Bulk matching is about 2 to 4 times faster.** Streets that can't be a good
   match are ruled out early, before any addresses are compared.
   ([#28](https://github.com/KyleHaynes/gnafr/issues/28))
@@ -87,7 +97,7 @@
 - About a third of typical addresses now skip the slow scoring step, so big
   batches run roughly 10% faster again.
   ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
-- The new scoring makes big batches about 50% slower than the old scoring.
+- The new scoring makes big batches about a third slower than the old scoring.
   `scoring = "legacy"` is the quicker option if you don't need it.
   ([#15](https://github.com/KyleHaynes/gnafr/issues/15))
 

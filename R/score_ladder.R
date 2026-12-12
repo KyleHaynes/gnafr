@@ -293,42 +293,55 @@
   todo <- which(nzchar(i_name) & nzchar(g_name) & i_name != g_name)
   if (!length(todo)) return(list(lad_eq_cost = out, lad_eq_full = whole,
                                  lad_eq_notype = notype))
-  full <- function(name, type, suffix) {
-    paste(name[todo], .score_value(.pair_column(pairs, type))[todo],
-          .score_value(.pair_column(pairs, suffix))[todo])
-  }
-  iw <- .ladder_street_words(i_name[todo])
-  gw <- .ladder_street_words(g_name[todo])
-  ifw <- .ladder_street_words(full(i_name, "in_street_type", "in_street_suffix"))
-  gfw <- .ladder_street_words(full(g_name, "street_type", "street_suffix"))
-  names_cost <- vapply(seq_along(todo), function(k)
-    .ladder_words_cost(iw[[k]], gw[[k]]), numeric(1L))
-  retry <- which(is.na(names_cost))
-  full_cost <- rep(NA_real_, length(todo))
-  full_cost[retry] <- vapply(retry, function(k)
-    .ladder_words_cost(ifw[[k]], gfw[[k]], allow_extra = TRUE), numeric(1L))
-  # Name plus the input's type word against the candidate's name alone, when
-  # the candidate has a type of its own that the input does not show.
+  i_name <- i_name[todo]
+  g_name <- g_name[todo]
   i_type <- .score_value(.pair_column(pairs, "in_street_type"))[todo]
   g_type <- .score_value(.pair_column(pairs, "street_type"))[todo]
-  again <- retry[is.na(full_cost[retry]) & nzchar(i_type[retry]) &
-                   nzchar(g_type[retry]) & i_type[retry] != g_type[retry]]
-  notype_cost <- rep(NA_real_, length(todo))
+  i_suffix <- .score_value(.pair_column(pairs, "in_street_suffix"))[todo]
+  g_suffix <- .score_value(.pair_column(pairs, "street_suffix"))[todo]
+  # One input street meets the same candidate street at many numbers: compare
+  # each distinct pair once (u), then spread the answers back (at).
+  key <- paste(i_name, g_name, i_type, g_type, i_suffix, g_suffix, sep = "\r")
+  u <- which(!duplicated(key))
+  at <- match(key, key[u])
+  costs <- function(a, b, ...) vapply(seq_along(a), function(k)
+    .ladder_words_cost(a[[k]], b[[k]], ...), numeric(1L))
+  gw <- .ladder_street_words(g_name[u])
+  names_cost <- costs(.ladder_street_words(i_name[u]), gw)
+  # Name, type and suffix read together, for pairs the names alone fail.
+  retry <- which(is.na(names_cost))
+  full_cost <- rep(NA_real_, length(u))
+  if (length(retry)) {
+    r <- u[retry]
+    full_cost[retry] <- costs(
+      .ladder_street_words(paste(i_name[r], i_type[r], i_suffix[r])),
+      .ladder_street_words(paste(g_name[r], g_type[r], g_suffix[r])),
+      allow_extra = TRUE)
+  }
+  # Name plus the input's type word against the candidate's name alone, when
+  # the candidate has a type of its own that the input does not show.
+  again <- retry[is.na(full_cost[retry]) & nzchar(i_type[u[retry]]) &
+                   nzchar(g_type[u[retry]]) & i_type[u[retry]] != g_type[u[retry]]]
+  notype_cost <- rep(NA_real_, length(u))
   if (length(again)) {
-    names_again <- i_name[todo][again]
-    inw <- .ladder_street_words(paste(names_again, i_type[again]))
-    notype_cost[again] <- vapply(seq_along(again), function(k)
-      .ladder_words_cost(inw[[k]], gw[[again[k]]]), numeric(1L))
-    # The parser may have respelled the word as the nearest street type (FOUR
-    # as FORD, PAULS as PALMS); compare the word as it was typed, too.
-    if ("input_raw" %in% names(pairs)) {
-      typed <- .ladder_typed_word_after(pairs$input_raw[todo][again], names_again)
-      use <- which(is.na(notype_cost[again]) & !is.na(typed))
-      if (length(use)) {
-        tw <- .ladder_street_words(paste(names_again[use], typed[use]))
-        notype_cost[again[use]] <- vapply(seq_along(use), function(k)
-          .ladder_words_cost(tw[[k]], gw[[again[use[k]]]]), numeric(1L))
-      }
+    a <- u[again]
+    notype_cost[again] <- costs(.ladder_street_words(paste(i_name[a], i_type[a])),
+                                gw[again])
+  }
+  names_cost <- names_cost[at]
+  full_cost <- full_cost[at]
+  notype_cost <- notype_cost[at]
+  # The parser may have respelled the word as the nearest street type (FOUR
+  # as FORD, PAULS as PALMS); compare the word as it was typed, too. This
+  # reads each row's own text, so it runs per row.
+  if (length(again) && "input_raw" %in% names(pairs)) {
+    use <- which(at %in% again & is.na(notype_cost))
+    typed <- .ladder_typed_word_after(pairs$input_raw[todo][use], i_name[use])
+    keep <- !is.na(typed)
+    use <- use[keep]
+    if (length(use)) {
+      notype_cost[use] <- costs(.ladder_street_words(paste(i_name[use], typed[keep])),
+                                gw[at[use]])
     }
   }
   cost <- ifelse(is.na(names_cost), ifelse(is.na(full_cost), notype_cost, full_cost),

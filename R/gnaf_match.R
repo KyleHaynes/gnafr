@@ -453,7 +453,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # every gnaf_match() call. Correctness outranks the speed-up, and the
   # overwhelmingly common case (no custom addresses) is unaffected.
   # ------------------------------------------------------------------
-  index_usable <- user_max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
+  index_usable <- isTRUE(getOption("gnafr.exact_index", TRUE)) &&
+    user_max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
     !(include_custom && .table_has_rows(con, "custom_addresses"))
   index_state <- if (index_usable) .exact_index_state(con) else NULL
   fast <- NULL
@@ -611,10 +612,14 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # folded to their principal, so they apply only when every row is eligible
   # and no custom address could compete.
   # ------------------------------------------------------------------
-  det_usable <- isTRUE(getOption("gnafr.det_keys", TRUE)) &&
+  det_eligible <- isTRUE(getOption("gnafr.det_keys", TRUE)) &&
     user_max_results == 1L && is.null(alias_types) &&
-    !(include_custom && .table_has_rows(con, "custom_addresses")) &&
-    .det_keys_usable(con)
+    !(include_custom && .table_has_rows(con, "custom_addresses"))
+  det_usable <- det_eligible && .det_keys_usable(con)
+  if (verbose && det_eligible && !det_usable && DBI::dbExistsTable(con, "gnaf_det_keys"))
+    cli::cli_alert_warning(paste(
+      "The fast-match keys are out of date, so matching is slower.",
+      "Run {.code gnaf_rebuild_det_keys(con)} once to rebuild them."))
   verbose_stats$det_inputs <- 0L
   if (det_usable) {
     det_timer <- proc.time()[["elapsed"]]
@@ -974,8 +979,9 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
       }
     }
     if (length(retry)) {
-      # The keys already failed these inputs.
-      old_floor <- options(gnafr.ladder_floor = .LADDER$rescue_floor, gnafr.det_keys = FALSE)
+      # The keys and the exact-label index already failed these inputs.
+      old_floor <- options(gnafr.ladder_floor = .LADDER$rescue_floor, gnafr.det_keys = FALSE,
+                           gnafr.exact_index = FALSE)
       again <- tryCatch(gnaf_match(addresses[retry], con, max_results = user_max_results,
         min_score = user_min_score, include_custom = include_custom,
         alias_types = alias_types, locality_fallback = locality_fallback,
@@ -1265,11 +1271,21 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   prune_cte <- ""
   source_tbl <- inputs_tbl
   similarity_expr <- .name_similarity_sql("i.in_street_name", eff_name_expr)
+  t0 <- proc.time()[["elapsed"]]
   if (!is.null(street_block)) {
     pruning <- .street_pruning_sql(inputs_tbl, gnaf_tbl, join_clause, street_block,
                                    has_sti, weights, bound_sql)
-    prune_cte <- pruning$cte
-    source_tbl <- "street_inputs"
+    # The surviving streets are saved first so DuckDB knows how few they are.
+    # Inside one query it guesses billions, then hashes the address table
+    # instead of them: several times slower, and it spills to disk.
+    source_tbl <- "__gnafr_street_inputs__"
+    tryCatch(DBI::dbExecute(con, sprintf(
+      "CREATE OR REPLACE TEMP TABLE %s AS WITH %s SELECT * FROM street_inputs",
+      source_tbl, sub(",\\s*$", "", pruning$cte))),
+      error = function(e) stop(sprintf("%s query failed: %s", label, conditionMessage(e)),
+                               call. = FALSE))
+    on.exit(try(DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", source_tbl)),
+                silent = TRUE), add = TRUE)
     join_clause <- pruning$join
     similarity_expr <- "i.street_similarity"
   }
@@ -1450,7 +1466,6 @@ JOIN candidates o ON o.input_id = r.input_id AND o.g_rowid = r.g_rowid%s
 WHERE r.is_identity" else ""
   )
 
-  t0 <- proc.time()[["elapsed"]]
   dt <- tryCatch(
     setDT(DBI::dbGetQuery(con, sql)),
     error = function(e) {

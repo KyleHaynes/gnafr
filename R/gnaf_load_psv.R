@@ -155,6 +155,10 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
   src <- .psv_stage_files(con, fps, load_aliases)
   on.exit(.psv_drop_staged(con, src), add = TRUE)
 
+  .psv_new_rows_create(con)
+  on.exit(try(DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", .PSV_NEW_ROWS)),
+              silent = TRUE), add = TRUE)
+
   message("Loading standard GNAF addresses ...")
   n1 <- .psv_insert_standard(con, src, state)
   message(sprintf("  Inserted %s address records.", format(n1, big.mark = ",")))
@@ -172,6 +176,8 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
   }
   # Free the staged files before the index builds need the memory.
   .psv_drop_staged(con, src)
+  message("Saving addresses sorted by postcode ...")
+  .psv_write_sorted(con)
 
   if (collapse_same_coordinates) .collapse_gnaf_secondaries(con, state)
 
@@ -436,12 +442,42 @@ gnaf_load_psv <- function(con, gnaf_dir, state = "QLD", overwrite = FALSE,
       alias_principal, principal_pid
 "
 
-# Insert the rows of `select_sql` (columns in .PSV_INSERT_COLS order) into
-# gnaf_addresses, skipping PIDs already there. `select_sql` reads the tables
+# New rows collect here, then go into gnaf_addresses in one sorted insert
+# (.psv_write_sorted).
+.PSV_NEW_ROWS <- "__gnafr_psv_new_rows__"
+
+.psv_new_rows_create <- function(con) {
+  DBI::dbExecute(con, sprintf(
+    "CREATE OR REPLACE TEMP TABLE %s AS SELECT %s FROM gnaf_addresses LIMIT 0",
+    .PSV_NEW_ROWS, .PSV_INSERT_COLS))
+}
+
+# Add the rows of `select_sql` (columns in .PSV_INSERT_COLS order) to the new
+# rows, skipping PIDs already in gnaf_addresses or added earlier, and keeping
+# one row per PID, as ON CONFLICT DO NOTHING did. `select_sql` reads the tables
 # .psv_stage_files() made, not the files themselves.
 .psv_insert_rows <- function(con, select_sql) {
-  DBI::dbExecute(con, sprintf("INSERT INTO gnaf_addresses (%s) %s ON CONFLICT DO NOTHING",
-                              .PSV_INSERT_COLS, select_sql))
+  cols <- trimws(strsplit(.PSV_INSERT_COLS, ",", fixed = TRUE)[[1]])
+  DBI::dbExecute(con, sprintf("
+    INSERT INTO %1$s (%2$s)
+    SELECT DISTINCT ON (b.address_detail_pid) %3$s
+    FROM (%4$s) AS b(%2$s)
+    WHERE NOT EXISTS (SELECT 1 FROM %1$s r WHERE r.address_detail_pid = b.address_detail_pid)
+      AND NOT EXISTS (SELECT 1 FROM gnaf_addresses g
+                      WHERE g.address_detail_pid = b.address_detail_pid)",
+    .PSV_NEW_ROWS, paste(cols, collapse = ", "),
+    paste0("b.", cols, collapse = ", "), select_sql))
+}
+
+# Rows sorted by state, postcode and street sit together on disk, so a search
+# of a few postcodes reads a few blocks instead of the whole table.
+.ADDRESS_SORT_SQL <- "state, postcode, street_name, locality_name, number_first"
+
+.psv_write_sorted <- function(con) {
+  DBI::dbExecute(con, sprintf(
+    "INSERT INTO gnaf_addresses (%1$s) SELECT %1$s FROM %2$s ORDER BY %3$s",
+    .PSV_INSERT_COLS, .PSV_NEW_ROWS, .ADDRESS_SORT_SQL))
+  DBI::dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", .PSV_NEW_ROWS))
 }
 
 # ---------------------------------------------------------------------------

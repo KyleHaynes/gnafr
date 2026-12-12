@@ -20,7 +20,9 @@
 # Kinds, in order of preference (a postcode is corrected before a locality):
 #   1 every field;  2 without postcode;  3 without locality;  4 without street type.
 
-.DET_KEYS_VERSION <- 2L
+# 3: keys name their source row by address ID; row numbers changed when the
+# load that built them committed.
+.DET_KEYS_VERSION <- 3L
 .DET_KINDS <- c(full = 1L, postcode = 2L, locality = 3L, street_type = 4L)
 
 # The normalised comparison fields, as SQL over a candidate row `g` whose
@@ -105,13 +107,13 @@ gnaf_rebuild_det_keys <- function(con) {
   # to their principal; street-only fallback rows carry no number to key.
   DBI::dbExecute(con, sprintf("
     CREATE OR REPLACE TEMP TABLE __gnafr_det_src__ AS
-    SELECT g.rid AS src_rowid,
+    SELECT g.address_detail_pid AS src_pid,
            CASE WHEN g.alias_type IS NOT NULL AND NULLIF(TRIM(g.principal_pid), '') IS NOT NULL
                 THEN g.principal_pid ELSE g.address_detail_pid END AS principal,
            g.alias_type IS NOT NULL AS via_alias,
            %s
     FROM (
-      SELECT a.rowid AS rid, a.address_detail_pid, a.alias_type, a.principal_pid, a.address_label,
+      SELECT a.address_detail_pid, a.alias_type, a.principal_pid, a.address_label,
              a.number_first, a.number_last, a.lot_number, a.flat_number, a.level_number,
              %s AS street_name, %s AS street_type, a.street_suffix,
              a.locality_name, a.postcode
@@ -126,7 +128,7 @@ gnaf_rebuild_det_keys <- function(con) {
   src_fields <- stats::setNames(paste0("s.f_", names(fields)), names(fields))
   DBI::dbExecute(con, "
     CREATE OR REPLACE TABLE gnaf_det_keys (
-      kind UTINYINT, key UBIGINT, principal_pid VARCHAR, src_rowid BIGINT,
+      kind UTINYINT, key UBIGINT, principal_pid VARCHAR, src_pid VARCHAR,
       n_principal INTEGER, via_alias BOOLEAN)")
   # One kind at a time keeps the aggregation's memory to one key set.
   for (kind in .DET_KINDS) {
@@ -134,13 +136,15 @@ gnaf_rebuild_det_keys <- function(con) {
       INSERT INTO gnaf_det_keys
       SELECT %d, key,
              CASE WHEN count(DISTINCT principal) = 1 THEN min(principal) END,
-             -- The row the input describes, preferring the principal's own
-             -- record when it shares the key with its aliases.
-             CASE WHEN count(DISTINCT principal) = 1 THEN
-               COALESCE(min(src_rowid) FILTER (WHERE NOT via_alias), min(src_rowid)) END,
+             -- The row the input describes: NULL for the principal's own
+             -- record (preferred when it shares the key with its aliases),
+             -- otherwise the alias row. Row numbers would be cheaper but are
+             -- not stable: they change when the loading transaction commits.
+             CASE WHEN count(DISTINCT principal) = 1 AND bool_and(via_alias)
+                  THEN min(src_pid) END,
              count(DISTINCT principal),
              bool_and(via_alias)
-      FROM (SELECT hash(%s) AS key, principal, src_rowid, via_alias
+      FROM (SELECT hash(%s) AS key, principal, src_pid, via_alias
             FROM __gnafr_det_src__ s) k
       GROUP BY key
       -- Sorted keys let a small batch skip most of the table.
@@ -227,8 +231,8 @@ gnaf_rebuild_det_keys <- function(con) {
   eff_type <- if (has_sti) "COALESCE(sti.effective_type, a.street_type)" else "a.street_type"
   src_fields <- .det_candidate_fields("g")
 
-  # Source rows are fetched by rowid, which is positional and cheap; a rowid
-  # that no longer points at the keyed row fails the verification below.
+  # Source rows are fetched by address ID; a row that has changed since the
+  # keys were built fails the verification below.
   # Accept only when every allowed correction agrees on one address and none
   # of them is ambiguous (or failed verification); otherwise the full matcher
   # decides. An ambiguous postcode-free key, for instance, means the input's
@@ -238,21 +242,22 @@ gnaf_rebuild_det_keys <- function(con) {
   joined <- setDT(DBI::dbGetQuery(con, sprintf("
     WITH ik AS (%s),
     hit AS MATERIALIZED (
-      SELECT ik.input_id, ik.kind, ik.tag, ik.key_string, d.principal_pid, d.src_rowid,
+      SELECT ik.input_id, ik.kind, ik.tag, ik.key_string, d.principal_pid,
+             COALESCE(d.src_pid, d.principal_pid) AS src_pid,
              d.via_alias, d.n_principal
       FROM ik JOIN gnaf_det_keys d ON d.kind = ik.kind AND d.key = hash(ik.key_string)
     ),
     src AS (
-      SELECT a.rowid AS rid, a.address_label, a.number_first, a.number_last,
+      SELECT a.address_detail_pid, a.address_label, a.number_first, a.number_last,
              a.lot_number, a.flat_number, a.level_number,
              %s AS street_name, %s AS street_type, a.street_suffix,
              a.locality_name, a.postcode
       FROM gnaf_addresses a %s
-      WHERE a.rowid IN (SELECT src_rowid FROM hit WHERE n_principal = 1)
+      WHERE a.address_detail_pid IN (SELECT src_pid FROM hit WHERE n_principal = 1)
     ),
     verified AS (
       SELECT h.*, h.n_principal = 1 AND COALESCE(h.key_string = CASE h.kind %s END, FALSE) AS ok
-      FROM hit h LEFT JOIN src g ON g.rid = h.src_rowid
+      FROM hit h LEFT JOIN src g ON g.address_detail_pid = h.src_pid
     ),
     -- Reading the type word as part of the name uses every word the input
     -- gave; it outranks the ordinary reading that needs the type changed.
@@ -264,7 +269,7 @@ gnaf_rebuild_det_keys <- function(con) {
     ),
     picked AS (
       SELECT input_id, min(kind) FILTER (WHERE ok) AS det_kind,
-             arg_min(src_rowid, kind) FILTER (WHERE ok) AS src_rowid,
+             arg_min(src_pid, kind) FILTER (WHERE ok) AS src_pid,
              count(DISTINCT principal_pid) FILTER (WHERE ok) AS n_targets,
              count(*) FILTER (WHERE NOT ok) AS n_doubtful,
              arg_min(via_alias, kind) FILTER (WHERE ok) AS via_alias,
@@ -272,7 +277,7 @@ gnaf_rebuild_det_keys <- function(con) {
       FROM checked GROUP BY input_id
     )
     SELECT p.input_id, p.det_kind, p.via_alias, p.det_named, %s
-    FROM picked p JOIN gnaf_addresses g ON g.rowid = p.src_rowid
+    FROM picked p JOIN gnaf_addresses g ON g.address_detail_pid = p.src_pid
     WHERE p.n_targets = 1 AND p.n_doubtful = 0",
     input_keys, eff_name, eff_type, sti_join,
     paste(vapply(.DET_KINDS, function(k) sprintf("WHEN %d THEN %s", k,
