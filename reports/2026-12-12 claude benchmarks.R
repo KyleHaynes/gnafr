@@ -134,8 +134,9 @@ big
 # ---- 6b. 50,000 with a typo in the street name: the slow route ---------------
 # The quick route fixes at most one postcode, suburb or street type, never the
 # street name, so most go through full scoring, the worst case for speed.
-# About 18% still take the quick route: their typo lands on the street type,
-# which the quick route can leave out.
+# About 18% still take the quick route: the simulated "street typo" sometimes
+# lands on another word (the suburb, "UNIT", a building name), which the quick
+# route can handle.
 # Most have a second small slip as well (suburb typo, no commas, odd case).
 typo <- sim[perturbations %like% "street_typo"]
 set.seed(20261212)
