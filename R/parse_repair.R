@@ -123,3 +123,42 @@
   }
   invisible(NULL)
 }
+
+# "18 HALL ST SOUTH MOUNT MORGAN 4714": without a comma the parser gives a
+# full compass word to the suburb (it usually is one: NORTH LAKES, SOUTH
+# BRISBANE), here making SOUTH MOUNT MORGAN, and HALL STREET then matches the
+# wrong street. The word moves to the street only when the lookup confirms
+# that reading: the suburb as parsed is not one the postcode has, the rest of
+# it is, and that suburb has the street with that direction (HALL STREET S).
+# A real suburb (12 SMITH ST SOUTH BRISBANE) is left as it is.
+.LOCALITY_DIRECTION_CODES <- c(NORTH = "N", SOUTH = "S", EAST = "E", WEST = "W")
+
+.repair_locality_direction <- function(con, parsed) {
+  first <- sub(" .*$", "", parsed$in_locality)
+  idx <- which(!is.na(parsed$in_street_name) & is.na(parsed$in_street_suffix) &
+    !is.na(parsed$in_locality) & first %in% names(.LOCALITY_DIRECTION_CODES) &
+    grepl(" ", parsed$in_locality))
+  if (!length(idx)) return(invisible(NULL))
+  rows <- data.table(row = idx, locality = parsed$in_locality[idx],
+                     rest = sub("^[A-Z]+ ", "", parsed$in_locality[idx]),
+                     code = unname(.LOCALITY_DIRECTION_CODES[first[idx]]),
+                     street = parsed$in_street_name[idx], type = parsed$in_street_type[idx],
+                     postcode = as.integer(parsed$in_postcode[idx]), state = parsed$in_state[idx])
+  duckdb::duckdb_register(con, "__gnafr_dir_check__", rows, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_dir_check__"), silent = TRUE), add = TRUE)
+  fix <- DBI::dbGetQuery(con, "
+    SELECT DISTINCT c.row FROM __gnafr_dir_check__ c
+    JOIN gnaf_addresses g ON g.locality_name = c.rest AND g.street_name = c.street
+     AND g.street_suffix = c.code
+     AND (c.type IS NULL OR g.street_type = c.type)
+     AND (c.postcode IS NULL OR g.postcode = c.postcode)
+     AND (c.state IS NULL OR g.state = c.state)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM gnaf_locality_index l WHERE l.locality_name = c.locality
+        AND (c.postcode IS NULL OR l.postcode = c.postcode)
+        AND (c.state IS NULL OR l.state = c.state))")$row
+  if (!length(fix)) return(invisible(NULL))
+  set(parsed, fix, "in_street_suffix", sub(" .*$", "", parsed$in_locality[fix]))
+  set(parsed, fix, "in_locality", sub("^[A-Z]+ ", "", parsed$in_locality[fix]))
+  invisible(NULL)
+}

@@ -51,7 +51,7 @@ test_that("only missing addresses are added; the rest are linked with the distan
   expect_identical(stat(s, "Added"), 2)
   expect_identical(stat(s, "Already in the lookup (same label)"), 1)
   expect_identical(
-    stat(s, "Already in the lookup (same label ignoring building name / flat type)"), 1)
+    stat(s, "Already in the lookup (same address written differently)"), 1)
   added <- data.table::setDT(DBI::dbGetQuery(con,
     "SELECT * FROM gnaf_addresses WHERE source = 'council' ORDER BY address_detail_pid"))
   expect_identical(added$address_detail_pid, c("COUNCILC3", "COUNCILC4"))

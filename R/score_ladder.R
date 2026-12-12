@@ -25,7 +25,7 @@
 .LADDER <- list(
   # PRIMARY (a unit was given but only the building's address was found) sits
   # just under the accept_with_changes band: it always wants a look.
-  ceiling = c(SUBADDRESS = 100, ADDRESS = 100, RANGE = 96, PRIMARY = 88,
+  ceiling = c(SUBADDRESS = 100, ADDRESS = 100, RANGE = 94, PRIMARY = 88,
               UNIT_MISMATCH = 84, STREET = 70, LOCALITY = 40),
   # A street whose name is less similar than this is a different street.
   street_match_sim = 0.75,
@@ -36,9 +36,17 @@
   locality_fuzzy_min = 3, locality_fuzzy_max = 15, locality_conflict = 15,
   locality_match_sim = 0.80,
   postcode_omitted = 1, postcode_conflict = 4, postcode_conflict_weak_locality = 8,
-  type_omitted = 1, type_unused = 1, type_conflict = 3,
+  # Checked against Queensland's property index (dev/benchmark_pli.R): a range
+  # (12 for 10-14), another street type (ROAD for STREET), a number read as a
+  # lot, or 12 matched to 12A were each wrong more often than right when
+  # accepted unseen, so each one now wants a look (accept_with_changes).
+  type_omitted = 1, type_unused = 1, type_conflict = 6,
   suffix_omitted = 2, suffix_unused = 3, suffix_conflict = 9,
-  number_suffix_omitted = 2, number_suffix_unused = 6, number_as_lot = 3,
+  number_suffix_omitted = 6, number_suffix_unused = 6, number_as_lot = 6,
+  # A lot with no street number (LOT 3 SMITH ROAD) is not unique: the same lot
+  # number recurs on other plans along a road, and G-NAF may hold only one of
+  # them. It is never accepted unseen, not even on its exact label.
+  lot_only = 6,
   unit_type_differs = 2, unit_omitted = 15, unit_as_level = 5,
   level_omitted = 2, level_unused = 3, level_type_differs = 2, level_conflict = 9,
   # alias: the match needed another name for the locality or street (as QLD's
@@ -88,8 +96,11 @@
   g_end <- sprintf("COALESCE(%s, %s)", col("number_last"), g1)
   i_suffix <- .score_value_sql(col("in_number_suffix"))
   number <- sprintf(paste0(
+    # A lot named without a street number agrees exactly with a lot-only
+    # address; a numbered address that carries the lot is only a reading of it.
     "CASE WHEN %1$s IS NULL AND %5$s != '' THEN ",
-    "CASE WHEN %5$s = %6$s THEN 'exact' ELSE 'conflict' END ",
+    "CASE WHEN %5$s = %6$s THEN CASE WHEN %2$s IS NULL THEN 'exact' ELSE 'equivalent' END ",
+    "ELSE 'conflict' END ",
     "WHEN %1$s IS NULL THEN CASE WHEN %2$s IS NULL THEN 'absent' ELSE 'omitted' END ",
     "WHEN %2$s IS NULL THEN CASE WHEN %6$s != '' AND %6$s = CAST(%1$s AS VARCHAR) || %7$s ",
     "THEN 'equivalent' ELSE 'unused' END ",
@@ -194,6 +205,8 @@
       col("code_number"), .ladder_case(col("code_number_suffix"),
         c(omitted = L$number_suffix_omitted, unused = L$number_suffix_unused))),
     .ladder_case(col("code_number"), c(equivalent = L$number_as_lot)),
+    sprintf("CASE WHEN %s IS NULL AND %s != '' THEN %g ELSE 0 END",
+            col("cand_number_first"), col("id_lot"), L$lot_only),
     .ladder_case(col("code_unit"), c(type_differs = L$unit_type_differs,
       omitted = L$unit_omitted, as_level = L$unit_as_level)),
     .ladder_case(col("code_level"), c(type_differs = L$level_type_differs,
@@ -453,9 +466,13 @@
   m[, .address_key := fifelse(!is.na(alias_type) & alias_type != "street_only" &
                                 !is.na(principal_pid) & nzchar(principal_pid),
                               principal_pid, address_detail_pid)]
-  # Rows sharing one label are one address as far as the input can tell.
+  # Rows sharing one label are one address as far as the input can tell,
+  # except lots without a street number: LOT 3 on two plans along one road is
+  # two properties under one label.
   d <- unique(m, by = c("input_id", ".address_key"))
-  d <- d[is.na(address_label) | !duplicated(d, by = c("input_id", "address_label"))]
+  d[, .label_key := fifelse(is.na(number_first) & !is.na(lot_number) & !is.na(legal_parcel_id),
+                            paste(address_label, legal_parcel_id), address_label)]
+  d <- d[is.na(address_label) | !duplicated(d, by = c("input_id", ".label_key"))]
   d[, .runner_up := shift(confidence, type = "lead"), by = input_id]
   d[, .runner_level := shift(match_level, type = "lead"), by = input_id]
   d[, .runner_basis := shift(.basis_rank, type = "lead"), by = input_id]
@@ -471,7 +488,9 @@
   m[, match_rank := seq_len(.N), by = input_id]
   m <- m[match_rank <= max_results]
   if (!had_distance) m[, number_distance := NULL]
-  m[, action := fifelse(status == "matched" & (.basis_rank == 0L | confidence >= .LADDER$accept),
+  lot_only <- is.na(m$number_first) & !is.na(m$lot_number)
+  m[, action := fifelse(status == "matched" &
+                          ((.basis_rank == 0L & !lot_only) | confidence >= .LADDER$accept),
     "accept", fifelse(status == "matched" & confidence >= .LADDER$accept_with_changes,
       "accept_with_changes", "review"))]
   m[, match_codes := .ladder_code_string(m)]

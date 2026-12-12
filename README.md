@@ -22,6 +22,8 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 - Bulk matching is 2 to 4 times faster. [#28](https://github.com/KyleHaynes/gnafr/issues/28)
 - Building a database works on 32 GB computers. [#30](https://github.com/KyleHaynes/gnafr/issues/30)
 - Large batches match about twice as fast again: 700,000 addresses in about 5 minutes. [#32](https://github.com/KyleHaynes/gnafr/issues/32)
+- Near matches that are often wrong, and lots without a house number, now ask for a check. [#35](https://github.com/KyleHaynes/gnafr/issues/35)
+- Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
 
 Details in [NEWS.md](NEWS.md).
 

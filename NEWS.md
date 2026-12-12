@@ -29,6 +29,22 @@
   instead of `no_candidate`.
   ([#9](https://github.com/KyleHaynes/gnafr/issues/9))
 
+## Checked against Queensland's own address list
+
+- Matching was checked against Queensland's property index (the PLI), written
+  several ways. Near matches that turned out wrong more often than right are now
+  offered for a check instead of accepted: a number inside a range (12 for
+  10-14), another street type (Road for Street), a lot read as a house number,
+  and 12 for 12A. ([#36](https://github.com/KyleHaynes/gnafr/issues/36))
+- An address with a lot but no house number ("Lot 3 Ridge Road") is never
+  accepted without a check, because the same lot number often appears on more
+  than one plan along a road. ([#35](https://github.com/KyleHaynes/gnafr/issues/35))
+- A quick match that fixes the suburb or street type is now only taken when
+  the address as written is really nearby; otherwise it is scored and offered
+  for a check. ([#34](https://github.com/KyleHaynes/gnafr/issues/34))
+- `dev/benchmark_pli.R` runs this check on your own copy of the PLI.
+  ([#36](https://github.com/KyleHaynes/gnafr/issues/36))
+
 ## Addresses with missing parts
 
 - Addresses written without a street type now match far more often, for
@@ -42,6 +58,9 @@
   ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - When the suburb is left out and the same address exists in two suburbs with
   that postcode, the result is marked tied for review instead of picking one.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- A street direction written before the suburb ("18 Hall St South Mount
+  Morgan") is now read as part of the street when no such suburb exists.
   ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
 - Initials such as "L.G. Smith" are no longer read as a level, and "XXX"
   placeholders are ignored.
@@ -62,6 +81,11 @@
 - `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in
   one go. `gnaf_remove_source()` takes a source out again.
   ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- Loading the PLI now recognises more addresses G-NAF already has, even when
+  written differently (a unit code or word, Saint or St, Mount or Mt, a guessed
+  postcode), so far fewer are added twice. It no longer links a PLI address to
+  the wrong G-NAF address, and it reports labels that G-NAF holds twice.
+  ([#33](https://github.com/KyleHaynes/gnafr/issues/33))
 
 ## Fixes
 

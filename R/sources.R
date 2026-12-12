@@ -363,19 +363,51 @@ gnaf_add_source <- function(con, addresses, source, pid_prefix = toupper(source)
   invisible(NULL)
 }
 
-# A label with its leading flat word made generic (UNIT), so a unit that one
-# source calls a SHOP and the other a UNIT still compares equal.
-.source_core_sql <- function(label, flat_type, flat_number) {
-  sprintf(paste0("CASE WHEN %2$s IS NOT NULL AND %3$s IS NOT NULL AND ",
-                 "starts_with(%1$s, %2$s || ' ') THEN 'UNIT ' || substr(%1$s, ",
-                 "length(%2$s) + 2) ELSE %1$s END"), label, flat_type, flat_number)
+# A label (already an .exact_key_sql() key) compared loosely: the building
+# name set aside, the leading flat word made generic (UNIT), and the spellings
+# that differ between sources folded together (SAINT/ST, MOUNT/MT, a hyphen or
+# apostrophe in a name, MC CUTCHEON/MCCUTCHEON). Two sources often call one
+# unit a SHOP and a UNIT, or write ST KILDA for SAINT KILDA.
+#
+# `flat_type` is a code (G-NAF stores TNHS, DUPL, SE ...) while the label
+# prints its word (TOWNHOUSE, DUPLEX, SUITE), so the word is looked up; a
+# database built by an older loader may print the code, so that is tried too.
+.source_core_sql <- function(key, flat_type, building_name = "NULL") {
+  word <- .flat_type_case_sql(flat_type)
+  bkey <- .exact_key_sql(building_name)
+  nob <- sprintf("CASE WHEN %2$s IS NOT NULL AND starts_with(%1$s, %3$s || ' ')
+                       THEN substr(%1$s, length(%3$s) + 2) ELSE %1$s END",
+                 key, building_name, bkey)
+  generic <- sprintf("CASE WHEN %2$s IS NULL THEN %1$s
+         WHEN starts_with(%1$s, (%3$s) || ' ') THEN 'UNIT ' || substr(%1$s, length(%3$s) + 2)
+         WHEN starts_with(%1$s, upper(%2$s) || ' ') THEN 'UNIT ' || substr(%1$s, length(%2$s) + 2)
+         ELSE %1$s END", paste0("(", nob, ")"), flat_type, word)
+  .source_spelling_sql(generic)
 }
 
-# Label every staged address and sort it into: a reason it cannot be used,
-# in the lookup already (same label, or the same once building name and flat
-# type are set aside), loaded from this source before, a duplicate label
-# within the source, or new. Writes __gnafr_src_new__ (with `status`) and the
-# lookup keys __gnafr_src_gk__ / __gnafr_src_prev__ used for linking.
+.source_spelling_sql <- function(x) {
+  x <- sprintf("regexp_replace(%s, '''', '', 'g')", x)
+  x <- sprintf("regexp_replace(%s, '([A-Z])-([A-Z])', '\\1 \\2', 'g')", x)
+  x <- sprintf("regexp_replace(%s, '\\bSAINT\\b', 'ST', 'g')", x)
+  x <- sprintf("regexp_replace(%s, '\\bMOUNT\\b', 'MT', 'g')", x)
+  sprintf("regexp_replace(%s, '\\bMC ([A-Z])', 'MC\\1', 'g')", x)
+}
+
+# The source's postcode was worked out, not supplied: the address may still be
+# the lookup's under another postcode of the locality, if the points agree.
+.SOURCE_NO_POSTCODE_M <- 1000
+
+# Label every staged address and sort it into: a reason it cannot be used, in
+# the lookup already (same label; or the same written differently, naming one
+# address), in the lookup but as several addresses (not linked), loaded from
+# this source before, a duplicate within the source, or new. Writes
+# __gnafr_src_new__ (with `status`, and the lookup address it links to), and
+# the lookup keys __gnafr_src_gk__ / __gnafr_src_prev__.
+#
+# A lot without a street number names a parcel, and the same lot number turns
+# up on several plans along one road (LOT 3 on RP1 and on RP2). Such an
+# address is the lookup's only when the two agree on the lot/plan, or one of
+# them does not give it; otherwise it is a different address.
 .source_classify <- function(con, source, pid_prefix, overwrite) {
   label <- .psv_label_sql(
     NULL, street_name = "d.STREET_NAME", street_type = "d.STREET_TYPE_CODE",
@@ -392,59 +424,110 @@ gnaf_add_source <- function(con, addresses, source, pid_prefix = toupper(source)
           WHEN d.POSTCODE IS NULL THEN 'no_postcode' END) AS why,
         %s AS address_label
       FROM __gnafr_src_d__ d
-    )
-    SELECT lab.* EXCLUDE (reason, why), why AS reason,
-      CASE WHEN why IS NULL THEN %s END AS lookup_key,
-      CASE WHEN why IS NULL THEN %s END AS core_key
-    FROM lab",
+    ),
+    keyed AS (SELECT *, %s AS k0 FROM lab)
+    SELECT keyed.* EXCLUDE (reason, why, k0), why AS reason,
+      CASE WHEN why IS NULL THEN k0 END AS lookup_key,
+      CASE WHEN why IS NULL THEN %s END AS core_key,
+      NUMBER_FIRST IS NULL AND LOT_NUMBER IS NOT NULL AS lot_only
+    FROM keyed",
     label, key("address_label"),
-    key(.source_core_sql("address_label", "FLAT_TYPE_CODE", "FLAT_NUMBER"))))
+    .source_core_sql("k0", "FLAT_TYPE_CODE", "BUILDING_NAME")))
   on.exit(try(DBI::dbExecute(con, "DROP TABLE IF EXISTS __gnafr_src_lab__"), silent = TRUE),
           add = TRUE)
 
-  # The lookup's labels, exactly and with building name and flat type set aside.
+  # The lookup's labels, exactly and written loosely.
   lookup_keys <- function(where) sprintf("
     WITH g AS (
-      SELECT address_detail_pid, address_label AS lbl, building_name, flat_type,
-             flat_number, longitude, latitude,
+      SELECT address_detail_pid, %s AS k, flat_type, building_name, postcode,
+             longitude, latitude, legal_parcel_id,
+             number_first IS NULL AND lot_number IS NOT NULL AS lot_only,
              alias_type IS NULL OR alias_type = 'street_only' AS principal,
              CASE WHEN alias_type IS NOT NULL AND alias_type <> 'street_only'
                   THEN NULLIF(principal_pid, '') END AS principal_pid
       FROM gnaf_addresses
       WHERE %s AND address_label IS NOT NULL
         AND state IN (SELECT DISTINCT STATE FROM __gnafr_src_d__)
-    ),
-    b AS (
-      SELECT *, CASE WHEN building_name IS NOT NULL AND
-                          starts_with(lbl, building_name || ' ')
-                     THEN substr(lbl, length(building_name) + 2) ELSE lbl END AS l1
-      FROM g
     )
-    SELECT address_detail_pid, %s AS k, %s AS core, longitude, latitude, principal,
-           principal_pid
-    FROM b", where, key("lbl"), key(.source_core_sql("l1", "flat_type", "flat_number")))
+    SELECT *, regexp_replace(core, ' [0-9]{4}$', '') AS core_np FROM (
+      SELECT address_detail_pid, k, %s AS core, postcode, longitude, latitude,
+             legal_parcel_id, lot_only, principal, principal_pid
+      FROM g)", key("address_label"), where,
+    .source_core_sql("k", "flat_type", "building_name"))
   DBI::dbExecute(con, paste("CREATE OR REPLACE TEMP TABLE __gnafr_src_gk__ AS",
     lookup_keys(sprintf("coalesce(source, '') <> %s", src))))
   DBI::dbExecute(con, paste("CREATE OR REPLACE TEMP TABLE __gnafr_src_prev__ AS",
     lookup_keys(if (isTRUE(overwrite)) "FALSE" else sprintf("source = %s", src))))
 
+  # Every lookup address each source address could be, by tier: 1 the same
+  # label, 2 the same written loosely, 3 that without the postcode when the
+  # source's postcode was worked out (and the points are close). The best tier
+  # decides; it must name one address (aliases fold to their principal).
+  parcel_ok <- "NOT (s.lot_only AND g.lot_only AND s.legal_parcel_id IS NOT NULL AND
+                     g.legal_parcel_id IS NOT NULL AND s.legal_parcel_id <> g.legal_parcel_id)"
+  DBI::dbExecute(con, sprintf("
+    CREATE OR REPLACE TEMP TABLE __gnafr_src_hit__ AS
+    WITH s AS (
+      SELECT source_pid, lookup_key, core_key, lot_only, legal_parcel_id, lat, lon,
+             coalesce(postcode_method, 'supplied') <> 'supplied' AS pc_worked_out,
+             regexp_replace(core_key, ' [0-9]{4}$', '') AS core_np
+      FROM __gnafr_src_lab__ WHERE reason IS NULL
+    ),
+    hits AS (
+      SELECT s.source_pid, 1 AS tier, g.* FROM s JOIN __gnafr_src_gk__ g
+        ON g.k = s.lookup_key WHERE %1$s
+      UNION ALL
+      SELECT s.source_pid, 2, g.* FROM s JOIN __gnafr_src_gk__ g
+        ON g.core = s.core_key WHERE %1$s
+      UNION ALL
+      SELECT s.source_pid, 3, g.* FROM s JOIN __gnafr_src_gk__ g
+        ON g.core_np = s.core_np
+      WHERE s.pc_worked_out AND %1$s AND g.longitude IS NOT NULL AND s.lon IS NOT NULL
+        AND %2$s <= %3$g
+    ),
+    -- A principal row with the label is the address; an alias row (another
+    -- name for some address) only counts when no principal has the label.
+    -- G-NAF holds 2 HERALD CLOSE both as an address and as a street alias of
+    -- 2 HERALD STREET, and the address itself is the one meant.
+    best AS (
+      SELECT source_pid, arg_min([tier, CAST(NOT principal AS INTEGER)],
+                                 [tier, CAST(NOT principal AS INTEGER)]) AS b
+      FROM hits GROUP BY 1
+    )
+    SELECT h.source_pid, h.tier,
+           count(DISTINCT coalesce(h.principal_pid, h.address_detail_pid)) AS n_targets,
+           arg_min(coalesce(h.principal_pid, h.address_detail_pid), h.address_detail_pid) AS pid,
+           arg_min(h.longitude, h.address_detail_pid) AS glon,
+           arg_min(h.latitude, h.address_detail_pid) AS glat
+    FROM hits h JOIN best b ON b.source_pid = h.source_pid AND b.b[1] = h.tier
+     AND b.b[2] = CAST(NOT h.principal AS INTEGER)
+    GROUP BY h.source_pid, h.tier",
+    gsub("\n\\s*", " ", parcel_ok),
+    .source_metres_sql("s.lon", "s.lat", "g.longitude", "g.latitude"),
+    .SOURCE_NO_POSTCODE_M))
+  on.exit(try(DBI::dbExecute(con, "DROP TABLE IF EXISTS __gnafr_src_hit__"), silent = TRUE),
+          add = TRUE)
+
   DBI::dbExecute(con, sprintf("
     CREATE OR REPLACE TEMP TABLE __gnafr_src_new__ AS
     WITH s AS (
-      SELECT l.*,
+      SELECT l.*, h.tier, h.n_targets, h.pid AS link_pid, h.glon, h.glat,
         CASE WHEN l.reason IS NOT NULL THEN l.reason
-             WHEN l.lookup_key IN (SELECT k FROM __gnafr_src_gk__) THEN 'in_lookup'
-             WHEN l.core_key IN (SELECT core FROM __gnafr_src_gk__) THEN 'in_lookup_relaxed'
+             WHEN h.tier IS NOT NULL AND h.n_targets > 1 THEN 'in_lookup_ambiguous'
+             WHEN h.tier = 1 THEN 'in_lookup'
+             WHEN h.tier IS NOT NULL THEN 'in_lookup_relaxed'
              WHEN l.core_key IN (SELECT core FROM __gnafr_src_prev__)
                OR (%s || l.source_pid) IN
                   (SELECT address_detail_pid FROM __gnafr_src_prev__)
                THEN 'already_loaded'
         END AS st0
-      FROM __gnafr_src_lab__ l
+      FROM __gnafr_src_lab__ l LEFT JOIN __gnafr_src_hit__ h USING (source_pid)
     ),
     cand AS (
+      -- Lots on different plans are different addresses, even with one label.
       SELECT source_pid, row_number() OVER (
-               PARTITION BY core_key ORDER BY source_pid) AS rn
+               PARTITION BY core_key, CASE WHEN lot_only THEN legal_parcel_id END
+               ORDER BY source_pid) AS rn
       FROM s WHERE st0 IS NULL
     )
     SELECT s.* EXCLUDE (st0),
@@ -461,7 +544,9 @@ gnaf_add_source <- function(con, addresses, source, pid_prefix = toupper(source)
   list(unparseable_unit = get("unparseable_unit"), unparseable_level = get("unparseable_level"),
        no_street = get("no_street"), no_number_or_lot = get("no_number_or_lot"),
        no_postcode = get("no_postcode"), in_lookup = get("in_lookup"),
-       in_lookup_relaxed = get("in_lookup_relaxed"), already_loaded = get("already_loaded"),
+       in_lookup_relaxed = get("in_lookup_relaxed"),
+       in_lookup_ambiguous = get("in_lookup_ambiguous"),
+       already_loaded = get("already_loaded"),
        duplicate_label = get("duplicate_label"), added = get("added"),
        postcode_methods = methods)
 }
@@ -564,37 +649,39 @@ gnaf_add_source <- function(con, addresses, source, pid_prefix = toupper(source)
 .source_write_links <- function(con, source, pid_prefix) {
   src <- .sql_string(source)
   DBI::dbExecute(con, sprintf("DELETE FROM address_source_links WHERE source = %s", src))
-  target <- function(table, on, kind) sprintf("
-    SELECT n.source_pid, '%3$s' AS link_kind,
+  # Already loaded from this source before: its own row.
+  prev <- sprintf("
+    SELECT n.source_pid, 'added' AS link_kind,
            arg_min(coalesce(g.principal_pid, g.address_detail_pid),
                    [CAST(NOT g.principal AS INTEGER)::VARCHAR, g.address_detail_pid]) AS pid,
            arg_min(g.longitude, [CAST(NOT g.principal AS INTEGER)::VARCHAR, g.address_detail_pid]) AS glon,
            arg_min(g.latitude, [CAST(NOT g.principal AS INTEGER)::VARCHAR, g.address_detail_pid]) AS glat
-    FROM __gnafr_src_new__ n JOIN %1$s g ON %2$s
-    WHERE n.status = '%4$s'
-    GROUP BY n.source_pid", table, on, kind,
-    switch(kind, exact = "in_lookup", relaxed = "in_lookup_relaxed", "already_loaded"))
+    FROM __gnafr_src_new__ n JOIN __gnafr_src_prev__ g
+      ON g.core = n.core_key OR g.address_detail_pid = %s || n.source_pid
+    WHERE n.status = 'already_loaded'
+    GROUP BY n.source_pid", .sql_string(pid_prefix))
+  # In the lookup: the one address .source_classify() settled on.
+  found <- "
+    SELECT source_pid,
+           CASE status WHEN 'in_lookup' THEN 'exact' ELSE 'relaxed' END AS link_kind,
+           link_pid AS pid, glon, glat
+    FROM __gnafr_src_new__ WHERE status IN ('in_lookup', 'in_lookup_relaxed')"
   DBI::dbExecute(con, sprintf("
     INSERT INTO address_source_links
     WITH t AS (
       %1$s
       UNION ALL %2$s
-      UNION ALL %3$s
       UNION ALL
-      SELECT source_pid, 'added', %4$s || source_pid, NULL, NULL
+      SELECT source_pid, 'added', %3$s || source_pid, NULL, NULL
       FROM __gnafr_src_new__ WHERE status = 'added'
     )
-    SELECT t.pid, %5$s, t.source_pid, t.link_kind, x.lon2020, x.lat2020,
-           CASE WHEN t.link_kind = 'added' THEN 0 ELSE %6$s END,
+    SELECT t.pid, %4$s, t.source_pid, t.link_kind, x.lon2020, x.lat2020,
+           CASE WHEN t.link_kind = 'added' THEN 0 ELSE %5$s END,
            n.legal_parcel_id, n.geocode_type, now()
     FROM t
     JOIN __gnafr_src_new__ n USING (source_pid)
     LEFT JOIN __gnafr_src_xy__ x USING (source_pid)",
-    target("__gnafr_src_gk__", "g.k = n.lookup_key", "exact"),
-    target("__gnafr_src_gk__", "g.core = n.core_key", "relaxed"),
-    target("__gnafr_src_prev__",
-           sprintf("g.core = n.core_key OR g.address_detail_pid = %s || n.source_pid",
-                   .sql_string(pid_prefix)), "added"),
+    found, prev,
     .sql_string(pid_prefix), src,
     .source_metres_sql("x.lon2020", "x.lat2020", "t.glon", "t.glat")))
   invisible(NULL)
@@ -654,16 +741,17 @@ gnaf_add_source <- function(con, addresses, source, pid_prefix = toupper(source)
               "Unusable: level number not understood", "Unusable: no street name",
               "Unusable: no street number or lot", "Unusable: no postcode",
               "Usable addresses", sprintf("Already in %s (same label)", lookup),
-              sprintf("Already in %s (same label ignoring building name / flat type)", lookup),
+              sprintf("Already in %s (same address written differently)", lookup),
+              sprintf("In %s as more than one address (not linked)", lookup),
               sprintf("Already loaded from %s", label),
               sprintf("Duplicate label within %s", label), "Added"),
     n = as.numeric(c(n_read, stages$unparseable_unit, stages$unparseable_level,
                      stages$no_street, stages$no_number_or_lot, stages$no_postcode, usable,
-                     stages$in_lookup, stages$in_lookup_relaxed, stages$already_loaded,
-                     stages$duplicate_label, stages$added)),
+                     stages$in_lookup, stages$in_lookup_relaxed, stages$in_lookup_ambiguous,
+                     stages$already_loaded, stages$duplicate_label, stages$added)),
     pct_of = c("records supplied", rep("records supplied", 6L),
-               rep("usable addresses", 5L)))
-  base <- c(rep(n_read, 7L), rep(usable, 5L))
+               rep("usable addresses", 6L)))
+  base <- c(rep(n_read, 7L), rep(usable, 6L))
   out[, pct := round(100 * n / pmax(base, 1), 2)]
   setcolorder(out, c("stage", "n", "pct", "pct_of"))
   out[]

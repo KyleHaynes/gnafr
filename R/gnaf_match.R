@@ -525,6 +525,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     .recover_untyped_locality(con, parsed)
   }
   .repair_spaced_number_suffix(con, parsed)
+  .repair_locality_direction(con, parsed)
 
   if (length(rest_idx) > 0L)
     .cli_match_step(verbose, "Standardising parsed input addresses.")

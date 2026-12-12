@@ -40,26 +40,26 @@ gnaf_build_db(con, "C:/temp/G-NAF/G-NAF MAY 2026/Standard", states = "QLD",
 ```
 
 It takes about a minute for the whole of Queensland (most of it unzipping and reading the file) and prints a summary of what
-it found. On a Queensland G-NAF database and the 26 September 2026 extract it looked
-like this:
+it found. On a Queensland G-NAF database (November 2026) and the 8 December 2026
+extract it looked like this:
 
 ```
 PLI load summary
-  PLI records read                                          2,842,481  100.00% of records read
-  Records considered (status filters)                       2,841,920   99.98% of records read
-  Unique addresses                                          2,839,988   99.93% of records considered
-  Unusable: unit number not understood                             57    0.00% of unique addresses
-  Unusable: no street number or lot                               818    0.03% of unique addresses
-  Unusable: no postcode found in G-NAF                            135    0.00% of unique addresses
-  Usable addresses                                          2,838,978   99.96% of unique addresses
-  Already in G-NAF (same label)                             2,440,501   85.96% of usable addresses
-  Already in G-NAF (same label ignoring building name / flat type)
-                                                              272,342    9.59% of usable addresses
+  PLI records read                                          2,854,553  100.00% of records read
+  Records considered (status filters)                       2,853,783   99.97% of records read
+  Unique addresses                                          2,850,627   99.89% of records considered
+  Unusable: unit number not understood                             60    0.00% of unique addresses
+  Unusable: no street number or lot                               816    0.03% of unique addresses
+  Unusable: no postcode found in G-NAF                             32    0.00% of unique addresses
+  Usable addresses                                          2,849,719   99.97% of unique addresses
+  Already in G-NAF (same label)                             2,537,316   89.04% of usable addresses
+  Already in G-NAF (same address written differently)         286,420   10.05% of usable addresses
+  In G-NAF as more than one address (not linked)                3,200    0.11% of usable addresses
   Already loaded from a previous PLI file                           0    0.00% of usable addresses
-  Duplicate label within the PLI                                2,096    0.07% of usable addresses
-  Added                                                       124,039    4.37% of usable addresses
+  Duplicate label within the PLI                                  176    0.01% of usable addresses
+  Added                                                        22,607    0.79% of usable addresses
 
-Coordinates: for 20,000 addresses in both, the PLI point was 1.52 m from G-NAF's as
+Coordinates: for 2,537,316 addresses in both, the PLI point was 1.52 m from G-NAF's as
 supplied and 0.00 m after conversion to GDA2020.
 ```
 
@@ -76,7 +76,7 @@ attr(pli, "coordinate_check")
 attr(pli, "distances")
 ```
 
-Most of the PLI is already in G-NAF (about 95% here), so expect the added addresses to
+Most of the PLI is already in G-NAF (about 99% here), so expect the added addresses to
 be a small share: mostly units in strata buildings and retirement villages, lots in new
 subdivisions, and rural lot-only addresses.
 
@@ -115,16 +115,34 @@ one address here and keeps its property-centroid (`PC`) geocode.
 
 An address counts as already in G-NAF when its label matches one of G-NAF's principal or
 alias labels, comparing with case, commas, full stops and spacing ignored. Two sources
-often describe one address slightly differently, so the load also treats a label as
-already present when it matches once the **building name** is set aside, or when it matches
-with the **flat type** made generic (the PLI says `UNIT` where G-NAF says `SHOP`, `SHED` or
-`SUITE`). The summary reports the two separately, so you can see how much the relaxed test
-contributes. A label occurring twice within the PLI is added once, and an address from an
+often write one address slightly differently, so the load also treats an address as
+already present when it matches once these differences are set aside:
+
+- the **building name**, when only one of the two gives it;
+- the **flat type**: the PLI says `UNIT` where G-NAF says `SHOP` or `SUITE`, and G-NAF
+  stores codes (`TNHS`, `DUPL`) where its labels print words (`TOWNHOUSE`, `DUPLEX`);
+- **spelling**: `SAINT`/`ST`, `MOUNT`/`MT`, apostrophes, `MC DONALD`/`MCDONALD`, and
+  spaces around a hyphen (`CHINCHILLA - WONDAI`);
+- a number written as a range of itself (`12-12` is `12`);
+- the **postcode**, which the PLI does not give and the load must guess, when the
+  two points are within 1 km.
+
+The summary reports exact and relaxed links separately, so you can see how much the
+relaxed tests contribute.
+
+A link is made only when the label points to one G-NAF address. A label that G-NAF holds
+for two addresses is not linked to either ("In G-NAF as more than one address"), and the
+PLI address is not added either. A G-NAF street alias that reads like another address
+gives way to that address's own label.
+
+A lot with no street number (`LOT 3 RIDGE ROAD`) is only the same address when the lot
+and plan agree too: the same lot number recurs on other plans along a road. In the
+December 2026 extract, 7.8% of lot-only labels have more than one plan. A label occurring
+twice within the PLI is added once (lot-only labels once per plan), and an address from an
 earlier PLI load counts as already loaded.
 
 A few added addresses will still have a G-NAF look-alike written differently, such as
 `UNIT 139 176 TORRENS ROAD` against `UNIT 139 176-208 TORRENS ROAD` or `17A` against `17`.
-They are a small share (2-3% of those added) and sit at the same point.
 
 ### Addresses in both are linked, not dropped
 

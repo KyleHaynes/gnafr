@@ -165,6 +165,54 @@ gnaf_rebuild_det_keys <- function(con) {
   invisible(DBI::dbGetQuery(con, "SELECT count(*) AS n FROM gnaf_det_keys")$n)
 }
 
+# How far (metres) a locality correction may move an address from the input
+# locality's own stretch of the street. See .det_correction_guard().
+.DET_LOCALITY_REACH_M <- 1000
+
+# A correction is only safe when the input could not be right as written. An
+# input that names a real street in its locality may be an address G-NAF does
+# not have yet, and a key that "corrects" it finds another address. Checked
+# against Queensland's own address list (dev/benchmark_pli.R):
+#   * locality: the same number on the same road in a neighbouring suburb is
+#     usually the same property when the two suburbs meet there (one source
+#     draws the boundary differently), and usually another property when it is
+#     kilometres away. A locality is corrected only when the input locality
+#     holds the input street and the address lies within
+#     .DET_LOCALITY_REACH_M of it; that kept 875 right and 46 wrong of
+#     1,365 right and 408 wrong corrections.
+#   * street type: a type the input gave is changed only when the input's
+#     street, with that type, is in the locality. A street that is not (82
+#     GIBBINGS AVENUE in a new estate that has GIBBINGS COURT) is usually a
+#     new street: 69 right and 116 wrong were refused, 126 right and 6 wrong
+#     kept. A missing type is filled in as before.
+# Inputs refused here go on to the scorer, which reports what it had to change.
+.det_correction_guard <- function(con, joined) {
+  loc <- joined$det_kind == .DET_KINDS[["locality"]]
+  typ <- joined$det_kind == .DET_KINDS[["street_type"]] & !is.na(joined$in_street_type) &
+    !(joined$det_named %in% TRUE)
+  check <- which(loc | typ)
+  if (length(check) == 0L) return(joined)
+  q <- joined[check, .(row = check, in_locality, in_street_name, in_street_type,
+                       lon = longitude, lat = latitude)]
+  duckdb::duckdb_register(con, "__gnafr_det_guard__", q, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_det_guard__"), silent = TRUE), add = TRUE)
+  near <- setDT(DBI::dbGetQuery(con, sprintf("
+    SELECT q.row, min(%s) AS near_m
+    FROM __gnafr_det_guard__ q
+    JOIN gnaf_addresses a ON a.locality_name = upper(q.in_locality)
+     AND a.street_name = upper(q.in_street_name)
+     AND (q.in_street_type IS NULL OR a.street_type = upper(q.in_street_type))
+    GROUP BY q.row", .source_metres_sql("q.lon", "q.lat", "a.longitude", "a.latitude"))))
+  q <- near[q, on = "row"]
+  has_street <- q$row %in% near$row
+  ok <- fifelse(q$row %in% which(loc),
+                has_street & !is.na(q$near_m) & q$near_m <= .DET_LOCALITY_REACH_M,
+                has_street)
+  drop <- q$row[!ok]
+  if (length(drop)) joined <- joined[-drop]
+  joined
+}
+
 # TRUE when the keys exist, are this version, and were built for the rows
 # gnaf_addresses holds now. A stale table could name the wrong address.
 .det_keys_usable <- function(con) {
@@ -287,6 +335,8 @@ gnaf_rebuild_det_keys <- function(con) {
   joined <- parsed[joined, on = "input_id", nomatch = 0L]
   # A state may be added, never changed.
   joined <- joined[is.na(in_state) | toupper(in_state) == toupper(state)]
+  if (nrow(joined) == 0L) return(NULL)
+  joined <- .det_correction_guard(con, joined)
   if (nrow(joined) == 0L) return(NULL)
 
   if (anyNA(joined$street_type) && has_sti) {

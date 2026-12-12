@@ -289,8 +289,13 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
       FROM kept
     )
     SELECT * EXCLUDE (rn),
-           CASE WHEN number_first IS NOT NULL THEN number_last_raw END AS number_last,
-           CASE WHEN number_first IS NOT NULL AND number_last_raw IS NOT NULL
+           -- A range from a number to itself (12-12) is just that number.
+           CASE WHEN number_first IS NOT NULL AND NOT (number_last_raw = number_first AND
+                     coalesce(number_last_suffix_raw, '') = coalesce(number_first_suffix, ''))
+                THEN number_last_raw END AS number_last,
+           CASE WHEN number_first IS NOT NULL AND number_last_raw IS NOT NULL AND
+                     NOT (number_last_raw = number_first AND
+                          coalesce(number_last_suffix_raw, '') = coalesce(number_first_suffix, ''))
                 THEN number_last_suffix_raw END AS number_last_suffix,
            regexp_extract(unit_number, '^([A-Z]*)([0-9]+)([A-Z]*)$', 1) AS flat_prefix,
            regexp_extract(unit_number, '^([A-Z]*)([0-9]+)([A-Z]*)$', 2) AS flat_digits,
@@ -382,18 +387,19 @@ gnaf_load_pli <- function(con, path, overwrite = FALSE,
               "Unique addresses", "Unusable: unit number not understood",
               "Unusable: no street number or lot", "Unusable: no postcode found in G-NAF",
               "Usable addresses", "Already in G-NAF (same label)",
-              "Already in G-NAF (same label ignoring building name / flat type)",
+              "Already in G-NAF (same address written differently)",
+              "In G-NAF as more than one address (not linked)",
               "Already loaded from a previous PLI file",
               "Duplicate label within the PLI", "Added"),
     n = as.numeric(c(n_read, counts$considered_rows, n_addr, stages$unparseable_unit,
                      stages$no_number_or_lot, stages$no_postcode, usable, stages$in_lookup,
-                     stages$in_lookup_relaxed, stages$already_loaded,
-                     stages$duplicate_label, stages$added)),
+                     stages$in_lookup_relaxed, stages$in_lookup_ambiguous,
+                     stages$already_loaded, stages$duplicate_label, stages$added)),
     pct_of = c("records read", "records read", "records considered", "unique addresses",
                "unique addresses", "unique addresses", "unique addresses",
-               rep("usable addresses", 5L)))
+               rep("usable addresses", 6L)))
   base <- c(n_read, n_read, counts$considered_rows, n_addr, n_addr, n_addr, n_addr,
-            rep(usable, 5L))
+            rep(usable, 6L))
   out[, pct := round(100 * n / base, 2)]
   data.table::setcolorder(out, c("stage", "n", "pct", "pct_of"))
   out[]

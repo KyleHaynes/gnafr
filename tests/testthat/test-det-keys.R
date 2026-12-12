@@ -97,7 +97,10 @@ test_that("one slip on postcode, locality or street type is corrected", {
     "12 SMITH, KEPERRA QLD 4054"           # missing street type
   ), con)
   expect_identical(out$address_detail_pid, rep("P2", 4L))
-  expect_identical(out$match_basis[1:3], rep("deterministic", 3L))
+  expect_identical(out$match_basis[1:2], rep("deterministic", 2L))
+  # MITCHELTON has no SMITH STREET: whether the locality is wrong or the
+  # address is missing from G-NAF is a judgement, so the scorer makes it.
+  expect_identical(out$match_basis[3], "weighted")
 })
 
 test_that("a unit type may change only when the unit number is unique at the site", {
@@ -152,4 +155,80 @@ test_that("stale or absent keys are not used", {
   expect_false(gnafr:::.det_keys_usable(con))
   out <- det_match("12 SMITH STREET, KEPERRA QLD 4000", con)
   expect_false(identical(out$match_basis, "deterministic"))
+})
+
+# ---- Corrections that could name another address --------------------------
+#
+# An input that names a real street in its own locality may be an address
+# G-NAF does not have yet (a new house, a new estate). Correcting its locality
+# or street type then answers it with a different property. These cases come
+# from matching Queensland's own address list (the PLI) against G-NAF; see
+# dev/benchmark_pli.R.
+
+guard_rows <- function() {
+  # Two suburbs meeting on BORDER ROAD; LONG ROAD runs through both but the
+  # two 46s are 10 km apart; a new estate in NEWTOWN has GIBBINGS COURT only;
+  # OLDTOWN has HERALD STREET.
+  pt <- function(km_east) 153 + km_east / 98.5
+  data.table(
+    address_detail_pid = c("B1", "B2", "L46", "L10", "G74", "H5", "H9"),
+    address_label = c("100 BORDER ROAD, EASTVILLE QLD 4300",
+                      "98 BORDER ROAD, WESTVILLE QLD 4300",
+                      "46 LONG ROAD, EASTVILLE QLD 4300",
+                      "10 LONG ROAD, WESTVILLE QLD 4300",
+                      "74 GIBBINGS COURT, NEWTOWN QLD 4300",
+                      "5 HERALD CLOSE, OLDTOWN QLD 4300",
+                      "9 HERALD STREET, OLDTOWN QLD 4300"),
+    number_first = c(100L, 98L, 46L, 10L, 74L, 5L, 9L),
+    street_name = c("BORDER", "BORDER", "LONG", "LONG", "GIBBINGS", "HERALD", "HERALD"),
+    street_type = c("ROAD", "ROAD", "ROAD", "ROAD", "COURT", "CLOSE", "STREET"),
+    locality_name = c("EASTVILLE", "WESTVILLE", "EASTVILLE", "WESTVILLE", "NEWTOWN",
+                      "OLDTOWN", "OLDTOWN"),
+    state = "QLD", postcode = 4300L,
+    longitude = c(pt(0.2), pt(0), pt(10), pt(0), pt(20), pt(30), pt(30)),
+    latitude = -27.5, source = "gnaf")
+}
+
+guard_connection <- function() {
+  con <- gnaf_connect(":memory:")
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(guard_rows()))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_det_keys(con)
+  con
+}
+
+test_that("a locality is corrected across a boundary the address sits on", {
+  con <- guard_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # WESTVILLE has BORDER ROAD, 200 m from EASTVILLE's 100 BORDER ROAD.
+  out <- det_match("100 BORDER ROAD, WESTVILLE QLD 4300", con)
+  expect_identical(out$address_detail_pid, "B1")
+  expect_identical(out$match_basis, "deterministic")
+})
+
+test_that("a locality is not corrected to the same number kilometres away", {
+  con <- guard_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # WESTVILLE has LONG ROAD, but EASTVILLE's 46 LONG ROAD is 10 km from it:
+  # 46 LONG ROAD, WESTVILLE is most likely a house G-NAF does not have.
+  out <- det_match("46 LONG ROAD, WESTVILLE QLD 4300", con)
+  expect_false(identical(out$match_basis, "deterministic"))
+  expect_false(identical(out$action, "accept"))
+})
+
+test_that("a given street type is changed only when that street exists", {
+  con <- guard_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # NEWTOWN has no GIBBINGS AVENUE: a new street, not a slip for the court.
+  out <- det_match("74 GIBBINGS AVENUE, NEWTOWN QLD 4300", con)
+  expect_false(identical(out$match_basis, "deterministic"))
+  # OLDTOWN has HERALD STREET, and 5 is only on HERALD CLOSE: a slip.
+  out <- det_match("5 HERALD STREET, OLDTOWN QLD 4300", con)
+  expect_identical(out$address_detail_pid, "H5")
+  expect_identical(out$match_basis, "deterministic")
+  # A missing type is still filled in.
+  out <- det_match("74 GIBBINGS, NEWTOWN QLD 4300", con)
+  expect_identical(out$address_detail_pid, "G74")
+  expect_true(out$match_basis %in% c("exact_components", "deterministic"))
 })
