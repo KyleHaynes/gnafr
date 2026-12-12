@@ -142,7 +142,7 @@ run_pli_benchmark <- function(db, pli_db, pli_txt, n_linked = 20000L, seed = 1L,
                 label = top$address_label, basis = top$match_basis,
                 level = top$match_level, confidence = top$confidence,
                 match_status = top$status, action = top$action,
-                codes = top$match_codes, parcel = top$legal_parcel_id,
+                codes = top$match_codes, reason = top$action_reason, parcel = top$legal_parcel_id,
                 dist_m = sqrt(((top$longitude - pli_lon) * 111320 *
                                  cos(pli_lat * pi / 180))^2 +
                                 ((top$latitude - pli_lat) * 110574)^2))]

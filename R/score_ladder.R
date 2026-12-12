@@ -55,6 +55,8 @@
   cap_weak_region = 69, cap_state_conflict = 75,
   # Status: a runner-up this close is a tie or an ambiguity.
   ambiguous_gap = 3,
+  # Two records of one address further apart than this (metres) are two places.
+  same_place_m = 100,
   # Action bands.
   accept = 95, accept_with_changes = 90,
   # The SQL search keeps this many candidates per input for re-ranking, above
@@ -440,7 +442,7 @@
   if (nrow(m) == 0L) {
     # The same columns whether or not anything matched.
     for (col in c(names(.LADDER_CODE_FIELDS), "match_level", "status", "action",
-                  "match_codes"))
+                  "match_codes", "action_reason"))
       if (!col %in% names(out)) set(out, j = col, value = NA_character_)
     if (!"confidence" %in% names(out)) set(out, j = "confidence", value = NA_integer_)
     return(out)
@@ -466,20 +468,25 @@
   m[, .address_key := fifelse(!is.na(alias_type) & alias_type != "street_only" &
                                 !is.na(principal_pid) & nzchar(principal_pid),
                               principal_pid, address_detail_pid)]
-  # Rows sharing one label are one address as far as the input can tell,
-  # except lots without a street number: LOT 3 on two plans along one road is
-  # two properties under one label.
+  # Another record of the top address (its label, or its numbers on the same
+  # street written another way, at the same place) is not a competitor. The
+  # same label or street address somewhere else is: G-NAF holds such pairs
+  # (52 HINRICHSON ROAD, CLIFTON twice, 2 km apart; ST ANDREWS and SAINT
+  # ANDREWS STREET, JIMBOOMBA, 300 m apart), and the input cannot tell which.
   d <- unique(m, by = c("input_id", ".address_key"))
-  d[, .label_key := fifelse(is.na(number_first) & !is.na(lot_number) & !is.na(legal_parcel_id),
-                            paste(address_label, legal_parcel_id), address_label)]
-  d <- d[is.na(address_label) | !duplicated(d, by = c("input_id", ".label_key"))]
+  twins <- .ladder_twins(d)
+  d[, .twin := twins$twin]
+  d <- d[!twins$same]
   d[, .runner_up := shift(confidence, type = "lead"), by = input_id]
   d[, .runner_level := shift(match_level, type = "lead"), by = input_id]
   d[, .runner_basis := shift(.basis_rank, type = "lead"), by = input_id]
+  d[, .runner_twin := shift(.twin, type = "lead", fill = FALSE), by = input_id]
   top <- d[!duplicated(input_id)]
   # An identity match (the address itself, or its deterministic key) is not put
-  # in doubt by a runner-up that is only a fuzzy candidate.
-  top[, status := fifelse(is.na(.runner_up) | (.basis_rank == 0L & .runner_basis == 1L),
+  # in doubt by a runner-up that is only a fuzzy candidate, unless that is the
+  # same address recorded somewhere else.
+  top[, status := fifelse(is.na(.runner_up) |
+                            (.basis_rank == 0L & .runner_basis == 1L & !.runner_twin),
                           "matched",
     fifelse(.runner_up == confidence & .runner_level == match_level, "tied",
       fifelse(confidence - .runner_up < .LADDER$ambiguous_gap, "ambiguous", "matched")))]
@@ -493,6 +500,8 @@
                           ((.basis_rank == 0L & !lot_only) | confidence >= .LADDER$accept),
     "accept", fifelse(status == "matched" & confidence >= .LADDER$accept_with_changes,
       "accept_with_changes", "review"))]
+  # Check the answer against the text as written (R/match_safety.R).
+  m <- .apply_accept_safety(m, con)
   m[, match_codes := .ladder_code_string(m)]
   m[, c(".level_rank", ".basis_rank", ".address_key") := NULL]
 

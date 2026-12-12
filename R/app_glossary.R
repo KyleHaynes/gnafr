@@ -31,12 +31,12 @@
   action = list(
     accept = list(label = "Accept", tone = "good",
       short = "Safe to use as it is: confidence 95 or more, and no other address came close.",
-      long = c("gnafr found this address without changing or guessing anything important, and no other address scored within 3 points.",
+      long = c("gnafr found this address without changing or guessing anything important, and no other address scored within 3 points. Before accepting, it also checks the answer against what you wrote: every number you wrote is in the address, nothing you supplied was changed, and the address is not recorded twice in different places.",
                "In checks against Queensland's own address list, accepted matches were almost always right. You can use these without looking at them.")),
     accept_with_changes = list(label = "Accept with changes", tone = "info",
       short = "Probably right, but something small was changed or assumed (confidence 90 to 94). Worth a quick look when a wrong address would matter.",
       long = c("The match is very likely the address you meant, but gnafr had to change or assume something small to get there. Typical reasons are a different street type (Road for Street), a house number inside a range (12 for 10-14), 12 for 12A, a fixed suburb or postcode, or a lot with no house number.",
-               "The match codes say exactly what was changed. Check these when being wrong would matter.")),
+               "A match that would otherwise be accepted lands here when one of the checks before accepting fails; the action_reason column says which. The match codes say exactly what was changed. Check these when being wrong would matter.")),
     review = list(label = "Review", tone = "warn",
       short = "Needs a person to check it: confidence under 90, or another address scored the same or nearly the same.",
       long = c("Common reasons: you gave a unit but only the building was found; the house number is not in G-NAF so only the street was found; the suburb and postcode both disagree; or two addresses fit equally well.",
@@ -209,6 +209,7 @@
   match_level = "How far down the address the match reaches: unit, street address, number range, building only, different unit, street only or suburb only.",
   status = "Whether the best candidate is clearly ahead (matched), tied with another, or only just ahead (ambiguous).",
   action = "What to do with the match: accept, accept with changes (a quick look), or review (a person should check).",
+  action_reason = "Why a match that would otherwise be accepted was held back, in plain words: a number you wrote that is not in the address, a postcode or suburb that was changed, a street type that was never written, or the same address recorded again somewhere else. Empty when nothing was held back.",
   match_codes = "One code for each part of the address, such as NR:Y;SN:1;LN:N. The letters say whether each part matched exactly, was close, was left out or conflicts.",
   total_score = "The older weighted score (0 to 100), the sum of the six score_ columns. Used to find candidates, and to rank them under legacy scoring.",
   score_postcode = "Weighted points for the postcode (out of 12 by default).",
@@ -512,6 +513,9 @@
   action <- .app_val(row, "action")
   status <- .app_val(row, "status")
   if (!is.na(action)) add(shiny::tags$b(paste0(.app_term("action", action)$label, ": ")), .app_term("action", action)$short)
+  reason <- .app_val(row, "action_reason")
+  if (!is.na(reason)) add(shiny::tags$b("Held back: "), reason, " ",
+                          .app_repo_link("reports/FAST_LOOKUP_SAFETY.md", "Why"), ".")
   if (!is.na(level)) add(shiny::tags$b("Level: "), .app_term("match_level", level)$short)
   if (!is.na(basis)) add(shiny::tags$b("Found by: "), .app_term("match_basis", basis)$short)
   if (!is.na(status) && status != "matched")

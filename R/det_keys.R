@@ -162,6 +162,8 @@ gnaf_rebuild_det_keys <- function(con) {
            %d AS version, (SELECT library_version FROM pragma_version()) AS engine,
            now() AS built_at", .DET_KEYS_VERSION))
   DBI::dbExecute(con, "ANALYZE gnaf_det_keys")
+  # Addresses recorded twice in different places (R/match_safety.R).
+  .rebuild_address_twins(con)
   invisible(DBI::dbGetQuery(con, "SELECT count(*) AS n FROM gnaf_det_keys")$n)
 }
 

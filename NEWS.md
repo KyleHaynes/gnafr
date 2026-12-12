@@ -41,6 +41,15 @@
 
 ## Matching
 
+- Before a match is accepted unseen, gnafr now checks it against what you
+  wrote: no number left out, nothing you gave changed, and no real street
+  "corrected" into another. An address G-NAF holds twice in different places
+  always goes to review. A new `action_reason` column says why a match was
+  held back. See [how this keeps wrong matches out](reports/FAST_LOOKUP_SAFETY.md).
+  ([#39](https://github.com/KyleHaynes/gnafr/issues/39))
+- `gnaf_check_lookups()` checks a database's fast lookups: that they are up
+  to date, that each one leads to a single address, and that made-up addresses
+  are never accepted. ([#39](https://github.com/KyleHaynes/gnafr/issues/39))
 - **New scoring.** Each match now has a `confidence` from 0 to 100, a
   `match_level` saying how far down the address it matched, a `status`
   (matched, tied or ambiguous) and a suggested `action` (accept, accept with

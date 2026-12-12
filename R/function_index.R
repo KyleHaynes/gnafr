@@ -21,7 +21,8 @@
         gnaf_rebuild_locality_index    = "rebuild locality search index",
         gnaf_rebuild_street_type_index = "rebuild street-type index",
         gnaf_rebuild_exact_index       = "rebuild exact-label index",
-        gnaf_rebuild_det_keys          = "rebuild deterministic match keys"
+        gnaf_rebuild_det_keys          = "rebuild deterministic match keys",
+        gnaf_check_lookups             = "check the fast lookups for wrong answers"
     ),
     "Address sources" = list(
         gnaf_load_pli      = "add Queensland PLI addresses",

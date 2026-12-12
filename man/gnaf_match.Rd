@@ -188,6 +188,21 @@ A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
       when another address scored the same or within 3 points.}
     \item{\code{action}}{\code{accept}, \code{accept_with_changes} or
       \code{review}.}
+    \item{\code{action_reason}}{Why a match that would otherwise be
+      accepted is held back to \code{accept_with_changes}, in plain words;
+      \code{NA} otherwise. Before accepting, the answer is compared with the
+      text as written: every number written must be part of the address
+      and the address may not have a house, unit or level number the input
+      lacks; a postcode, suburb, street type, direction or state that was
+      supplied may not have been changed, or a suburb or street name only
+      loosely matched; the street type must have been written, not
+      read from another word; and a one-letter fix may not
+      turn a real street or suburb name into another. A match whose
+      address G-NAF also records more than 100 m away goes to
+      \code{review} instead, with the reason saying where.
+      \code{options(gnafr.accept_checks = FALSE)}
+      turns the checks off. See \code{\link{gnaf_check_lookups}} to check a
+      database's lookup tables.}
     \item{\code{match_codes}}{One code per component, e.g.
       \code{NR:Y;SN:E;LN:1;PC:N}: \code{Y} exact, \code{E} the same word
       written differently, \code{1} one typing slip, \code{F} fuzzy,

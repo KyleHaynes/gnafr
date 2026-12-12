@@ -58,7 +58,7 @@
 .GNAFR_INTERNAL_TABLES <- c(
   "gnaf_locality_index", "gnaf_street_type_index",
   "gnaf_exact_index", "gnaf_exact_index_meta",
-  "gnaf_det_keys", "gnaf_det_keys_meta",
+  "gnaf_det_keys", "gnaf_det_keys_meta", "gnaf_address_twins", "gnaf_address_twins_meta",
   "gnaf_match_cache", "gnaf_geographies",
   "address_sources", "address_source_links"
 )
