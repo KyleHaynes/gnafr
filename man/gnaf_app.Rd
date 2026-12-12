@@ -47,10 +47,22 @@ rather not write R:
   clear the match cache.
 * **Settings**: every [gnaf_match()] option, explained, with presets and the
   equivalent R call.
+* **R script**: everything done in the app (searches, batches, downloads
+  and database changes) written as R code that does the same thing. Steps
+  can be removed or given notes, and the script copied or downloaded and
+  re-run with [source()].
 * **Help**: what every label, code and column means. Every coloured label
   in the app links to its entry, and every control and column heading
   explains itself on hover. Hover tips can be switched off in the header,
   which also has a light/dark switch; both choices are remembered.
+
+The gear in the header opens **Options**: table spacing and text size, the
+Batch columns and their order, default rows per page and sort, map
+background and point limits, background batches, and what the R script
+records. Options and match settings can be saved as your defaults, in
+`tools::R_user_dir("gnafr", "config")` (or the file named by
+`options(gnafr.app_options_file = ...)`), and are put back each time the
+app starts.
 }
 \examples{
 \dontrun{

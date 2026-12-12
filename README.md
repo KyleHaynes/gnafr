@@ -15,6 +15,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 
 ## What's new
 
+- The geocoder app writes everything you do as an R script you can run again, and has an Options panel you can save. [#37](https://github.com/KyleHaynes/gnafr/issues/37)
 - The geocoder app is rebuilt: every result explains itself, single searches show the working, and batches get a summary, filters and a map. [#20](https://github.com/KyleHaynes/gnafr/issues/20)
 - Each match gets a 0–100 confidence and a suggested action: accept or check. [#13](https://github.com/KyleHaynes/gnafr/issues/13)
 - Addresses missing a street type, suburb or commas match far more often. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
@@ -259,7 +260,7 @@ gnaf_app(db_path = "C:/temp/gnafx23.duckdb")
 gnaf_app(con = con)
 ```
 
-The app has six pages:
+The app has seven pages:
 
 - **Home**: open a database and see what it holds.
 - **Single search**: type one address and see every step: the verdict, how
@@ -276,7 +277,16 @@ The app has six pages:
   own addresses, remove sources, and rebuild indexes or clear the match cache.
 - **Settings**: every `gnaf_match()` option, with presets, and the same call
   as R code.
+- **R script**: everything you do in the app, written as R code. Each search,
+  batch, download and database change is a step; remove steps or add notes,
+  then download the script and run it with `source()` to repeat the session.
 - **Help**: every label, code and output column explained in plain words.
+
+The gear in the top bar opens **Options**, grouped into sections: table
+spacing and text size, which Batch columns show and in what order, default
+rows per page and order, the map background, how batches run, and what the R
+script records. **Save as my defaults** keeps your options and match settings
+for next time.
 
 Every coloured label in the app shows a short meaning on hover and opens its
 full explanation in Help when clicked. Each control has a tooltip, and the

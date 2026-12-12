@@ -95,6 +95,15 @@
   remove = list(tip = "Remove the chosen source. You will be asked to confirm."),
   confirm_remove = list(tip = "Permanently remove this source's addresses and links."),
   cancel_remove = list(tip = "Keep the source."),
+  download_view = list(tip = "Download every row the table's filters, search and order give, across all pages, not only this page. Also added to the R script."),
+  options_save = list(tip = "Save these options and every match setting as your defaults. They come back each time the app starts."),
+  options_load = list(tip = "Put back the options and match settings you saved last."),
+  options_reset = list(tip = "Put every option and match setting back to the standard ones. Your saved defaults are kept."),
+  script_note = list(tip = "A note to yourself or a colleague. It goes into the script as a comment."),
+  script_add_note = list(tip = "Add the note as the next step."),
+  script_pause = list(tip = "Stop or restart adding steps. Pausing keeps the steps already recorded."),
+  script_clear = list(tip = "Remove every step and start the script again. Nothing in the app is undone."),
+  download_script = list(tip = "Save the script as a .R file you can run, change or share."),
   rebuild_exact = list(tip = "Rebuild the exact-label shortcut. Do this after changing gnaf_addresses yourself."),
   rebuild_det = list(tip = "Rebuild the one-slip keys. Do this after changing gnaf_addresses yourself."),
   rebuild_locality = list(tip = "Rebuild the suburb index used when a postcode is wrong."),
@@ -281,41 +290,57 @@
   shiny::updateSelectizeInput(session, "alias_types", selected = character())
 }
 
-# R code for a gnaf_match() call with these options, writing out only what
-# differs from the function's defaults.
-.app_r_code <- function(opts, addresses = NULL, pid = NULL, db_path = NULL, max_results = NULL) {
-  if (!is.null(max_results)) opts$max_results <- max_results
+# R code for one value, as it would be typed.
+.app_r_value <- function(x) {
+  if (is.null(x)) return("NULL")
+  if (!length(x)) return(paste0(class(x)[1L], "()"))
+  if (is.list(x)) return(paste0("list(", paste(sprintf("%s = %s", names(x), vapply(x, .app_r_value, "")), collapse = ", "), ")"))
+  if (length(x) > 1L) return(paste0("c(", paste(vapply(x, .app_r_value, ""), collapse = ", "), ")"))
+  if (is.na(x)) return(if (is.character(x)) "NA_character_" else "NA")
+  if (is.character(x)) return(encodeString(x, quote = "\""))
+  if (is.logical(x)) return(if (x) "TRUE" else "FALSE")
+  if (is.numeric(x) && x == round(x)) return(paste0(format(x, scientific = FALSE), if (is.integer(x)) "L" else ""))
+  format(x)
+}
+
+# The gnaf_match() arguments, as "name = value", that differ from its
+# defaults. verbose is left out: it only changes what the console shows.
+.app_match_args <- function(opts) {
   defaults <- formals(gnaf_match)
-  value <- function(x) {
-    if (is.null(x)) return("NULL")
-    if (!length(x)) return(paste0(class(x)[1L], "()"))
-    if (is.list(x)) return(paste0("list(", paste(sprintf("%s = %s", names(x), vapply(x, value, "")), collapse = ", "), ")"))
-    if (length(x) > 1L) return(paste0("c(", paste(vapply(x, value, ""), collapse = ", "), ")"))
-    if (is.na(x)) return("NA")
-    if (is.character(x)) return(encodeString(x, quote = "\""))
-    if (is.logical(x)) return(if (x) "TRUE" else "FALSE")
-    if (is.numeric(x) && x == round(x)) return(paste0(format(x, scientific = FALSE), if (is.integer(x)) "L" else ""))
-    format(x)
-  }
   is_default <- function(name, x) {
-    d <- defaults[[name]]
     if (name == "verbose") return(TRUE)
     if (name == "scoring") return(identical(x, "ladder"))
     if (name == "weights") return(isTRUE(all.equal(unlist(x)[names(.default_match_weights())],
                                                    unlist(.default_match_weights()))))
-    d <- tryCatch(eval(d), error = function(e) NULL)
+    d <- tryCatch(eval(defaults[[name]]), error = function(e) NULL)
     if (is.numeric(d) && is.numeric(x)) return(isTRUE(all.equal(as.numeric(d), as.numeric(x))))
+    if (is.null(d) && !length(x)) return(TRUE)
     identical(d, x)
   }
+  keep <- names(opts)[!vapply(names(opts), function(n) is_default(n, opts[[n]]), logical(1))]
+  vapply(keep, function(n) paste(n, "=", .app_r_value(opts[[n]])), "", USE.NAMES = FALSE)
+}
+
+# A function call, on one line when it fits and one argument a line otherwise.
+.app_r_call <- function(fun, args, assign = NULL, width = 78L) {
+  lhs <- if (is.null(assign)) "" else paste(assign, "<- ")
+  one <- paste0(lhs, fun, "(", paste(args, collapse = ", "), ")")
+  if (nchar(one) <= width && !any(grepl("\n", args, fixed = TRUE))) return(one)
+  paste0(lhs, fun, "(\n  ", paste(gsub("\n", "\n  ", args, fixed = TRUE), collapse = ",\n  "), "\n)")
+}
+
+# R code for a gnaf_match() call with these options, writing out only what
+# differs from the function's defaults.
+.app_r_code <- function(opts, addresses = NULL, pid = NULL, db_path = NULL, max_results = NULL) {
+  if (!is.null(max_results)) opts$max_results <- max_results
   args <- character()
-  if (length(addresses)) args <- c(args, if (length(addresses) == 1L) value(addresses)
-                                         else paste0("c(\n    ", paste(vapply(addresses, value, ""), collapse = ",\n    "), "\n  )"))
+  if (length(addresses)) args <- c(args, .app_r_value(addresses))
   args <- c(args, "con")
-  if (length(pid) && any(nzchar(pid))) args <- c(args, paste("address_detail_pid =", value(pid)))
-  for (name in names(opts)) if (!is_default(name, opts[[name]])) args <- c(args, paste(name, "=", value(opts[[name]])))
+  if (length(pid) && any(nzchar(pid))) args <- c(args, paste("address_detail_pid =", .app_r_value(pid)))
+  args <- c(args, .app_match_args(opts))
   paste0("library(gnafr)\n",
-         "con <- gnaf_connect(", value(db_path %||% "path/to/lookup.duckdb"), ")\n",
-         "result <- gnaf_match(", paste(args, collapse = ", "), ")\n",
+         "con <- gnaf_connect(", .app_r_value(db_path %||% "path/to/lookup.duckdb"), ")\n",
+         .app_r_call("gnaf_match", args, "result"), "\n",
          "gnaf_match_diagnostics(result)   # checks and warnings\n",
          "gnaf_join_sources(result, con)   # every source's point")
 }

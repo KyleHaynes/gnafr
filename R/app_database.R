@@ -105,7 +105,8 @@
               "The exact-label shortcut and the one-slip keys. Without them matching still works, more slowly."))
 }
 
-.app_database_server <- function(input, output, session, current_con, connection_info, busy) {
+.app_database_server <- function(input, output, session, current_con, connection_info, busy,
+                                 record = function(...) NULL) {
   refreshed <- shiny::reactiveVal(0L)
   counts <- shiny::reactive({
     refreshed()
@@ -154,59 +155,90 @@
   })
   shiny::observe(shiny::updateSelectInput(session, "remove_source", choices = catalogue()$source))
 
-  run <- function(action, done = "Database updated.") {
+  # `code` is the R that does the same thing: a string, or a function of the
+  # connection returning one (called before the change, so it sees the inputs).
+  run <- function(action, done = "Database updated.", title = NULL, code = NULL, why = NULL) {
     shiny::req(is.null(busy()), current_con())
     if (isTRUE(connection_info()$read_only)) {
       shiny::showNotification("The database is open read-only. Reopen it without Read-only to change it.", type = "warning")
       return()
     }
     shiny::withProgress(message = "Working...", value = 0.3, tryCatch({
+      script <- if (is.function(code)) code() else code
       action(current_con())
       info <- connection_info()
       info$status <- gnaf_status(current_con())
       connection_info(info)
       # A linked source can change without changing the base row counts.
       refreshed(refreshed() + 1L)
+      if (!is.null(title) && !is.null(script)) record(title, "Database", script, why = why)
       shiny::showNotification(done, type = "message")
     }, error = function(e) shiny::showNotification(conditionMessage(e), type = "error", duration = NULL)))
   }
+  build_states <- function() if ("ALL" %in% input$build_states) "ALL" else input$build_states
   shiny::observeEvent(input$build, run(function(con) {
     if (!length(input$build_states)) stop("Choose at least one state.")
     if (!nzchar(trimws(input$gnaf_dir %||% ""))) stop("Enter the G-NAF Standard folder.")
-    states <- if ("ALL" %in% input$build_states) "ALL" else input$build_states
     pli <- trimws(input$pli_path %||% "")
-    gnaf_build_db(con, trimws(input$gnaf_dir), states, sources = if (nzchar(pli)) list(pli = pli))
-  }, "The lookup is built."))
+    gnaf_build_db(con, trimws(input$gnaf_dir), build_states(), sources = if (nzchar(pli)) list(pli = pli))
+  }, "The lookup is built.", "Build the lookup", function() {
+    pli <- trimws(input$pli_path %||% "")
+    .app_r_call("gnaf_build_db", c("con", .app_r_value(trimws(input$gnaf_dir %||% "")), .app_r_value(build_states()),
+                                   if (nzchar(pli)) sprintf("sources = list(pli = %s)", .app_r_value(pli))))
+  }, "Loads G-NAF's Standard files for these states and builds the indexes. Takes a few minutes for one state."))
   shiny::observeEvent(input$load_pli, run(function(con) {
     if (!nzchar(trimws(input$pli_path %||% ""))) stop("Enter the PLI file.")
     gnaf_load_pli(con, trimws(input$pli_path))
-  }, "The PLI is loaded."))
-  shiny::observeEvent(input$add_rows, run(function(con) {
+  }, "The PLI is loaded.", "Add Queensland's PLI",
+  function() sprintf("gnaf_load_pli(con, %s)", .app_r_value(trimws(input$pli_path %||% "")))))
+  add_rows <- function() {
     named <- identical(input$add_kind, "source")
     if (identical(input$add_mode, "csv")) {
       if (is.null(input$add_file)) stop("Choose a CSV to add.")
-      rows <- data.table::fread(file = input$add_file$datapath, colClasses = "character")
-    } else {
-      fields <- c("number_first", "street_name", "street_type", "locality_name", "state", "postcode")
-      if (named) fields <- c(fields, "source_pid")
-      required <- if (named) setdiff(fields, c("postcode", "street_type")) else fields
-      fields <- c(fields, "longitude", "latitude")
-      vals <- lapply(stats::setNames(fields, fields), function(id) trimws(input[[id]] %||% ""))
-      if (any(!nzchar(unlist(vals[required])))) stop("Fill in the required address fields.")
-      rows <- as.data.table(lapply(vals, function(x) if (nzchar(x)) x else NA_character_))
-      if (!named) rows[, address_label := paste(number_first, street_name, street_type, locality_name, state, postcode)]
+      return(list(rows = data.table::fread(file = input$add_file$datapath, colClasses = "character"), named = named,
+                  upload = input$add_file$name))
     }
-    if (named) {
-      if (!nzchar(trimws(input$source_name %||% ""))) stop("Enter a source name.")
-      gnaf_add_source(con, rows, trimws(input$source_name))
+    fields <- c("number_first", "street_name", "street_type", "locality_name", "state", "postcode")
+    if (named) fields <- c(fields, "source_pid")
+    required <- if (named) setdiff(fields, c("postcode", "street_type")) else fields
+    fields <- c(fields, "longitude", "latitude")
+    vals <- lapply(stats::setNames(fields, fields), function(id) trimws(input[[id]] %||% ""))
+    if (any(!nzchar(unlist(vals[required])))) stop("Fill in the required address fields.")
+    rows <- as.data.table(lapply(vals, function(x) if (nzchar(x)) x else NA_character_))
+    if (!named) rows[, address_label := paste(number_first, street_name, street_type, locality_name, state, postcode)]
+    list(rows = rows, named = named)
+  }
+  add_code <- function(a) {
+    rows <- if (!is.null(a$upload)) {
+      sprintf("fread(%s, colClasses = \"character\")", .app_r_value(a$upload))
     } else {
-      if (!DBI::dbExistsTable(con, "custom_addresses")) gnaf_init(con)
-      gnaf_add(con, rows)
+      keep <- names(a$rows)[!vapply(a$rows, function(x) all(is.na(x)), logical(1))]
+      .app_r_call("data.table", vapply(keep, function(k) paste(k, "=", .app_r_value(a$rows[[k]])), ""))
     }
-  }, "Addresses saved."))
-  shiny::observeEvent(input$rebuild_exact, run(function(con) gnaf_rebuild_exact_index(con), "Exact-label index rebuilt."))
-  shiny::observeEvent(input$rebuild_det, run(function(con) gnaf_rebuild_det_keys(con), "One-slip keys rebuilt."))
-  shiny::observeEvent(input$rebuild_locality, run(function(con) gnaf_rebuild_locality_index(con), "Suburb index rebuilt."))
+    call <- if (a$named) .app_r_call("gnaf_add_source", c("con", rows, .app_r_value(trimws(input$source_name %||% ""))))
+            else .app_r_call("gnaf_add", c("con", rows))
+    paste0(if (!is.null(a$upload)) sprintf("# Uploaded to the app as %s: put the file's full path here.\n", a$upload), call)
+  }
+  shiny::observeEvent(input$add_rows, {
+    a <- tryCatch(add_rows(), error = function(e) e)
+    if (inherits(a, "error")) return(shiny::showNotification(conditionMessage(a), type = "error"))
+    run(function(con) {
+      if (a$named) {
+        if (!nzchar(trimws(input$source_name %||% ""))) stop("Enter a source name.")
+        gnaf_add_source(con, a$rows, trimws(input$source_name))
+      } else {
+        if (!DBI::dbExistsTable(con, "custom_addresses")) gnaf_init(con)
+        gnaf_add(con, a$rows)
+      }
+    }, "Addresses saved.", if (a$named) paste("Add addresses to the source", trimws(input$source_name %||% ""))
+       else "Add your own addresses", add_code(a))
+  })
+  shiny::observeEvent(input$rebuild_exact, run(function(con) gnaf_rebuild_exact_index(con), "Exact-label index rebuilt.",
+                                               "Rebuild the exact-label index", "gnaf_rebuild_exact_index(con)"))
+  shiny::observeEvent(input$rebuild_det, run(function(con) gnaf_rebuild_det_keys(con), "One-slip keys rebuilt.",
+                                             "Rebuild the one-slip keys", "gnaf_rebuild_det_keys(con)"))
+  shiny::observeEvent(input$rebuild_locality, run(function(con) gnaf_rebuild_locality_index(con), "Suburb index rebuilt.",
+                                                  "Rebuild the suburb index", "gnaf_rebuild_locality_index(con)"))
 
   shiny::observeEvent(input$clear_cache, {
     shiny::req(is.null(busy()), current_con())
@@ -218,7 +250,8 @@
   shiny::observeEvent(input$cancel_clear_cache, shiny::removeModal())
   shiny::observeEvent(input$confirm_clear_cache, {
     shiny::removeModal()
-    run(function(con) suppressMessages(gnaf_cache_clear(con, ask = FALSE)), "The match cache is empty.")
+    run(function(con) suppressMessages(gnaf_cache_clear(con, ask = FALSE)), "The match cache is empty.",
+        "Clear the match cache", "gnaf_cache_clear(con, ask = FALSE)")
   })
 
   pending <- shiny::reactiveVal(NULL)
@@ -239,7 +272,8 @@
     run(function(con) {
       if (!identical(con, target$con)) stop("The database has changed. Choose the source again.")
       gnaf_remove_source(con, target$source)
-    }, "Source removed.")
+    }, "Source removed.", paste("Remove the source", target$source),
+    sprintf("gnaf_remove_source(con, %s)", .app_r_value(target$source)))
   })
   list(counts = counts, refresh = function() refreshed(refreshed() + 1L))
 }

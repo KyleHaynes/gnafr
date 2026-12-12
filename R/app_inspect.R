@@ -162,7 +162,7 @@
       d$returned_candidate_count[[1L]], if (d$returned_candidate_count[[1L]] == 1L) "address" else "addresses")))
 }
 
-.app_candidate_table <- function(x, selected = 1L) {
+.app_candidate_table <- function(x, selected = 1L, prefs = NULL) {
   ladder <- "confidence" %in% names(x)
   cols <- intersect(c("match_rank", "address_label", "action", "confidence", "status", "match_level",
                       "match_basis", "match_codes", "total_score", "source", "n_sources", "source_distance_m",
@@ -177,7 +177,7 @@
     status = .app_col("status", "Status", minWidth = 110, cell = function(v) .app_term_badge("status", v)),
     match_level = .app_col("match_level", "Level", minWidth = 130, cell = function(v) .app_term_badge("match_level", v)),
     match_basis = .app_col("match_basis", "Found by", minWidth = 120, cell = function(v) .app_term_badge("match_basis", v)),
-    match_codes = .app_col("match_codes", "Match codes", minWidth = 320, cell = function(v) .app_code_chips(v, hide_absent = TRUE)),
+    match_codes = .app_col("match_codes", "Match codes", minWidth = 320, cell = function(v) .app_code_chips(v, hide_absent = !isTRUE(prefs$show_absent))),
     total_score = .app_col("total_score", "Weighted", maxWidth = 90, align = "center"),
     source = .app_col("source", "Source", maxWidth = 80),
     n_sources = .app_col("n_sources", "Sources", maxWidth = 80, align = "center"),
@@ -188,8 +188,9 @@
     geocode_type = .app_col("geocode_type", "Point", maxWidth = 70,
       cell = function(v) .app_term_badge("geocode_type", v)))
   reactable::reactable(data, columns = defs[cols], selection = "single", onClick = "select",
-    defaultSelected = selected, highlight = TRUE, compact = TRUE, pagination = FALSE, sortable = FALSE,
-    theme = .gnaf_reactable_theme(), defaultColDef = reactable::colDef(na = "\u2014"))
+    defaultSelected = selected, highlight = TRUE, compact = !identical(prefs$density, "comfortable"),
+    pagination = FALSE, sortable = FALSE, striped = isTRUE(prefs$striped), wrap = !isFALSE(prefs$wrap),
+    theme = .app_table_theme(prefs), defaultColDef = reactable::colDef(na = "\u2014"))
 }
 
 # A reactable column whose heading explains itself on hover.
@@ -208,7 +209,8 @@
     shiny::tags$span(class = "t", shiny::tags$span(style = sprintf("width:%s%%;background:%s;", v, colour))))
 }
 
-.app_inspect_server <- function(input, output, session, current_con, busy, match_options, db_path) {
+.app_inspect_server <- function(input, output, session, current_con, busy, match_options, db_path,
+                               prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL) {
   report <- shiny::reactiveVal(NULL)
   run <- function(address, pid) {
     shiny::req(current_con(), is.null(busy()))
@@ -237,6 +239,8 @@
       diag <- tryCatch(gnaf_match_diagnostics(x), error = function(e) NULL)
       if (nrow(pts)) pts <- pts[is.finite(pts$longitude) & is.finite(pts$latitude)]
       report(list(x = x, points = pts, diag = diag, address = address, pid = pid, opts = opts))
+      record(paste("Single search:", if (nzchar(address)) substr(address, 1, 60) else pid), "Single search",
+             function(name, extras) .app_script_search(name, address, pid, opts, extras), prefix = "search")
     }, error = function(e) {
       report(NULL)
       shiny::showNotification(conditionMessage(e), type = "error", duration = NULL)
@@ -289,7 +293,7 @@
   output$inspect_candidates <- reactable::renderReactable({
     x <- shiny::req(report())$x
     if (!any(x$matched %in% TRUE)) return(NULL)
-    .app_candidate_table(x)
+    .app_candidate_table(x, prefs = prefs())
   })
   output$inspect_checks <- shiny::renderUI({
     d <- report()$diag
@@ -311,7 +315,7 @@
   output$inspect_map <- leaflet::renderLeaflet({
     r <- shiny::req(report())
     pts <- r$points
-    map <- leaflet::addTiles(leaflet::leaflet(options = leaflet::leafletOptions(preferCanvas = TRUE)))
+    map <- .app_base_map(prefs())
     if (!nrow(pts)) return(leaflet::setView(map, 134, -27, 4))
     sel <- shiny::isolate(selected())
     own <- grepl("lookup$", pts$link_kind)
@@ -321,7 +325,7 @@
                      ifelse(is.na(pts$distance_m) | own, "", sprintf(" \u00b7 %s m from the address's own point",
                                                                      format(round(pts$distance_m), big.mark = ","))))
     # Join each other source's point to the candidate's own point.
-    for (rank in unique(pts$match_rank)) {
+    if (!isFALSE(prefs()$map_lines)) for (rank in unique(pts$match_rank)) {
       p <- pts[pts$match_rank == rank]
       base <- p[grepl("lookup$", p$link_kind)][1L]
       if (!nrow(base) || is.na(base$longitude)) next

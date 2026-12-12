@@ -307,3 +307,35 @@ html.gnafr-busy .g-busy-note { display: block; }
 .g-pager .shiny-input-container:has(select[id$="_size"]) { min-width: 112px; }
 .g-pager .checkbox, .g-pager .form-check { margin: 0; }
 .g-pager .checkbox label { display: flex; align-items: center; gap: 4px; margin: 0; }
+
+/* ---- options panel (gear) ------------------------------------------------- */
+.g-gear { color: #e2e8f0; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06);
+  border-radius: 8px; padding: 3px 9px; line-height: 1.4; }
+.g-gear:hover, .g-gear:focus { color: #fff; background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.3); }
+#options_panel .offcanvas-header { border-bottom: 1px solid var(--g-border); padding: 14px 18px; }
+#options_panel .offcanvas-title { font-weight: 650; font-size: 1.05rem; }
+#options_panel .offcanvas-body { padding: 14px 18px 30px; font-size: 13px; }
+.g-opt-section { padding: 12px 0 10px; border-bottom: 1px solid var(--g-border); }
+.g-opt-section:last-child { border-bottom: 0; }
+.g-opt-section .g-section-label { margin: 0 0 8px; }
+.g-opt-section .shiny-input-container { margin-bottom: 8px; width: 100%; }
+.g-opt-section .checkbox, .g-opt-section .form-check { margin: 2px 0 4px; }
+.g-opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; align-items: start; }
+
+/* ---- R script ---------------------------------------------------------------- */
+.g-conn.rec { background: rgba(15,138,95,.25); }
+.g-conn .fa, .g-conn svg { opacity: .9; }
+.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px;
+  max-height: 520px; overflow-y: auto; }
+.g-step { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--g-border);
+  border-radius: var(--g-radius-sm); background: var(--g-surface); }
+.g-step.note { border-style: dashed; }
+.g-step.connect { border-left: 3px solid var(--g-accent); }
+.g-step-n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--g-accent-soft, #e3f3ec);
+  color: var(--g-accent); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.g-step-body { flex: 1; min-width: 0; }
+.g-step-title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-step-meta { font-size: 11.5px; color: var(--g-muted); }
+.g-step-x { flex: none; border: 0; background: none; color: var(--g-muted); padding: 2px 4px; border-radius: 4px; }
+.g-step-x:hover { color: var(--g-danger, #dc2626); background: rgba(220,38,38,.08); }
+.g-script { max-height: 70vh; overflow: auto; white-space: pre; }

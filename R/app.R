@@ -18,10 +18,22 @@
 #'   clear the match cache.
 #' * **Settings**: every [gnaf_match()] option, explained, with presets and the
 #'   equivalent R call.
+#' * **R script**: everything done in the app (searches, batches, downloads
+#'   and database changes) written as R code that does the same thing. Steps
+#'   can be removed or given notes, and the script copied or downloaded and
+#'   re-run with [source()].
 #' * **Help**: what every label, code and column means. Every coloured label
 #'   in the app links to its entry, and every control and column heading
 #'   explains itself on hover. Hover tips can be switched off in the header,
 #'   which also has a light/dark switch; both choices are remembered.
+#'
+#' The gear in the header opens **Options**: table spacing and text size, the
+#' Batch columns and their order, default rows per page and sort, map
+#' background and point limits, background batches, and what the R script
+#' records. Options and match settings can be saved as your defaults, in
+#' `tools::R_user_dir("gnafr", "config")` (or the file named by
+#' `options(gnafr.app_options_file = ...)`), and are put back each time the
+#' app starts.
 #'
 #' @param con Optional DBI connection created by [gnaf_connect()]. The app
 #'   uses it and leaves it open when the session ends.
@@ -57,12 +69,15 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     theme = .app_theme(),
     navbar_options = bslib::navbar_options(theme = "dark"),
     fillable = FALSE,
-    header = .app_assets(),
+    header = shiny::tagList(.app_assets(), if (.app_has("offcanvas")) .app_options_ui()),
     bslib::nav_panel("Home", value = "home", icon = shiny::icon("house"), .app_home_ui(db_path)),
     bslib::nav_panel("Single search", value = "search", icon = shiny::icon("magnifying-glass"), .app_inspect_ui()),
     bslib::nav_panel("Batch", value = "batch", icon = shiny::icon("table-list"), .app_batch_ui()),
     bslib::nav_panel("Database", value = "database", icon = shiny::icon("database"), .app_database_ui()),
     bslib::nav_panel("Settings", value = "settings", icon = shiny::icon("sliders"), .app_settings_ui()),
+    bslib::nav_panel("R script", value = "script", icon = shiny::icon("code"), .app_script_ui()),
+    if (!.app_has("offcanvas")) bslib::nav_panel("Options", value = "options", icon = shiny::icon("gear"),
+      shiny::div(class = "g-page", bslib::card(bslib::card_body(.app_options_ui())))),
     bslib::nav_panel("Help", value = "help", icon = shiny::icon("circle-question"),
       shiny::div(class = "g-page",
         shiny::div(class = "g-page-head", shiny::div(shiny::h2("What everything means"),
@@ -70,15 +85,24 @@ gnaf_app <- function(con = NULL, db_path = NULL,
         bslib::card(bslib::card_body(.app_glossary_ui())))),
     bslib::nav_spacer(),
     bslib::nav_item(shiny::div(class = "g-head-tools",
+      shiny::uiOutput("script_pill", inline = TRUE),
       shiny::uiOutput("conn_pill", inline = TRUE),
       shiny::tags$div(class = "form-check form-switch", `data-gnafr-tip` = "Show or hide these explanations when you hover over things. Your choice is remembered.",
         shiny::tags$input(class = "form-check-input", type = "checkbox", id = "gnafr-tips", checked = NA),
         shiny::tags$label(class = "form-check-label", `for` = "gnafr-tips", "Tooltips")),
       shiny::tags$span(`data-gnafr-tip` = "Switch between light and dark. Your choice is remembered.",
-                       bslib::input_dark_mode(id = "color_mode", mode = "light"))))
+                       bslib::input_dark_mode(id = "color_mode", mode = "light")),
+      if (.app_has("offcanvas")) shiny::tags$button(type = "button", class = "btn btn-sm g-gear", `data-gnafr-tip` = "Options: tables, columns, maps, batches, the R script, and saving your defaults.",
+        `aria-label` = "Options", `data-bs-toggle` = "offcanvas", `data-bs-target` = "#options_panel", shiny::icon("gear"))))
   )
 
   server <- function(input, output, session) {
+    prefs <- .app_options_server(input, output, session)
+    script <- .app_script_server(input, output, session, prefs)
+    record <- script$record
+    record_connect <- function(path, read_only) record("Open the lookup", "Home",
+      function(again) .app_script_connect(path, read_only, again), kind = "connect")
+
     # Each session owns its connection state. Reactive values also invalidate
     # current_con() when the user connects or replaces a connection.
     app_state <- shiny::reactiveValues(con = con, owns_connection = FALSE)
@@ -112,8 +136,9 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     if (!is.null(con)) {
       connection_info(list(connected = TRUE, path = if (is.null(db_path)) "Existing connection" else db_path,
                            status = tryCatch(gnaf_status(con), error = function(e) NULL), read_only = FALSE))
+      record_connect(db_path, FALSE)
     } else if (!is.null(db_path) && nzchar(trimws(db_path))) {
-      open(trimws(db_path))
+      if (open(trimws(db_path))) record_connect(trimws(db_path), FALSE)
     }
 
     batch <- NULL
@@ -124,6 +149,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
       release_connection()
       if (open(trimws(input$db_path), isTRUE(input$read_only))) {
         shiny::showNotification("Database open.", type = "message")
+        record_connect(trimws(input$db_path), isTRUE(input$read_only))
       } else {
         shiny::showNotification(connection_info()$status, type = "error", duration = NULL)
       }
@@ -139,9 +165,16 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     db_path_now <- shiny::reactive(connection_info()$path)
 
     batch <- .app_batch_server(input, output, session, current_con, app_state,
-                               connection_info, release_connection, match_options)
-    database <- .app_database_server(input, output, session, current_con, connection_info, batch$active)
-    inspection <- .app_inspect_server(input, output, session, current_con, batch$active, match_options, db_path_now)
+                               connection_info, release_connection, match_options, prefs, record)
+    database <- .app_database_server(input, output, session, current_con, connection_info, batch$active, record)
+    inspection <- .app_inspect_server(input, output, session, current_con, batch$active, match_options, db_path_now,
+                                      prefs, record)
+
+    # Options that set a starting value on another page.
+    shiny::observeEvent(input$opt_inspect_n, shiny::updateNumericInput(session, "inspect_n", value = prefs()$inspect_n),
+                        ignoreInit = TRUE)
+    shiny::observeEvent(input$opt_page_size, for (view in c("matches", "parsed", "compare"))
+      shiny::updateSelectInput(session, paste0(view, "_size"), selected = input$opt_page_size), ignoreInit = TRUE)
 
     # Presets.
     for (id in names(.APP_PRESETS)) local({

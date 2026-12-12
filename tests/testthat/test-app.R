@@ -1,3 +1,6 @@
+# Never read or write the real saved options while testing.
+options(gnafr.app_options_file = file.path(tempdir(), "gnafr-test-app-options.rds"))
+
 test_that("app connections react to reconnects and release owned connections", {
   path <- tempfile(fileext = ".duckdb")
   con <- gnaf_connect(path)
@@ -156,4 +159,116 @@ test_that("every label the matcher returns has a plain explanation", {
   help <- as.character(.app_glossary_ui())
   expect_match(help, paste0('id="', .app_anchor("action", "review"), '"'), fixed = TRUE)
   expect_match(as.character(.app_term_badge("action", "review")), paste0("#", .app_anchor("action", "review")), fixed = TRUE)
+})
+
+.app_test_db <- function(path) {
+  con <- gnaf_connect(path)
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
+    address_detail_pid = c("G1", "G2"), address_label = c("10 TEST ROAD, BRISBANE QLD 4000", "12 TEST ROAD, BRISBANE QLD 4000"),
+    number_first = c(10L, 12L), street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
+    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
+  gnaf_disconnect(con)
+}
+
+.app_test_settings <- function(session) {
+  session$setInputs(max_results = 2L, min_score = 40L, w_postcode = 12, w_suburb = 12,
+    w_street_name = 16, w_street_type = 10, w_number = 30, w_flat = 20, normalize = TRUE,
+    fallback_threshold = 90L, cache_threshold = 95L, locality_fallback = TRUE,
+    street_number_fallback = TRUE, include_custom = TRUE, include_aliases = TRUE,
+    scoring = "ladder", sources = TRUE, cache = FALSE)
+}
+
+test_that("the R script repeats what was done in the app", {
+  path <- tempfile(fileext = ".duckdb")
+  on.exit(unlink(path), add = TRUE)
+  .app_test_db(path)
+  code <- NULL
+  app_rows <- NULL
+  view_rows <- NULL
+  shiny::testServer(gnaf_app(db_path = path, run = FALSE), {
+    session$setInputs(opt_background = FALSE)
+    .app_test_settings(session)
+    session$setInputs(inspect_address = "10 TEST ROAD BRISBANE", inspect = 1L)
+    session$setInputs(batch_mode = "paste", addresses = "10 TEST ROAD BRISBANE\n12 TEST RD, BRISBANE QLD 4000\nzzz nowhere",
+                      run_match = 1L)
+    expect_equal(output$batch_status, "Finished matching 3 inputs.")
+    app_rows <<- data.table::fread(output$download_results)
+    session$setInputs(matches_action = "accept")
+    view_rows <<- data.table::fread(output$download_view)
+    session$setInputs(script_note = "Checking the test road", script_add_note = 1L)
+    code <<- script$text()
+    titles <- vapply(script$steps(), `[[`, "", "title")
+    expect_identical(titles[1:3], c("Open the lookup", "Single search: 10 TEST ROAD BRISBANE", "Batch of 3 addresses"))
+    # Removing a step takes it out of the script.
+    session$setInputs(script_remove = as.character(script$steps()[[length(titles)]]$id))
+    expect_length(script$steps(), length(titles) - 1L)
+  })
+  expect_match(code, .app_r_value(gsub("\\\\", "/", path)), fixed = TRUE)
+  expect_match(code, "search_1 <- gnaf_match\\(\\s*\"10 TEST ROAD BRISBANE\",\\s*con,\\s*max_results = 5L")
+  expect_match(code, "batch_1 <- gnaf_match(", fixed = TRUE)
+  expect_match(code, "min_score = 40", fixed = TRUE)
+  expect_match(code, "batch_1_view <- batch_1[(matched & action %in% \"accept\")]", fixed = TRUE)
+  expect_match(code, "# Checking the test road", fixed = TRUE)
+
+  # Run the script on its own: it gives the same rows the app downloaded.
+  dir <- tempfile()
+  dir.create(dir)
+  old <- setwd(dir)
+  on.exit(setwd(old), add = TRUE)
+  env <- new.env()
+  utils::capture.output(eval(parse(text = code), envir = env))
+  expect_equal(env$batch_1$input_id, app_rows$input_id)
+  expect_equal(.app_na(env$batch_1$address_detail_pid, ""), .app_na(app_rows$address_detail_pid, ""))
+  expect_equal(env$batch_1$confidence, app_rows$confidence)
+  expect_equal(env$batch_1_view$input_id, view_rows$input_id)
+  expect_true(length(list.files(dir, "^gnafr-.*\\.csv$")) >= 2L)
+})
+
+test_that("the R script writes each kind of step", {
+  expect_identical(.app_script_connect("C:/a.duckdb"), 'con <- gnaf_connect("C:/a.duckdb")')
+  expect_match(.app_script_connect("C:/a.duckdb", TRUE, again = TRUE),
+               'gnaf_disconnect(con)\ncon <- gnaf_connect("C:/a.duckdb", read_only = TRUE)', fixed = TRUE)
+  expect_match(.app_script_connect(NULL), "put its database file here", fixed = TRUE)
+  opts <- .app_match_options(.app_defaults())
+  rows <- data.table::data.table(address = c("1 A St", NA), pid = c(NA, "G1"))
+  code <- .app_script_batch("batch_1", list(mode = "paste", rows = rows), opts, extras = FALSE)
+  expect_match(code, 'address_detail_pid = c(NA_character_, "G1")', fixed = TRUE)
+  csv <- .app_script_batch("batch_2", list(mode = "csv", rows = rows, upload = "mine.csv"), opts)
+  expect_match(csv, "Uploaded to the app as mine.csv", fixed = TRUE)
+  expect_match(csv, "batch_2_checks <- gnaf_match_diagnostics(batch_2)", fixed = TRUE)
+  expect_identical(.app_script_download("batch_1", "top", "x.csv"),
+                   'fwrite(batch_1[match_rank %in% 1L | is.na(match_rank) | !matched], "x.csv")')
+  expect_match(.app_script_download("batch_1", "review", "x.csv", ladder = FALSE), "& !matched]", fixed = TRUE)
+  text <- .app_script_text(list(list(title = "T", page = "P", time = Sys.time(), code = "1 + 1", kind = "step")))
+  expect_match(text, "library(gnafr)", fixed = TRUE)
+  expect_match(text, "# ---- 1. T (P,", fixed = TRUE)
+  expect_false(grepl("# ----", .app_script_text(list(list(title = "T", page = "P", time = Sys.time(), code = "1"))
+                                                , comments = FALSE), fixed = TRUE))
+})
+
+test_that("options change the tables and can be saved and put back", {
+  file <- getOption("gnafr.app_options_file")
+  unlink(file)
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con))
+  gnaf_init(con)
+  shiny::testServer(gnaf_app(con = con, run = FALSE), {
+    session$setInputs(opt_font = 15, opt_batch_cols = c("input_id", "address_label"), min_score = 70L,
+                      opt_record = FALSE)
+    expect_equal(prefs()$font, 15)
+    session$setInputs(inspect_address = "1 NOWHERE ST", inspect = 1L)
+    expect_length(script$steps(), 1L)  # only the connection: recording is off
+    session$setInputs(options_save = 1L)
+    expect_true(file.exists(file))
+    saved <- readRDS(file)$values
+    expect_equal(saved$opt_font, 15)
+    expect_equal(saved$min_score, 70L)
+    expect_match(paste(as.character(output$options_saved), collapse = ""), "Saved")
+  })
+  table <- .app_results_table(.gnaf_empty_app_results(), NULL, list(batch_cols = c("input_id", "address_label")))
+  ids <- setdiff(vapply(table$x$tag$attribs$columns, `[[`, "", "id"), ".details")
+  expect_identical(ids[1:3], c("inspect", "input_id", "address_label"))
+  expect_false("confidence" %in% ids)
+  unlink(file)
 })

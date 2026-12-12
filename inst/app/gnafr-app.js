@@ -108,11 +108,16 @@
     };
     setTimeout(jump, link ? 180 : 0);
   }
+  // Leaving the Options panel by a link closes it.
+  function closeOptions() {
+    var open = document.querySelector(".offcanvas.show");
+    if (open && window.bootstrap) bootstrap.Offcanvas.getOrCreateInstance(open).hide();
+  }
   document.addEventListener("click", function (e) {
     var gl = e.target.closest('a.g-gl[href^="#gl-"], a[href^="#gl-"]');
-    if (gl) { e.preventDefault(); closeInfo(); goToTerm(gl.getAttribute("href").slice(1)); return; }
+    if (gl) { e.preventDefault(); closeInfo(); closeOptions(); goToTerm(gl.getAttribute("href").slice(1)); return; }
     var nav = e.target.closest("[data-gnafr-nav]");
-    if (nav) { e.preventDefault(); closeInfo(); showPanel(nav.getAttribute("data-gnafr-nav")); window.scrollTo(0, 0); }
+    if (nav) { e.preventDefault(); closeInfo(); closeOptions(); showPanel(nav.getAttribute("data-gnafr-nav")); window.scrollTo(0, 0); }
   });
 
   // ---- copy to clipboard
@@ -181,3 +186,10 @@
     Shiny.addCustomMessageHandler("gnafr-panel", function (value) { showPanel(value); window.scrollTo(0, 0); });
   });
 })();
+
+// ---- R script: remove a step
+document.addEventListener("click", function (e) {
+  var x = e.target.closest("[data-gnafr-step-remove]");
+  if (!x || !window.Shiny) return;
+  Shiny.setInputValue("script_remove", x.getAttribute("data-gnafr-step-remove"), { priority: "event" });
+});

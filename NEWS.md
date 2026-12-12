@@ -20,6 +20,14 @@
 - You can build the database, add your own addresses, and remove sources from
   the app. Settings has presets and shows the same match as R code.
   ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- A new R script page writes down everything you do in the app as R code:
+  each search, batch, download and database change. Download it and run it to
+  repeat the session exactly, with the same settings.
+  ([#37](https://github.com/KyleHaynes/gnafr/issues/37))
+- A gear in the top bar opens Options, in sections: table spacing and text
+  size, which result columns show and in what order, the map background, and
+  more. Save your options and match settings as your defaults and they come
+  back next time. ([#37](https://github.com/KyleHaynes/gnafr/issues/37))
 
 ## Match interpretation
 

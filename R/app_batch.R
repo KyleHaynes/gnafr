@@ -191,7 +191,9 @@
           shiny::div(style = "min-width:260px;", ctl(shiny::selectizeInput, "matches_cols", "More columns",
             choices = NULL, multiple = TRUE, options = list(placeholder = "Add columns")))),
         .app_page_controls("matches"),
-        .app_hint("Click a row's arrow for how it was read, or Inspect to open it in Single search."),
+        shiny::div(class = "g-row", style = "justify-content:space-between;margin-top:6px;",
+          .app_hint("Click a row's arrow for how it was read, or Inspect to open it in Single search. Columns and row spacing are under Options."),
+          .app_input(shiny::downloadButton, "download_view", "Download the rows shown", class = "btn-sm btn-outline-primary")),
         reactable::reactableOutput("results_table")),
       bslib::nav_panel("On the map", value = "map",
         leaflet::leafletOutput("batch_map", height = 560),
@@ -268,7 +270,8 @@
 }
 
 .app_batch_server <- function(input, output, session, current_con, app_state,
-                              connection_info, release_connection, match_options) {
+                              connection_info, release_connection, match_options,
+                              prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL) {
   active <- shiny::reactiveVal(NULL)
   completed <- shiny::reactiveVal(NULL)
   progress <- shiny::reactiveVal("")
@@ -309,8 +312,16 @@
       return()
     }
     summary <- tryCatch(.app_batch_summary(reader, job$directory), error = function(e) NULL)
+    name <- if (!is.null(job$script)) record(
+      sprintf("Batch of %s %s", format(job$total, big.mark = ","), if (job$total == 1L) "address" else "addresses"),
+      "Batch", function(name, extras) .app_script_batch(name, job$script, job$script$opts, extras), prefix = "batch",
+      why = if (identical(job$script$mode, "csv")) "Reads the CSV and matches every row, with the settings used in the app."
+            else "The pasted addresses, matched with the settings used in the app.")
     previous <- completed()
-    completed(list(directory = job$directory, total = job$total, matched = matched, summary = summary,
+    p <- shiny::isolate(prefs())
+    if (nzchar(p$sort %||% "") && !nzchar(shiny::isolate(input$matches_sort) %||% ""))
+      shiny::updateCheckboxInput(session, "matches_descending", value = isTRUE(p$sort_desc))
+    completed(list(directory = job$directory, total = job$total, matched = matched, summary = summary, script_name = name,
                    seconds = as.numeric(difftime(Sys.time(), job$started, units = "secs"))))
     if (!is.null(previous)) unlink(previous$directory, recursive = TRUE)
     for (view in c("matches", "parsed", "compare"))
@@ -329,14 +340,17 @@
                                input$batch_file$datapath %||% input$batch_path)
       dir.create(directory)
       job$total <- nrow(rows)
+      job$script <- list(mode = input$batch_mode, rows = rows, opts = options,
+                         path = if (is.null(input$batch_file)) trimws(input$batch_path %||% ""),
+                         upload = input$batch_file$name)
       info <- connection_info()
       path <- info$path
-      if (app_state$owns_connection && !identical(path, ":memory:") &&
+      if (isTRUE(prefs()$background) && app_state$owns_connection && !identical(path, ":memory:") &&
           .app_exclusive_connection(current_con())) {
         job$path <- path
         job$read_only <- isTRUE(info$read_only)
         release_connection()
-        job$worker <- .app_start_worker(path, rows, options, directory, 1000L, job$read_only)
+        job$worker <- .app_start_worker(path, rows, options, directory, prefs()$chunk, job$read_only)
       } else {
         # External pointers and in-memory databases belong to this process.
         # Yield between small chunks and leave the caller's connection open.
@@ -445,8 +459,10 @@
       choices <- cols()
       shiny::updateSelectInput(session, paste0(view, "_field"), choices = c("Address text or ID" = "", choices),
                                selected = shiny::isolate(input[[paste0(view, "_field")]]))
+      sel <- shiny::isolate(input[[paste0(view, "_sort")]]) %||% ""
+      if (view == "matches" && !nzchar(sel)) sel <- shiny::isolate(prefs()$sort) %||% ""
       shiny::updateSelectInput(session, paste0(view, "_sort"), choices = c("Input order" = "", choices),
-                               selected = shiny::isolate(input[[paste0(view, "_sort")]]))
+                               selected = if (sel %in% choices) sel else "")
     })
     shiny::reactive({
       run <- completed()
@@ -455,42 +471,10 @@
       if (!is.finite(idx)) idx <- 1L
       size <- suppressWarnings(as.integer(input[[paste0(view, "_size")]] %||% 12L))
       if (is.na(size) || size < 1L) size <- 12L
-      term <- trimws(input[[paste0(view, "_search")]] %||% "")
-      have <- cols()
-      filters <- character()
-      if (nzchar(term)) {
-        search <- if (table == "parsed") "input_raw" else c("input_raw", "address_label", "address_detail_pid")
-        field <- input[[paste0(view, "_field")]] %||% ""
-        if (field %in% have) search <- field
-        search <- DBI::dbQuoteIdentifier(reader, search)
-        filters <- paste0("(", paste(sprintf("contains(lower(CAST(%s AS VARCHAR)), lower(%s))", search,
-                                             .sql_string(term)), collapse = " OR "), ")")
-      }
-      if (view == "matches") {
-        actions <- input$matches_action
-        if (length(actions)) {
-          parts <- c(if ("action" %in% have && length(setdiff(actions, "unmatched")))
-                       sprintf("(matched AND action IN (%s))", paste(.sql_string(setdiff(actions, "unmatched")), collapse = ", ")),
-                     if ("unmatched" %in% actions) "NOT matched")
-          filters <- c(filters, if (length(parts)) paste0("(", paste(parts, collapse = " OR "), ")") else "FALSE")
-        }
-        statuses <- input$matches_status
-        if (length(statuses) && "status" %in% have)
-          filters <- c(filters, sprintf("status IN (%s)", paste(.sql_string(statuses), collapse = ", ")))
-        if (isTRUE(input$matches_top)) filters <- c(filters, "(match_rank = 1 OR match_rank IS NULL OR NOT matched)")
-      }
-      if (view == "compare" && isTRUE(input$diff_changes_only)) {
-        pair <- .gnaf_diff_pair_columns(input$diff_pair %||% "raw_std")
-        filters <- c(filters, sprintf("%1$s IS NOT NULL AND %1$s <> '' AND %1$s IS DISTINCT FROM %2$s",
-                                      pair$right, pair$left))
-      }
-      where <- if (length(filters)) paste("WHERE", paste(filters, collapse = " AND ")) else ""
-      sort_field <- input[[paste0(view, "_sort")]] %||% ""
-      sort <- if (sort_field %in% have) {
-        direction <- if (isTRUE(input[[paste0(view, "_descending")]])) "DESC" else "ASC"
-        paste(DBI::dbQuoteIdentifier(reader, sort_field), direction, "NULLS LAST")
-      }
-      .app_page(reader, run$directory, table, floor(idx), size, where, sort)
+      f <- .app_view_filter(input, view, cols())
+      sort <- if (!is.null(f$sort))
+        paste(DBI::dbQuoteIdentifier(reader, f$sort), if (f$descending) "DESC" else "ASC", "NULLS LAST")
+      .app_page(reader, run$directory, table, floor(idx), size, f$where, sort)
     })
   }
   matches <- page("matches", "matches", .gnaf_empty_app_results)
@@ -505,16 +489,17 @@
     })
   })
 
-  output$results_table <- reactable::renderReactable(.app_results_table(matches()$data, input$matches_cols))
+  output$results_table <- reactable::renderReactable(.app_results_table(matches()$data, input$matches_cols, prefs()))
   output$parsed_table <- reactable::renderReactable({
     d <- parsed()$data
+    p <- prefs()
     defs <- lapply(names(d), function(k) .app_col(k, .gnaf_pretty_colname(sub("^in_", "", k)), minWidth = if (k == "input_raw") 280 else 90))
     names(defs) <- names(d)
-    reactable::reactable(as.data.frame(d), columns = defs, sortable = FALSE, pagination = FALSE, striped = TRUE,
-                         resizable = TRUE, compact = TRUE, theme = .gnaf_reactable_theme(),
-                         defaultColDef = reactable::colDef(na = "\u2014"))
+    reactable::reactable(as.data.frame(d), columns = defs, sortable = FALSE, pagination = FALSE, striped = isTRUE(p$striped),
+                         wrap = isTRUE(p$wrap), resizable = TRUE, compact = !identical(p$density, "comfortable"),
+                         theme = .app_table_theme(p), defaultColDef = reactable::colDef(na = "\u2014"))
   })
-  output$diff_table <- reactable::renderReactable(.app_diff_table(compare()$data, input))
+  output$diff_table <- reactable::renderReactable(.app_diff_table(compare()$data, input, prefs()))
 
   map_points <- shiny::reactive({
     run <- shiny::req(completed())
@@ -524,40 +509,62 @@
     DBI::dbGetQuery(reader, sprintf(paste(
       "SELECT input_id, address_label, input_raw, %s AS action, %s AS confidence, longitude, latitude FROM",
       "(SELECT * FROM %s WHERE matched AND match_rank = 1 AND longitude IS NOT NULL)",
-      "USING SAMPLE reservoir(5000 ROWS) REPEATABLE (42)"), action, conf, .app_records(run$directory, "matches")))
+      "USING SAMPLE reservoir(%d ROWS) REPEATABLE (42)"), action, conf, .app_records(run$directory, "matches"),
+      prefs()$map_points))
   })
   output$batch_map <- leaflet::renderLeaflet({
     p <- map_points()
-    map <- leaflet::addTiles(leaflet::leaflet(options = leaflet::leafletOptions(preferCanvas = TRUE)))
+    map <- .app_base_map(prefs())
     if (!nrow(p)) return(leaflet::setView(map, 134, -27, 4))
     colour <- unname(vapply(.app_na(p$action, "review"), .app_action_colour, ""))
-    leaflet::addCircleMarkers(map, lng = p$longitude, lat = p$latitude, radius = 5, weight = 1, color = "#fff",
-      fillColor = colour, fillOpacity = .85,
+    leaflet::addCircleMarkers(map, lng = p$longitude, lat = p$latitude, radius = prefs()$point_size, weight = 1,
+      color = "#fff", fillColor = colour, fillOpacity = .85,
       label = sprintf("#%s \u00b7 %s \u00b7 %s %s", p$input_id, p$address_label,
                       unname(vapply(.app_na(p$action, ""), function(a) .app_term("action", a)$label %||% a, "")), p$confidence))
   })
   output$batch_map_status <- shiny::renderText({
     run <- shiny::req(completed())
     p <- map_points()
-    sprintf("%s best matches with a point%s. Hover over one for its address.", format(nrow(p), big.mark = ","),
-            if (nrow(p) >= 5000L) " (a random 5,000 of them, to keep the map quick)" else "")
+    cap <- prefs()$map_points
+    sprintf("%s best matches with a point%s. Hover over one for its address. The most points drawn is set under Options.",
+            format(nrow(p), big.mark = ","),
+            if (nrow(p) >= cap) sprintf(" (a random %s of them, to keep the map quick)", format(cap, big.mark = ",")) else "")
   })
 
-  download <- function(name, where) shiny::downloadHandler(
-    filename = function() sprintf("gnafr-%s-%s.csv", name, format(Sys.time(), "%Y%m%d-%H%M%S")),
-    content = function(file) {
-      run <- shiny::req(completed())
-      from <- if (identical(where, "all")) .app_records(run$directory, "matches") else .app_best_sql(run$directory)
-      filter <- if (identical(where, "review")) {
-        if ("action" %in% fields()) "WHERE NOT matched OR action <> 'accept'" else "WHERE NOT matched"
-      } else ""
-      DBI::dbExecute(reader, sprintf(
-        "COPY (SELECT * EXCLUDE (comparison) FROM %s %s ORDER BY input_id, match_rank) TO %s (FORMAT CSV, HEADER TRUE)",
-        from, filter, .sql_string(file)))
-    })
+  # Each download is also written into the R script, using the same file name.
+  download <- function(name, kind) {
+    file_name <- NULL
+    shiny::downloadHandler(
+      filename = function() {
+        file_name <<- sprintf("gnafr-%s-%s.csv", name, format(Sys.time(), "%Y%m%d-%H%M%S"))
+        file_name
+      },
+      content = function(file) {
+        run <- shiny::req(completed())
+        ladder <- "action" %in% fields()
+        f <- if (kind == "view") .app_view_filter(input, "matches", fields())
+        from <- if (kind %in% c("all", "view")) .app_records(run$directory, "matches") else .app_best_sql(run$directory)
+        where <- switch(kind,
+          review = if (ladder) "WHERE NOT matched OR action <> 'accept'" else "WHERE NOT matched",
+          view = f$where, "")
+        order <- "input_id, match_rank"
+        if (!is.null(f$sort)) order <- paste(DBI::dbQuoteIdentifier(reader, f$sort),
+                                             if (f$descending) "DESC" else "ASC", "NULLS LAST,", order)
+        DBI::dbExecute(reader, sprintf(
+          "COPY (SELECT * EXCLUDE (comparison) FROM %s %s ORDER BY %s) TO %s (FORMAT CSV, HEADER TRUE)",
+          from, where, order, .sql_string(file)))
+        if (!is.null(run$script_name)) {
+          title <- switch(kind, all = "Download every row", top = "Download the best match for each address",
+                          review = "Download the rows that need a check", view = "Download the rows shown")
+          record(title, "Batch", .app_script_download(run$script_name, kind, file_name %||% basename(file), f, ladder),
+                 why = if (kind == "view") "Uses the filters, search and order of the Batch table when it was downloaded.")
+        }
+      })
+  }
   output$download_results <- download("all", "all")
   output$download_top <- download("best", "top")
   output$download_review <- download("needs-a-check", "review")
+  output$download_view <- download("view", "view")
 
   session$onSessionEnded(function() {
     job <- shiny::isolate(active())
@@ -581,14 +588,16 @@
                         "match_level", "match_basis", "match_codes", "text_similarity", "n_sources",
                         "address_detail_pid", "input_raw", "matched", "match_status", "total_score")
 
-.app_results_table <- function(results, extra = NULL) {
+.app_results_table <- function(results, extra = NULL, prefs = NULL) {
   results <- as.data.frame(results)
   results[] <- lapply(results, unname)
   ladder <- "action" %in% names(results)
-  shown <- intersect(c(.APP_BATCH_COLUMNS, intersect(extra, names(results))), names(results))
+  chosen <- if (length(prefs$batch_cols)) prefs$batch_cols else .APP_OPTIONS$batch_cols$default
+  needed <- c("input_raw", "matched", "match_status")
+  shown <- intersect(unique(c(chosen, extra, needed)), names(results))
   data <- results[, shown, drop = FALSE]
   data <- cbind(data.frame(inspect = rep("", nrow(data))), data)
-  hidden <- c("input_raw", "matched", "match_status", if (ladder) "total_score")
+  hidden <- setdiff(needed, chosen)
   defs <- list(
     input_id = .app_col("input_id", "#", maxWidth = 60, align = "center"),
     match_rank = .app_col("match_rank", "Rank", maxWidth = 60, align = "center"),
@@ -607,7 +616,7 @@
     status = .app_col("status", "Status", minWidth = 105, cell = function(v) .app_term_badge("status", v)),
     match_level = .app_col("match_level", "Level", minWidth = 125, cell = function(v) .app_term_badge("match_level", v)),
     match_basis = .app_col("match_basis", "Found by", minWidth = 120, cell = function(v) .app_term_badge("match_basis", v)),
-    match_codes = .app_col("match_codes", "Match codes", minWidth = 300, cell = function(v) .app_code_chips(v, hide_absent = TRUE)),
+    match_codes = .app_col("match_codes", "Match codes", minWidth = 300, cell = function(v) .app_code_chips(v, hide_absent = !isTRUE(prefs$show_absent))),
     text_similarity = .app_col("text_similarity", "Text alike", maxWidth = 95, align = "center",
                                format = reactable::colFormat(digits = 0)),
     n_sources = .app_col("n_sources", "Sources", maxWidth = 80, align = "center"),
@@ -623,7 +632,8 @@
   for (k in setdiff(names(data), names(defs))) defs[[k]] <- .app_col(k, .gnaf_pretty_colname(k), minWidth = 110)
   for (k in intersect(hidden, names(defs))) defs[[k]]$show <- FALSE
   reactable::reactable(data, columns = defs[names(data)], pagination = FALSE, sortable = FALSE, resizable = TRUE,
-    highlight = TRUE, striped = FALSE, compact = TRUE, theme = .gnaf_reactable_theme(),
+    highlight = TRUE, striped = isTRUE(prefs$striped), wrap = !isFALSE(prefs$wrap),
+    compact = !identical(prefs$density, "comfortable"), theme = .app_table_theme(prefs),
     details = function(i) {
       r <- results[i, , drop = FALSE]
       shiny::div(class = "g-details",
@@ -633,7 +643,7 @@
     })
 }
 
-.app_diff_table <- function(results, input) {
+.app_diff_table <- function(results, input, prefs = NULL) {
   pair_cols <- .gnaf_diff_pair_columns(input$diff_pair %||% "raw_std")
   method_fn <- if (identical(input$diff_granularity, "diff_chars")) jsdiffr::diff_chars else jsdiffr::diff_words
   extra_cols <- setdiff(intersect(input$diff_extra_cols, names(results)), c(pair_cols$left, pair_cols$right))
@@ -663,5 +673,6 @@
            right = reactable::colDef(name = pair_cols$right_label, minWidth = 220),
            has_diff = reactable::colDef(show = FALSE),
            diff = reactable::colDef(name = "Difference", cell = diff_cell, html = TRUE, minWidth = 380))),
-    defaultColDef = reactable::colDef(na = "\u2014", minWidth = 80), theme = .gnaf_reactable_theme())
+    defaultColDef = reactable::colDef(na = "\u2014", minWidth = 80), theme = .app_table_theme(prefs),
+    compact = !identical(prefs$density, "comfortable"))
 }
