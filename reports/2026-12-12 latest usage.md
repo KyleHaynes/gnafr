@@ -17,27 +17,31 @@ What's new, in short:
 
 ```r
 # ---- 1. Load the package -----------------------------------------------------
-library(gnafr)
+devtools::load_all()
 library(data.table)
 
 # ---- 2. Paths: edit these ----------------------------------------------------
 db_path  <- "C:/temp/gnaf_qld.duckdb"
-gnaf_dir <- "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"   # G-NAF Standard folder
+gnaf_dir <- "C:/temp/G-NAF/G-NAF NOVEMBER 2026/Standard"   # G-NAF Standard folder
 pli_zip  <- "C:/temp/DP_PROP_LOCATION_INDEX_QLD.zip"       # Queensland PLI extract
 
-# ---- 3. Build the database once; later runs skip straight to connecting ------
-new_db <- !file.exists(db_path)
-con    <- gnaf_connect(db_path)
+# ---- 3. Build the database once; later runs skip straight to matching --------
+con <- gnaf_connect(db_path)
 
-if (new_db) {
-  gnaf_build_db(con, gnaf_dir, states = "QLD")   # G-NAF first
+# Load G-NAF only if the database has no addresses yet
+has_gnaf <- DBI::dbExistsTable(con, "gnaf_addresses") &&
+  DBI::dbGetQuery(con, "SELECT count(*) AS n FROM gnaf_addresses")$n > 0
+if (!has_gnaf) {
+  if (!dir.exists(gnaf_dir)) stop("G-NAF folder not found: check gnaf_dir")
+  gnaf_build_db(con, gnaf_dir, states = "QLD")
 }
 
 # Add the PLI if it isn't loaded yet (it only adds what G-NAF lacks)
 pli_loaded <- DBI::dbExistsTable(con, "address_sources") &&
   DBI::dbGetQuery(con, "SELECT count(*) AS n FROM address_sources WHERE source = 'pli'")$n > 0
-if (!pli_loaded && file.exists(pli_zip)) {
-  gnaf_load_pli(con, pli_zip)
+if (!pli_loaded) {
+  if (file.exists(pli_zip)) gnaf_load_pli(con, pli_zip)
+  else message("PLI zip not found: skipping the PLI step")
 }
 
 # ---- 4. A few statistics -----------------------------------------------------
