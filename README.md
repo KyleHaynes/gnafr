@@ -23,6 +23,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 - Building a database works on 32 GB computers. [#30](https://github.com/KyleHaynes/gnafr/issues/30)
 - Large batches match about twice as fast again: 700,000 addresses in about 5 minutes. [#32](https://github.com/KyleHaynes/gnafr/issues/32)
 - Near matches that are often wrong, and lots without a house number, now ask for a check ([why lots need a check](reports/LOT_ONLY_ADDRESSES.md)). [#35](https://github.com/KyleHaynes/gnafr/issues/35)
+- A wrong suburb or street type is only fixed without a check when it is clearly a slip ([examples](reports/SUBURB_AND_STREET_TYPE_FIXES.md)). [#34](https://github.com/KyleHaynes/gnafr/issues/34)
 - Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
 
 Details in [NEWS.md](NEWS.md).
