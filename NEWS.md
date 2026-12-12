@@ -9,6 +9,14 @@
 
 ## Matching
 
+- **New scoring.** Each match now has a `confidence` from 0 to 100, a
+  `match_level` saying how far down the address it matched, a `status`
+  (matched, tied or ambiguous) and a suggested `action` (accept, accept with
+  changes, or review). In our tests 98.6% of addresses can now be accepted
+  without checking, up from 77%, and there are fewer wrong answers.
+- Shortened or reworded street names now match, such as "Gly" for Gully,
+  "Saint" for St or "Mount" for Mt.
+- The old scoring is still there for now: use `scoring = "legacy"`.
 - Addresses that are spelt right, or have just one slip (a wrong or missing
   postcode, suburb or street type), are now matched straight away, without
   guesswork. These show `match_basis = "deterministic"`. If an address could
@@ -24,7 +32,7 @@
 
 ## Speed
 
-- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and is about 2 to 4 times faster.** In the postcode, locality and
+- **Bulk matching is about 2 to 4 times faster.** In the postcode, locality and
   state searches, streets that cannot reach `min_score` are now ruled out once
   per input and street, before any address row is joined. This has no effect
   when `min_score = 0`.
@@ -34,6 +42,8 @@
   same address strings.
 - About a third of typical addresses now skip the slow scoring step, so big
   batches run roughly 10% faster again.
+- The new scoring makes big batches about 50% slower than the old scoring.
+  `scoring = "legacy"` is the quicker option if you don't need it.
 
 # gnafr 0.0.6
 

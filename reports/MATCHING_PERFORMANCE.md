@@ -1,5 +1,54 @@
 # Matching performance investigation
 
+## Ladder scoring, 12 December 2026
+
+`scoring = "ladder"` (now the default, `R/score_ladder.R`) re-scores the best
+three candidates the weighted search finds for each input:
+
+- `confidence` = the ceiling of the deepest level reached, less fixed
+  deductions per component code. Ceilings: ADDRESS/SUBADDRESS 100, RANGE 96,
+  PRIMARY 88, UNIT_MISMATCH 84, STREET 70, LOCALITY 40.
+- Caps of 69 when both the locality and the postcode are doubtful, and 75 for
+  a state conflict.
+- `status` compares against the runner-up. Aliases and same-label rows of one
+  address are not competitors, and an identity match beats a fuzzy runner-up.
+
+Two pieces mattered beyond the ladder itself:
+
+- **Word-by-word street comparison.** Whole-name similarity rejected
+  SKLN/SKYLINE, FERN GLY/FERN GULLY and MOUNT MEE/MT MEE. Words are now
+  compared after expanding street-type words used inside names and the
+  SAINT/ST and MOUNT/MT swaps, allowing a contraction or one typing slip per
+  word. Name, type and suffix are also read together, which catches a street
+  type the parser left in the name ("CASTLES RD" + "SOUTH" = CASTLES ROAD S).
+- **A second search.** The weighted search keeps its floor of 60. Inputs still
+  unmatched are searched again on a floor of 40. A floor of 40 for every input
+  found the same answers but took 22 s; the retry costs about 5 s, and on the
+  tune split it recovered 41 inputs (29 right, most of the rest below 70).
+
+Recoverable inputs, same database as below:
+
+| | Tune legacy + det | Tune ladder | **Test legacy + det** | **Test ladder** |
+|---|---:|---:|---:|---:|
+| Top-1 correct | 99.17% | 99.35% | 99.08% | **99.35%** |
+| Wrong matches | 91 | 86 | 98 | **85** |
+| Matched | 99.67% | 99.83% | 99.62% | **99.81%** |
+| AUC of score (right vs wrong) | 0.56 | 0.69 | 0.52 | **0.66** |
+| Accepted at score 95+ (share of inputs) | | 98.5% | 77.3% | **98.6%** |
+| Precision at score 95+ | | 99.64% | 99.48% | **99.61%** |
+| Seconds for 20,000 inputs | 11.2 | 17.4 | 11.4 | 17.9 |
+
+The test split was run once, after tuning on the tune split only.
+
+By status on the test split:
+- `matched`: 99.62% correct
+- `ambiguous`: 93.8% correct
+- `tied`: 81.5% correct
+
+The extra time is mostly a fixed cost of about 0.3 s per database step,
+regardless of batch size, which the retry pays again. It is tracked
+separately.
+
 ## Accuracy baseline and deterministic keys, 12 December 2026
 
 `dev/benchmark_accuracy.R` now uses fixed splits of `simulated_inputs.rds`

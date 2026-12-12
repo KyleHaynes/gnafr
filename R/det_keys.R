@@ -141,7 +141,9 @@ gnaf_rebuild_det_keys <- function(con) {
              bool_and(via_alias)
       FROM (SELECT hash(%s) AS key, principal, src_rowid, via_alias
             FROM __gnafr_det_src__ s) k
-      GROUP BY key",
+      GROUP BY key
+      -- Sorted keys let a small batch skip most of the table.
+      ORDER BY key",
       kind, .det_key_string_sql(src_fields, kind)))
   }
   DBI::dbExecute(con, "DROP TABLE IF EXISTS __gnafr_det_src__")

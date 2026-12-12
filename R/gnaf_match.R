@@ -62,7 +62,8 @@
 #'   otherwise - or if that fallback also finds nothing - the row is returned
 #'   unmatched with \code{match_status = "pid_not_found"}.
 #' @param max_results Maximum number of matches to return per input.
-#' @param min_score Minimum total score (0-100) to include in results.
+#' @param min_score Minimum score (0-100) to include in results:
+#'   \code{confidence} under ladder scoring, \code{total_score} under legacy.
 #' @param include_custom Include custom addresses in matching.
 #' @param include_aliases If \code{FALSE}, a friendly shortcut for excluding
 #'   every alias/synonym row (locality, street, address and street-only
@@ -220,16 +221,55 @@
 #'   Default 95.
 #' @param verbose If \code{TRUE}, prints colored progress, timings, and match
 #'   summary information using the \pkg{cli} package.
+#' @param scoring \code{"ladder"} (default) or \code{"legacy"}. The ladder
+#'   re-scores the best few candidates found for each input: \code{confidence}
+#'   starts from how deep the match reaches (\code{match_level}) and loses a
+#'   fixed amount for each thing that had to be changed or assumed, after the
+#'   Queensland geocoder and NSW Point. Under the ladder, \code{min_score}
+#'   applies to \code{confidence}; inputs left unmatched are searched once more
+#'   on a lower candidate floor. \code{"legacy"} returns the weighted
+#'   \code{total_score} ranking of earlier versions, without the ladder columns,
+#'   and is the only mode in which \code{weights} change the score.
 #' @return A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
 #'   The \code{match_basis} column is \code{address_detail_pid},
 #'   \code{exact_components}, \code{deterministic}, \code{postcode_only}, or
 #'   \code{weighted}, and is \code{NA} for unmatched inputs.
 #'   \code{deterministic} means the parsed components named exactly one address
 #'   after a single correction of the postcode, the locality or the street type
-#'   (see \code{\link{gnaf_rebuild_det_keys}}). Within each basis, candidates sort by
-#'   descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
-#'   for every row and retains
-#'   unmatched inputs with missing match columns.
+#'   (see \code{\link{gnaf_rebuild_det_keys}}). Includes a standardised input
+#'   string for every row and retains unmatched inputs with missing match
+#'   columns.
+#'
+#'   With \code{scoring = "ladder"}, candidates sort by descending
+#'   \code{confidence}, then identity bases first, then level, then
+#'   \code{total_score}, nearest house number and PID, and these columns are
+#'   added:
+#'   \describe{
+#'     \item{\code{confidence}}{0-100: the level's ceiling less deductions.
+#'       95 and over is safe to accept; 90-94 is right with small changes;
+#'       below 90 wants a look; below 70 is a guess.}
+#'     \item{\code{match_level}}{\code{SUBADDRESS} or \code{ADDRESS} (100),
+#'       \code{RANGE} (the number falls in a range address, 96),
+#'       \code{PRIMARY} (a unit was given but only the building's address was
+#'       found, 88), \code{UNIT_MISMATCH} (84), \code{STREET} (70) or
+#'       \code{LOCALITY} (40).}
+#'     \item{\code{status}}{\code{matched}, or \code{tied} / \code{ambiguous}
+#'       when another address scored the same or within 3 points.}
+#'     \item{\code{action}}{\code{accept}, \code{accept_with_changes} or
+#'       \code{review}.}
+#'     \item{\code{match_codes}}{One code per component, e.g.
+#'       \code{NR:Y;SN:E;LN:1;PC:N}: \code{Y} exact, \code{E} the same word
+#'       written differently, \code{1} one typing slip, \code{F} fuzzy,
+#'       \code{R} in range, \code{O} left out of the input, \code{U} not in the
+#'       address, \code{T} a different unit or level type, \code{N} conflict,
+#'       \code{-} neither has it. Components: number (\code{NR}), number
+#'       suffix (\code{NS}), unit (\code{UN}), level (\code{LV}), street name
+#'       (\code{SN}), type (\code{ST}), suffix (\code{SS}), locality
+#'       (\code{LN}), state (\code{SA}), postcode (\code{PC}), building
+#'       (\code{BN}). The same codes are in the \code{code_*} columns.}
+#'   }
+#'   With \code{scoring = "legacy"}, candidates sort within each basis by
+#'   descending \code{total_score}, then nearest house number, then PID.
 #' @export
 gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
                        address_detail_pid = NULL,
@@ -248,7 +288,8 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
                        verbose = TRUE,
                        return_principal = FALSE,
                        return_primary = FALSE,
-                       geographies = NULL) {
+                       geographies = NULL,
+                       scoring = c("ladder", "legacy")) {
 
   legacy_order <- tryCatch(DBI::dbIsValid(addresses), error = function(e) FALSE) &&
     is.character(con)
@@ -337,6 +378,22 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     identical(as.numeric(fallback_threshold), 90) &&
     identical(weights, .validate_match_weights(.default_match_weights()))
 
+  # Ladder scoring re-ranks the few best candidates the search keeps per input
+  # (R/score_ladder.R), so the search keeps a few more, on a lenient floor,
+  # and the caller's max_results and min_score apply after re-ranking.
+  # Decisions that an answer is final use the caller's max_results.
+  scoring <- match.arg(scoring)
+  user_max_results <- max_results
+  user_min_score <- min_score
+  if (scoring == "ladder") {
+    if (!identical(weights, .validate_match_weights(.default_match_weights())))
+      warning("With scoring = \"ladder\", 'weights' only shape which candidates ",
+              "are found; use scoring = \"legacy\" for the weighted total.", call. = FALSE)
+    max_results <- max(max_results, .LADDER$rerank_k)
+    min_score <- min(min_score, .ladder_retrieval_floor())
+  }
+  retrieval_min_score <- min_score
+
   total_timer <- proc.time()[["elapsed"]]
   address_count <- length(addresses)
   address_word <- if (address_count == 1L) "address" else "addresses"
@@ -389,7 +446,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # every gnaf_match() call. Correctness outranks the speed-up, and the
   # overwhelmingly common case (no custom addresses) is unaffected.
   # ------------------------------------------------------------------
-  index_usable <- max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
+  index_usable <- user_max_results == 1L && (is.null(alias_types) || anyNA(alias_types)) &&
     !(include_custom && .table_has_rows(con, "custom_addresses"))
   index_state <- if (index_usable) .exact_index_state(con) else NULL
   fast <- NULL
@@ -518,7 +575,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     results[["exact"]] <- exact_path
     # Labels can disagree with their stored components. Only verified identity
     # can stop retrieval; 100 points can hide conflicts in zero-weight fields.
-    exact_done <- exact_path[, .(complete = sum(match_basis == "exact_components") >= max_results),
+    exact_done <- exact_path[, .(complete = sum(match_basis == "exact_components") >= user_max_results),
                               by = input_id][complete == TRUE, input_id]
     skip_ids <- c(skip_ids, exact_done)
     verbose_stats$exact_inputs <- uniqueN(exact_path$input_id)
@@ -544,7 +601,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # and no custom address could compete.
   # ------------------------------------------------------------------
   det_usable <- isTRUE(getOption("gnafr.det_keys", TRUE)) &&
-    max_results == 1L && is.null(alias_types) &&
+    user_max_results == 1L && is.null(alias_types) &&
     !(include_custom && .table_has_rows(con, "custom_addresses")) &&
     .det_keys_usable(con)
   verbose_stats$det_inputs <- 0L
@@ -641,7 +698,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
                       nrow(exact_components$matches) > 0L) {
       exact_components$matches[
         , .(perfect_matches = sum(match_basis == "exact_components")), by = input_id
-      ][perfect_matches >= max_results, input_id]
+      ][perfect_matches >= user_max_results, input_id]
     } else {
       integer()
     }
@@ -689,7 +746,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # It also retains same-postcode exact matches before any top-N truncation.
   if (locality_fallback) {
     identity_inputs <- match_inputs
-    if (max_results == 1L) {
+    if (user_max_results == 1L) {
       # Exact identity already outranks every correction, so its winner does
       # not need an additional search. Never use a weighted total for this.
       exact_ids <- unique(unlist(lapply(results, function(rows) {
@@ -878,6 +935,44 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
 
   out <- merge(parsed, out, by = "input_id", all.x = TRUE, sort = FALSE)
   out[, matched := !is.na(address_detail_pid)]
+  if (scoring == "ladder") {
+    out <- .ladder_rerank(out, user_max_results, user_min_score, con,
+                         keep = names(parsed))
+    max_results <- user_max_results
+    min_score <- user_min_score
+    # Search again, on a lower floor, for the few inputs still unmatched.
+    retry <- integer(0L)
+    if (retrieval_min_score > .LADDER$rescue_floor) {
+      # Byte-wise, so text with invalid encoding cannot break the check.
+      retry <- out[matched == FALSE & !is.na(input_raw) &
+                     grepl("[^[:space:]]", input_raw, useBytes = TRUE),
+                   unique(input_id)]
+      if (!is.null(address_detail_pid)) {
+        given_pid <- trimws(address_detail_pid[retry])
+        retry <- retry[is.na(given_pid) | !nzchar(given_pid)]
+      }
+    }
+    if (length(retry)) {
+      # The keys already failed these inputs.
+      old_floor <- options(gnafr.ladder_floor = .LADDER$rescue_floor, gnafr.det_keys = FALSE)
+      again <- tryCatch(gnaf_match(addresses[retry], con, max_results = user_max_results,
+        min_score = user_min_score, include_custom = include_custom,
+        alias_types = alias_types, locality_fallback = locality_fallback,
+        street_number_fallback = street_number_fallback,
+        street_only_fallback = street_only_fallback,
+        fallback_threshold = fallback_threshold, weights = weights,
+        normalize = normalize, cache = FALSE, verbose = FALSE, scoring = "ladder"),
+        finally = options(old_floor))
+      again <- again[matched == TRUE]
+      if (nrow(again)) {
+        again[, input_id := retry[input_id]]
+        again <- again[, intersect(names(out), names(again)), with = FALSE]
+        out <- rbindlist(list(out[!input_id %in% again$input_id], again),
+                         use.names = TRUE, fill = TRUE)
+        setorder(out, input_id, match_rank, na.last = TRUE)
+      }
+    }
+  }
   out <- .append_match_status(out, parsed, diagnostics)
   # A caller-supplied PID that resolved to nothing is a specific, actionable
   # condition; reporting it as a parse or candidate failure would hide that the
@@ -890,9 +985,12 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   }
 
   cols_first <- c("input_id", "input_raw", "input_standardised", "address_label", "match_rank",
-                  "matched", "match_status", "match_basis", "total_score", "score_postcode", "score_suburb",
+                  "matched", "match_status", "match_basis",
+                  "confidence", "match_level", "status", "action", "match_codes",
+                  "total_score", "score_postcode", "score_suburb",
                   "score_street_name", "score_street_type", "score_number",
                   "score_flat")
+  cols_first <- intersect(cols_first, names(out))
   setcolorder(out, c(cols_first, setdiff(names(out), cols_first)))
   setorder(out, input_id, -matched, match_rank)
   # Store newly matched high-confidence results in the cache. Inputs the index
@@ -2136,11 +2234,14 @@ street_inputs AS (
     out[, `:=`(candidate_count = NA_integer_, retained_count = NA_integer_, best_score = NA_real_)]
   }
 
+  # Ladder re-ranking marks inputs whose candidates all fell under min_score.
+  below <- if (".ladder_below" %in% names(out)) out$.ladder_below %in% TRUE else FALSE
   out[, match_status := fifelse(
     matched,
     "matched",
     fifelse(
-      !is.na(candidate_count) & candidate_count > 0L & (is.na(retained_count) | retained_count == 0L),
+      below | (!is.na(candidate_count) & candidate_count > 0L &
+                 (is.na(retained_count) | retained_count == 0L)),
       "below_min_score",
       fifelse(
         is.na(in_street_name) | (is.na(in_postcode) & is.na(in_state) & is.na(in_locality)),
@@ -2151,6 +2252,7 @@ street_inputs AS (
   )]
 
   out[, c("candidate_count", "retained_count", "best_score") := NULL]
+  if (".ladder_below" %in% names(out)) out[, .ladder_below := NULL]
   out
 }
 

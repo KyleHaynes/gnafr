@@ -101,10 +101,16 @@ test_that("principal aliases share identity and alias filters remain effective",
   out <- gnaf_match(input, con, max_results = 5L, cache = FALSE, verbose = FALSE)
   expect_equal(out[address_detail_pid %in% c("ALIAS", "MUSGRAVE190")]$match_basis,
                rep("postcode_only", 2L))
-  linked <- gnaf_match(input, con, return_principal = TRUE, cache = FALSE, verbose = FALSE)
+  linked <- gnaf_match(input, con, return_principal = TRUE, cache = FALSE, verbose = FALSE,
+                       scoring = "legacy")
   expect_equal(linked$address_detail_pid, "MUSGRAVE190")
   expect_equal(linked$matched_address_detail_pid, "ALIAS")
   expect_equal(linked$match_basis, "postcode_only")
+  # The ladder prefers the principal when its locality alias adds nothing.
+  ladder <- gnaf_match(input, con, return_principal = TRUE, cache = FALSE, verbose = FALSE)
+  expect_equal(ladder$address_detail_pid, "MUSGRAVE190")
+  expect_equal(ladder$matched_address_detail_pid, "MUSGRAVE190")
+  expect_equal(ladder$status, "matched")
   core <- gnaf_match(input, con, include_aliases = FALSE, cache = FALSE, verbose = FALSE)
   expect_equal(core$address_detail_pid, "MUSGRAVE190")
   expect_equal(core$match_basis, "postcode_only")

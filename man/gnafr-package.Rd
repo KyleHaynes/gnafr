@@ -36,6 +36,7 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 \item \code{\link[=gnaf_rebuild_locality_index]{gnaf_rebuild_locality_index()}} - rebuild locality search index
 \item \code{\link[=gnaf_rebuild_street_type_index]{gnaf_rebuild_street_type_index()}} - rebuild street-type index
 \item \code{\link[=gnaf_rebuild_exact_index]{gnaf_rebuild_exact_index()}} - rebuild exact-label index
+\item \code{\link[=gnaf_rebuild_det_keys]{gnaf_rebuild_det_keys()}} - rebuild deterministic match keys
 }
 \item \strong{Custom addresses}
 \itemize{

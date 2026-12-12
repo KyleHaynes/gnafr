@@ -53,7 +53,8 @@
   "in_street_type", "street_type", "in_street_suffix", "street_suffix",
   "in_number_suffix", "in_lot_number", "lot_number", "in_flat_type",
   "flat_type", "in_flat_number", "flat_number", "in_level_type", "level_type",
-  "in_level_number", "level_number", "in_building_name", "building_name")
+  "in_level_number", "level_number", "in_building_name", "building_name",
+  "alias_type")
 
 # A private in-memory database for scoring pairs held in R.
 .scoring_con <- function() {
@@ -66,22 +67,26 @@
 }
 
 # Evaluate `select` (SQL over alias p) for every row of `pairs`, in row order.
-.query_pairs <- function(pairs, select) {
+# Each of `stages` adds columns computed from the ones before it. `extra` is a
+# named list of further columns (one value per row) the SQL may read.
+.query_pairs <- function(pairs, select, stages = character(), extra = list()) {
   n <- nrow(pairs)
   column <- function(name, cast, missing) {
     if (name %in% names(pairs)) suppressWarnings(cast(pairs[[name]])) else rep(missing, n)
   }
   frame <- c(
     lapply(stats::setNames(nm = .PAIR_INTEGER_COLUMNS), column, as.integer, NA_integer_),
-    lapply(stats::setNames(nm = .PAIR_CHARACTER_COLUMNS), column, as.character, NA_character_)
+    lapply(stats::setNames(nm = .PAIR_CHARACTER_COLUMNS), column, as.character, NA_character_),
+    extra
   )
   frame$pair_row <- seq_len(n)
   con <- .scoring_con()
   duckdb::duckdb_register(con, "__gnafr_pairs__", data.table::setDT(frame), overwrite = TRUE)
   on.exit(duckdb::duckdb_unregister(con, "__gnafr_pairs__"), add = TRUE)
+  from <- sprintf("(SELECT p.*, %s FROM __gnafr_pairs__ p) p", .pair_columns_sql("p", "p"))
+  for (stage in stages) from <- sprintf("(SELECT p.*, %s FROM %s) p", stage, from)
   data.table::setDT(DBI::dbGetQuery(con, sprintf(
-    "SELECT %s FROM (SELECT p.*, %s FROM __gnafr_pairs__ p) p ORDER BY p.pair_row",
-    select, .pair_columns_sql("p", "p"))))
+    "SELECT %s FROM %s ORDER BY p.pair_row", select, from)))
 }
 
 #' Score candidate pairs

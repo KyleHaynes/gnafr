@@ -49,7 +49,8 @@
 # v22: number/flat factors changed (same unit with another type 0.75, lot and
 # number-as-lot credit, inverted input ranges) without a version bump; cached
 # scores from v21 used the old formulas.
-.CACHE_ALGORITHM_VERSION <- 22L
+# v23: ladder scoring re-ranks candidates, so the stored winner can differ.
+.CACHE_ALGORITHM_VERSION <- 23L
 
 #' Show the current state of the match cache
 #'

@@ -18,6 +18,8 @@
 #
 #   GNAFR_ACC_SPLIT=tune GNAFR_ACC_N=5000 GNAFR_ACC_DB=... Rscript dev/benchmark_accuracy.R
 #
+# (GNAFR_ACC_SCORING=legacy compares against the weighted scoring.)
+#
 # `recall = TRUE` runs a second pass with max_results = 5 and min_score = 0
 # to measure candidate recall@5 (is the right PID anywhere in the top five?).
 #
@@ -166,10 +168,12 @@ run_accuracy_benchmark <- function(split = "tune", n = NULL,
 if (!interactive() && sys.nframe() == 0L) {
   if (nzchar(Sys.getenv("GNAFR_ACC_NODET", ""))) options(gnafr.det_keys = FALSE)
   n <- Sys.getenv("GNAFR_ACC_N", "")
+  scoring <- Sys.getenv("GNAFR_ACC_SCORING", "")
   acc <- run_accuracy_benchmark(
     split = Sys.getenv("GNAFR_ACC_SPLIT", "tune"),
     n = if (nzchar(n)) as.integer(n) else NULL,
     db = Sys.getenv("GNAFR_ACC_DB", "C:/temp/test3d.duckdb"),
+    match_args = if (nzchar(scoring)) list(scoring = scoring) else list(),
     recall = nzchar(Sys.getenv("GNAFR_ACC_RECALL", "")),
     save = if (nzchar(Sys.getenv("GNAFR_ACC_SAVE", ""))) Sys.getenv("GNAFR_ACC_SAVE") else NULL)
 }

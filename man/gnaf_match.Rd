@@ -25,7 +25,8 @@ gnaf_match(
   verbose = TRUE,
   return_principal = FALSE,
   return_primary = FALSE,
-  geographies = NULL
+  geographies = NULL,
+  scoring = c("ladder", "legacy")
 )
 }
 \arguments{
@@ -37,7 +38,8 @@ elements may be \code{NA} for rows that carry a PID instead.}
 
 \item{max_results}{Maximum number of matches to return per input.}
 
-\item{min_score}{Minimum total score (0-100) to include in results.}
+\item{min_score}{Minimum score (0-100) to include in results:
+\code{confidence} under ladder scoring, \code{total_score} under legacy.}
 
 \item{address_detail_pid}{Optional character vector of known GNAF
 \code{address_detail_pid} values, either length 1 or the same length as
@@ -139,6 +141,16 @@ for the final returned PID/source, after principal/primary resolution.
 Missing assignments remain \code{NA}; match order, ranks and scores are retained.
 See \code{\link{gnaf_list_geographies}}, \code{\link{gnaf_add_geography}} and
 \code{\link{gnaf_join_geographies}}. Column-name collisions are errors.}
+
+\item{scoring}{\code{"ladder"} (default) or \code{"legacy"}. The ladder
+re-scores the best few candidates found for each input: \code{confidence}
+starts from how deep the match reaches (\code{match_level}) and loses a
+fixed amount for each thing that had to be changed or assumed, after the
+Queensland geocoder and NSW Point. Under the ladder, \code{min_score}
+applies to \code{confidence}; inputs left unmatched are searched once more
+on a lower candidate floor. \code{"legacy"} returns the weighted
+\code{total_score} ranking of earlier versions, without the ladder columns,
+and is the only mode in which \code{weights} change the score.}
 }
 \value{
 A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
@@ -147,10 +159,40 @@ A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
   \code{weighted}, and is \code{NA} for unmatched inputs.
   \code{deterministic} means the parsed components named exactly one address
   after a single correction of the postcode, the locality or the street type
-  (see \code{\link{gnaf_rebuild_det_keys}}). Within each basis, candidates sort by
-  descending \code{total_score}, then nearest house number, then PID. Includes a standardised input string
-  for every row and retains
-  unmatched inputs with missing match columns.
+  (see \code{\link{gnaf_rebuild_det_keys}}). Includes a standardised input
+  string for every row and retains unmatched inputs with missing match
+  columns.
+
+  With \code{scoring = "ladder"}, candidates sort by descending
+  \code{confidence}, then identity bases first, then level, then
+  \code{total_score}, nearest house number and PID, and these columns are
+  added:
+  \describe{
+    \item{\code{confidence}}{0-100: the level's ceiling less deductions.
+      95 and over is safe to accept; 90-94 is right with small changes;
+      below 90 wants a look; below 70 is a guess.}
+    \item{\code{match_level}}{\code{SUBADDRESS} or \code{ADDRESS} (100),
+      \code{RANGE} (the number falls in a range address, 96),
+      \code{PRIMARY} (a unit was given but only the building's address was
+      found, 88), \code{UNIT_MISMATCH} (84), \code{STREET} (70) or
+      \code{LOCALITY} (40).}
+    \item{\code{status}}{\code{matched}, or \code{tied} / \code{ambiguous}
+      when another address scored the same or within 3 points.}
+    \item{\code{action}}{\code{accept}, \code{accept_with_changes} or
+      \code{review}.}
+    \item{\code{match_codes}}{One code per component, e.g.
+      \code{NR:Y;SN:E;LN:1;PC:N}: \code{Y} exact, \code{E} the same word
+      written differently, \code{1} one typing slip, \code{F} fuzzy,
+      \code{R} in range, \code{O} left out of the input, \code{U} not in the
+      address, \code{T} a different unit or level type, \code{N} conflict,
+      \code{-} neither has it. Components: number (\code{NR}), number
+      suffix (\code{NS}), unit (\code{UN}), level (\code{LV}), street name
+      (\code{SN}), type (\code{ST}), suffix (\code{SS}), locality
+      (\code{LN}), state (\code{SA}), postcode (\code{PC}), building
+      (\code{BN}). The same codes are in the \code{code_*} columns.}
+  }
+  With \code{scoring = "legacy"}, candidates sort within each basis by
+  descending \code{total_score}, then nearest house number, then PID.
 }
 \description{
 Uses an exact-identity search alongside five fuzzy retrieval paths:
