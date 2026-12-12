@@ -663,3 +663,16 @@
   x[is.na(x)] <- b
   x
 }
+
+# The meanings the browser needs to draw badges, bars and match-code chips
+# itself (see gnafrCells in gnafr-app.js), as JSON sent once with the page.
+.app_client_terms <- function() {
+  kinds <- c("action", "status", "match_level", "match_basis", "match_status")
+  terms <- lapply(.APP_GLOSSARY[kinds], function(k) lapply(k, function(t) list(label = t$label, tone = t$tone, short = t$short)))
+  json <- jsonlite::toJSON(list(terms = terms, codeMeaning = as.list(.APP_CODE_MEANING), codeTone = as.list(.APP_CODE_TONE),
+                                codeField = as.list(.APP_CODE_FIELD_NAME),
+                                ladder = list(accept = .LADDER$accept, change = .LADDER$accept_with_changes)),
+                           auto_unbox = TRUE)
+  # Keep "</" out of the inline script.
+  gsub("</", "<\\/", json, fixed = TRUE)
+}

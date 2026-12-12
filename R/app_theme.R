@@ -39,6 +39,7 @@
   shiny::addResourcePath("gnafr-app-assets", system.file("app", package = "gnafr"))
   shiny::tags$head(
     shiny::tags$link(rel = "stylesheet", href = "gnafr-app-assets/gnafr-app.css"),
+    shiny::tags$script(shiny::HTML(paste0("window.gnafrTerms = ", .app_client_terms(), ";"))),
     shiny::tags$script(src = "gnafr-app-assets/gnafr-app.js"),
     shiny::tags$style(shiny::HTML(jsdiffr::diff_css_default()))
   )

@@ -103,6 +103,13 @@
 
 .app_has <- function(fn) fn %in% getNamespaceExports("bslib")
 
+# Every output column, the chosen ones first and in their order: the picker
+# shows selected columns in the order of its choices.
+.app_batch_col_choices <- function(first = character()) {
+  cols <- unique(c(intersect(first, names(.APP_COLUMNS)), names(.APP_COLUMNS)))
+  stats::setNames(cols, paste0(vapply(cols, .gnaf_pretty_colname, ""), " (", cols, ")"))
+}
+
 # ---- The panel ---------------------------------------------------------------
 
 .app_opt <- function(widget, name, label, ...) {
@@ -115,7 +122,7 @@
 .app_options_ui <- function() {
   d <- .app_option_defaults()
   cols <- names(.APP_COLUMNS)
-  col_choices <- stats::setNames(cols, paste0(vapply(cols, .gnaf_pretty_colname, ""), " (", cols, ")"))
+  col_choices <- .app_batch_col_choices(d$batch_cols)
   section <- function(title, ...) shiny::div(class = "g-opt-section", .app_label(title), ...)
   content <- shiny::tagList(
     shiny::p(class = "g-hint", "How the app looks and behaves. How addresses are matched is under ",
@@ -199,7 +206,9 @@
       checkbox = shiny::updateCheckboxInput(session, id, value = isTRUE(v)),
       radio = shiny::updateRadioButtons(session, id, selected = v),
       select = shiny::updateSelectInput(session, id, selected = v),
-      selectize = shiny::updateSelectizeInput(session, id, selected = if (length(v)) v else character()))
+      selectize = if (id == "opt_batch_cols") {
+        shiny::updateSelectizeInput(session, id, choices = .app_batch_col_choices(v), selected = v)
+      } else shiny::updateSelectizeInput(session, id, selected = if (length(v)) v else character()))
   }
 }
 

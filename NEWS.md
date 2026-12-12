@@ -28,6 +28,9 @@
   size, which result columns show and in what order, the map background, and
   more. Save your options and match settings as your defaults and they come
   back next time. ([#37](https://github.com/KyleHaynes/gnafr/issues/37))
+- Batch results stay quick to page through, even with 100,000 addresses and
+  100 rows a page. A row's full details load when you open it.
+  ([#38](https://github.com/KyleHaynes/gnafr/issues/38))
 
 ## Match interpretation
 

@@ -193,3 +193,96 @@ document.addEventListener("click", function (e) {
   if (!x || !window.Shiny) return;
   Shiny.setInputValue("script_remove", x.getAttribute("data-gnafr-step-remove"), { priority: "event" });
 });
+
+// ---- Batch results: cells drawn in the browser -------------------------------
+// The server sends plain values; these turn them into the same badges, bars
+// and chips the R helpers make (.app_badge, .app_mini_meter, .app_code_chips),
+// using the meanings in window.gnafrTerms. Drawing here keeps a page of 100
+// rows quick however large the batch.
+(function () {
+  function esc(x) {
+    return String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function missing(v) {
+    return v === null || v === undefined || v === "" || v === "\u2014" || v === "NA" || (typeof v === "number" && isNaN(v));
+  }
+  function anchor(kind, value) {
+    return "gl-" + kind + "-" + String(value).toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  }
+  function badge(kind, value) {
+    if (missing(value)) return "";
+    var T = window.gnafrTerms || {}, t = ((T.terms || {})[kind] || {})[value];
+    if (!t) return '<span class="g-badge tone-muted">' + esc(value) + "</span>";
+    return '<a class="g-badge g-gl tone-' + esc(t.tone) + '" href="#' + anchor(kind, value) +
+      '" data-gnafr-tip="' + esc(t.short + " Click for the full explanation.") + '">' + esc(t.label) + "</a>";
+  }
+  function meter(v) {
+    if (missing(v)) return "\u2014";
+    var L = (window.gnafrTerms || {}).ladder || { accept: 95, change: 90 };
+    var colour = v >= L.accept ? "var(--g-accent)" : v >= L.change ? "var(--g-blue)" :
+                 v >= 70 ? "var(--g-amber)" : "var(--g-danger)";
+    return '<div class="g-mini-meter"><b>' + esc(v) + '</b><span class="t"><span style="width:' +
+      Math.max(0, Math.min(100, v)) + "%;background:" + colour + ';"></span></span></div>';
+  }
+  function chips(codes, hideAbsent) {
+    if (missing(codes)) return "";
+    var T = window.gnafrTerms || {}, out = [];
+    String(codes).split(";").forEach(function (part) {
+      var p = part.split(":");
+      if (p.length < 2) return;
+      var key = p[0], letter = p[1];
+      if (hideAbsent && letter === "-") return;
+      var field = (T.codeField || {})[key] || key, meaning = (T.codeMeaning || {})[letter];
+      var tip = key + ":" + letter + ". " + field + " " + (meaning || "has an unknown code") + ".";
+      out.push('<a class="g-chip tone-' + esc((T.codeTone || {})[letter] || "muted") + (letter === "-" ? " dim" : "") +
+        '" href="#' + anchor("code", letter) + '" data-gnafr-tip="' + esc(tip) + '"><span class="k">' + esc(key) +
+        '</span><span class="v">' + esc(letter) + "</span></a>");
+    });
+    return '<span class="g-chips">' + out.join("") + "</span>";
+  }
+  function address(cell) {
+    var r = cell.row;
+    return '<div><div class="g-addr">' + esc(r.matched ? (missing(cell.value) ? "\u2014" : cell.value) : "No match") +
+      '</div><div class="g-addr-in">' + esc(missing(r.input_raw) ? "(address ID only)" : r.input_raw) + "</div></div>";
+  }
+  function action(cell) {
+    var r = cell.row;
+    if (!r.matched) return "<div>" + badge("action", "unmatched") + "<br>" + badge("match_status", r.match_status) + "</div>";
+    return badge("action", cell.value);
+  }
+  function inspect(cell) {
+    var r = cell.row, raw = missing(r.input_raw) ? "" : r.input_raw;
+    var pid = raw === "" && !missing(r.address_detail_pid) ? r.address_detail_pid : "";
+    return '<button type="button" class="btn btn-sm btn-outline-secondary" data-gnafr-inspect="' + esc(raw) +
+      '" data-gnafr-inspect-pid="' + esc(pid) + '" data-gnafr-tip="Open this address in Single search, with every step shown.">Inspect</button>';
+  }
+
+  // Row details are built by the server (the same R code as everywhere else)
+  // only when a row is opened, then kept for the rest of the batch.
+  var cache = {}, asked = {};
+  function details(run, row) {
+    var key = run + ":" + row.input_id + ":" + (missing(row.match_rank) ? 0 : row.match_rank);
+    if (cache[key]) return cache[key];
+    if (!asked[key] && window.Shiny) {
+      asked[key] = true;
+      Shiny.setInputValue("batch_details", { run: run, input_id: row.input_id,
+        match_rank: missing(row.match_rank) ? null : row.match_rank, key: key }, { priority: "event" });
+    }
+    return '<div class="g-details g-hint" data-gnafr-details="' + esc(key) + '">Reading this row\u2026</div>';
+  }
+  function fill(msg) {
+    cache[msg.key] = msg.html;
+    document.querySelectorAll('[data-gnafr-details="' + msg.key + '"]').forEach(function (el) {
+      el.outerHTML = msg.html;
+    });
+  }
+  function hook() {
+    if (window.Shiny && Shiny.addCustomMessageHandler) Shiny.addCustomMessageHandler("gnafr-details", fill);
+    else setTimeout(hook, 50);
+  }
+  hook();
+
+  window.gnafrCells = { badge: badge, meter: meter, chips: chips, address: address, action: action,
+                        inspect: inspect, details: details, esc: esc };
+})();

@@ -25,6 +25,7 @@ Imports:
     ggplot2,
     grDevices,
     jsdiffr,
+    jsonlite,
     later,
     leaflet,
     leaflet.extras,

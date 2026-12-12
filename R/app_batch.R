@@ -489,7 +489,25 @@
     })
   })
 
-  output$results_table <- reactable::renderReactable(.app_results_table(matches()$data, input$matches_cols, prefs()))
+  output$results_table <- reactable::renderReactable(.app_results_table(
+    matches()$data, input$matches_cols, prefs(), run = basename(completed()$directory %||% "none")))
+  # A row opened in the results table: send its details.
+  shiny::observeEvent(input$batch_details, {
+    ask <- input$batch_details
+    run <- completed()
+    shiny::req(!is.null(run), identical(ask$run, basename(run$directory)))
+    id <- suppressWarnings(as.integer(ask$input_id))
+    rank <- suppressWarnings(as.integer(ask$match_rank))
+    shiny::req(length(id) == 1L, !is.na(id))
+    where <- sprintf("WHERE input_id = %d AND %s", id,
+                     if (!length(rank) || is.na(rank)) "match_rank IS NULL" else sprintf("match_rank = %d", rank))
+    r <- tryCatch(as.data.frame(DBI::dbGetQuery(reader, sprintf("SELECT * FROM %s %s LIMIT 1",
+                                                                .app_records(run$directory, "matches"), where))),
+                  error = function(e) data.frame())
+    r[] <- lapply(r, unname)
+    html <- if (nrow(r)) .app_row_details(r) else .app_hint("This row could not be read.")
+    session$sendCustomMessage("gnafr-details", list(key = ask$key, html = as.character(html)))
+  })
   output$parsed_table <- reactable::renderReactable({
     d <- parsed()$data
     p <- prefs()
@@ -588,59 +606,56 @@
                         "match_level", "match_basis", "match_codes", "text_similarity", "n_sources",
                         "address_detail_pid", "input_raw", "matched", "match_status", "total_score")
 
-.app_results_table <- function(results, extra = NULL, prefs = NULL) {
+# The panel under an opened results row: how the input was read, and notes
+# on the match. Built on the server when the row is first opened.
+.app_row_details <- function(r) {
+  shiny::div(class = "g-details",
+    .app_parts_table(r, show_candidate = isTRUE(r$matched)),
+    if (isTRUE(r$matched)) shiny::div(class = "g-verdict-say", style = "margin-top:8px;", .app_verdict_notes(r)))
+}
+
+# The Batch results table. Cells arrive as plain values and are drawn in the
+# browser (gnafrCells in gnafr-app.js), and a row's details are fetched only
+# when it is opened, so a page costs the same however large the batch.
+# `run` names the batch, so details from an earlier batch are never reused.
+.app_results_table <- function(results, extra = NULL, prefs = NULL, run = "batch") {
   results <- as.data.frame(results)
   results[] <- lapply(results, unname)
-  ladder <- "action" %in% names(results)
   chosen <- if (length(prefs$batch_cols)) prefs$batch_cols else .APP_OPTIONS$batch_cols$default
-  needed <- c("input_raw", "matched", "match_status")
+  needed <- c("input_id", "match_rank", "input_raw", "matched", "match_status", "address_detail_pid")
   shown <- intersect(unique(c(chosen, extra, needed)), names(results))
   data <- results[, shown, drop = FALSE]
   data <- cbind(data.frame(inspect = rep("", nrow(data))), data)
   hidden <- setdiff(needed, chosen)
+  js <- function(body) reactable::JS(sprintf("function(cell) { return %s; }", body))
+  badge <- function(kind) js(sprintf("gnafrCells.badge(%s, cell.value)", encodeString(kind, quote = "'")))
+  hide_absent <- if (isTRUE(prefs$show_absent)) "false" else "true"
   defs <- list(
     input_id = .app_col("input_id", "#", maxWidth = 60, align = "center"),
     match_rank = .app_col("match_rank", "Rank", maxWidth = 60, align = "center"),
-    address_label = .app_col("address_label", "Matched address / your input", minWidth = 300, cell = function(v, i) {
-      r <- results[i, ]
-      shiny::div(shiny::div(class = "g-addr", if (isTRUE(r$matched)) v else "No match"),
-                 shiny::div(class = "g-addr-in", .app_na(r$input_raw, "(address ID only)")))
-    }),
-    action = .app_col("action", "Action", minWidth = 150, cell = function(v, i) {
-      r <- results[i, ]
-      if (!isTRUE(r$matched)) return(shiny::div(.app_term_badge("action", "unmatched"), shiny::tags$br(),
-                                               .app_term_badge("match_status", r$match_status)))
-      .app_term_badge("action", v)
-    }),
-    confidence = .app_col("confidence", "Confidence", minWidth = 120, cell = function(v) .app_mini_meter(v)),
-    status = .app_col("status", "Status", minWidth = 105, cell = function(v) .app_term_badge("status", v)),
-    match_level = .app_col("match_level", "Level", minWidth = 125, cell = function(v) .app_term_badge("match_level", v)),
-    match_basis = .app_col("match_basis", "Found by", minWidth = 120, cell = function(v) .app_term_badge("match_basis", v)),
-    match_codes = .app_col("match_codes", "Match codes", minWidth = 300, cell = function(v) .app_code_chips(v, hide_absent = !isTRUE(prefs$show_absent))),
+    address_label = .app_col("address_label", "Matched address / your input", minWidth = 300,
+                             cell = js("gnafrCells.address(cell)"), html = TRUE, na = ""),
+    action = .app_col("action", "Action", minWidth = 150, cell = js("gnafrCells.action(cell)"), html = TRUE, na = ""),
+    confidence = .app_col("confidence", "Confidence", minWidth = 120, cell = js("gnafrCells.meter(cell.value)"), html = TRUE, na = ""),
+    status = .app_col("status", "Status", minWidth = 105, cell = badge("status"), html = TRUE, na = ""),
+    match_level = .app_col("match_level", "Level", minWidth = 125, cell = badge("match_level"), html = TRUE, na = ""),
+    match_basis = .app_col("match_basis", "Found by", minWidth = 120, cell = badge("match_basis"), html = TRUE, na = ""),
+    match_codes = .app_col("match_codes", "Match codes", minWidth = 300,
+                           cell = js(sprintf("gnafrCells.chips(cell.value, %s)", hide_absent)), html = TRUE, na = ""),
     text_similarity = .app_col("text_similarity", "Text alike", maxWidth = 95, align = "center",
                                format = reactable::colFormat(digits = 0)),
     n_sources = .app_col("n_sources", "Sources", maxWidth = 80, align = "center"),
     address_detail_pid = .app_col("address_detail_pid", "Address ID", minWidth = 150),
     total_score = .app_col("total_score", "Weighted score", maxWidth = 110, align = "center"),
-    inspect = reactable::colDef(name = "", maxWidth = 90, sortable = FALSE, cell = function(v, i) {
-      r <- results[i, ]
-      shiny::tags$button(type = "button", class = "btn btn-sm btn-outline-secondary",
-        `data-gnafr-inspect` = .app_na(r$input_raw, ""),
-        `data-gnafr-inspect-pid` = if (is.na(r$input_raw)) .app_na(r$address_detail_pid, "") else "",
-        `data-gnafr-tip` = "Open this address in Single search, with every step shown.", "Inspect")
-    }))
+    inspect = reactable::colDef(name = "", maxWidth = 90, sortable = FALSE, html = TRUE,
+                                cell = js("gnafrCells.inspect(cell)")))
   for (k in setdiff(names(data), names(defs))) defs[[k]] <- .app_col(k, .gnaf_pretty_colname(k), minWidth = 110)
   for (k in intersect(hidden, names(defs))) defs[[k]]$show <- FALSE
   reactable::reactable(data, columns = defs[names(data)], pagination = FALSE, sortable = FALSE, resizable = TRUE,
     highlight = TRUE, striped = isTRUE(prefs$striped), wrap = !isFALSE(prefs$wrap),
     compact = !identical(prefs$density, "comfortable"), theme = .app_table_theme(prefs),
-    details = function(i) {
-      r <- results[i, , drop = FALSE]
-      shiny::div(class = "g-details",
-        .app_parts_table(r, show_candidate = isTRUE(r$matched)),
-        if (isTRUE(r$matched)) shiny::div(class = "g-verdict-say", style = "margin-top:8px;",
-                                          .app_verdict_notes(r)))
-    })
+    details = reactable::colDef(name = "", width = 36, html = TRUE, details = reactable::JS(sprintf(
+      "function(row) { return gnafrCells.details(%s, row.values); }", encodeString(run, quote = "'")))))
 }
 
 .app_diff_table <- function(results, input, prefs = NULL) {

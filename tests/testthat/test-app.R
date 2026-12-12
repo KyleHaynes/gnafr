@@ -272,3 +272,26 @@ test_that("options change the tables and can be saved and put back", {
   expect_false("confidence" %in% ids)
   unlink(file)
 })
+
+test_that("the results table sends plain values and builds row details on request", {
+  terms <- jsonlite::fromJSON(.app_client_terms(), simplifyVector = FALSE)
+  expect_identical(terms$terms$action$review$label, .APP_GLOSSARY$action$review$label)
+  expect_identical(terms$codeMeaning$Y, unname(.APP_CODE_MEANING["Y"]))
+  expect_equal(terms$ladder$accept, .LADDER$accept)
+
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con))
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
+    address_detail_pid = "G1", address_label = "10 TEST ROAD, BRISBANE QLD 4000", number_first = 10L,
+    street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
+    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
+  res <- .gnaf_prepare_app_results(gnaf_match(c("10 TEST ROAD BRISBANE", "zzz"), con, verbose = FALSE, cache = FALSE))
+  json <- as.character(htmlwidgets:::toJSON(.app_results_table(res, NULL, list(), run = "run-1")$x))
+  # Cells are drawn in the browser: no badge markup is sent with the rows.
+  expect_false(grepl("g-badge", json, fixed = TRUE))
+  expect_match(json, "gnafrCells.badge", fixed = TRUE)
+  expect_match(json, "gnafrCells.details('run-1'", fixed = TRUE)
+  html <- as.character(.app_row_details(as.data.frame(res)[1, , drop = FALSE]))
+  expect_match(html, "g-details", fixed = TRUE)
+})
