@@ -203,6 +203,10 @@
     x, "&(?:NBSP|#0*(?:32|160)|#X0*(?:20|A0));", " "
   )
   x <- stringi::stri_replace_all_regex(x, "[\\p{Z}\\s]+", " ")
+  # Placeholders some suppliers put in empty fields ("XXX, 5 SMITH ST").
+  x <- stringi::stri_replace_all_regex(x, "\\bX{3,}\\b", " ")
+  x <- stringi::stri_replace_all_regex(x, "^[\\s,]+|[\\s,]+$", "")
+  x <- stringi::stri_replace_all_regex(x, ",(?:\\s*,)+", ",")
   x <- stringi::stri_replace_all_regex(x, "[\u2010-\u2015\u2212]", "-")
   x <- stringi::stri_replace_all_regex(
     x, "(?<=[A-Z0-9])\\s*([-/])\\s*(?=[A-Z0-9])", "$1"

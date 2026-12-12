@@ -50,7 +50,9 @@
 # number-as-lot credit, inverted input ranges) without a version bump; cached
 # scores from v21 used the old formulas.
 # v23: ladder scoring re-ranks candidates, so the stored winner can differ.
-.CACHE_ALGORITHM_VERSION <- 23L
+# v24: parse repairs (missing street type, spaced number suffix), alias-aware
+#      shortlists and the name-plus-type key change which address wins.
+.CACHE_ALGORITHM_VERSION <- 24L
 
 #' Show the current state of the match cache
 #'

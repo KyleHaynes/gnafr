@@ -53,8 +53,9 @@
   col <- function(x) paste0(i, ".", x)
   list(
     num1 = sprintf("COALESCE(CAST(%s AS VARCHAR), '')", col("in_number_first")),
-    # An end before the start (a truncated "192-19") carries no range.
-    num2 = sprintf("CASE WHEN %1$s > %2$s THEN CAST(%1$s AS VARCHAR) ELSE '' END",
+    # An end before the start (a truncated "192-19") carries no range; an end
+    # equal to it does ("3A-3B").
+    num2 = sprintf("CASE WHEN %1$s >= %2$s THEN CAST(%1$s AS VARCHAR) ELSE '' END",
       col("in_number_last"), col("in_number_first")),
     nsuf = .score_value_sql(col("in_number_suffix")),
     flat = .score_identifier_value_sql(col("in_flat_number")),
@@ -182,7 +183,7 @@ gnaf_rebuild_det_keys <- function(con) {
 # A hit is verified against the row that produced the key: its key string is
 # recomputed and compared with the input's, so a hash collision can never
 # answer an input. A supplied state must also agree.
-.det_key_match <- function(con, parsed, weights, min_score) {
+.det_key_match <- function(con, parsed, weights, min_score, keep_named = FALSE) {
   cols <- c("input_id", "in_number_first", "in_number_last", "in_number_suffix",
             "in_flat_number", "in_level_number", "in_lot_number", "in_street_name",
             "in_street_type", "in_street_suffix", "in_locality", "in_postcode", "in_state")
@@ -203,9 +204,21 @@ gnaf_rebuild_det_keys <- function(con) {
     street_type = "i.in_postcode IS NOT NULL AND i.in_locality IS NOT NULL"
   )
   input_keys <- paste(vapply(names(.DET_KINDS), function(k) sprintf(
-    "SELECT i.input_id, %d AS kind, %s AS key_string FROM __gnafr_det_in__ i WHERE %s",
-    .DET_KINDS[[k]], .det_key_string_sql(in_fields, .DET_KINDS[[k]]), kind_ok[[k]]),
-    character(1L)), collapse = "\nUNION ALL\n")
+    "SELECT i.input_id, %d AS kind, %d AS tag, %s AS key_string FROM __gnafr_det_in__ i WHERE %s",
+    .DET_KINDS[[k]], .DET_KINDS[[k]], .det_key_string_sql(in_fields, .DET_KINDS[[k]]),
+    kind_ok[[k]]), character(1L)), collapse = "\nUNION ALL\n")
+  # A second reading of an input with a street type: the "type" is the last
+  # word of the name and the real type was left out ("8 PARK RISE" for PARK
+  # RISE LANE). It is looked up among the keys without a street type (tag 5).
+  in_fields_named <- in_fields
+  in_fields_named$street <- .score_name_value_sql(
+    "(i.in_street_name || ' ' || i.in_street_type)")
+  input_keys <- paste0(input_keys, sprintf("
+    UNION ALL
+    SELECT i.input_id, %d AS kind, 5 AS tag, %s AS key_string FROM __gnafr_det_in__ i
+    WHERE i.in_street_type IS NOT NULL AND %s",
+    .DET_KINDS[["street_type"]], .det_key_string_sql(in_fields_named, .DET_KINDS[["street_type"]]),
+    kind_ok[["street_type"]]))
 
   has_sti <- DBI::dbExistsTable(con, "gnaf_street_type_index")
   sti_join <- if (has_sti)
@@ -225,7 +238,7 @@ gnaf_rebuild_det_keys <- function(con) {
   joined <- setDT(DBI::dbGetQuery(con, sprintf("
     WITH ik AS (%s),
     hit AS MATERIALIZED (
-      SELECT ik.input_id, ik.kind, ik.key_string, d.principal_pid, d.src_rowid,
+      SELECT ik.input_id, ik.kind, ik.tag, ik.key_string, d.principal_pid, d.src_rowid,
              d.via_alias, d.n_principal
       FROM ik JOIN gnaf_det_keys d ON d.kind = ik.kind AND d.key = hash(ik.key_string)
     ),
@@ -237,25 +250,34 @@ gnaf_rebuild_det_keys <- function(con) {
       FROM gnaf_addresses a %s
       WHERE a.rowid IN (SELECT src_rowid FROM hit WHERE n_principal = 1)
     ),
-    checked AS (
+    verified AS (
       SELECT h.*, h.n_principal = 1 AND COALESCE(h.key_string = CASE h.kind %s END, FALSE) AS ok
       FROM hit h LEFT JOIN src g ON g.rid = h.src_rowid
+    ),
+    -- Reading the type word as part of the name uses every word the input
+    -- gave; it outranks the ordinary reading that needs the type changed.
+    checked AS (
+      SELECT * FROM (
+        SELECT v.*, bool_or(v.tag = 5 AND v.ok) OVER (PARTITION BY v.input_id) AS named_hit
+        FROM verified v
+      ) WHERE NOT (named_hit AND tag = %d)
     ),
     picked AS (
       SELECT input_id, min(kind) FILTER (WHERE ok) AS det_kind,
              arg_min(src_rowid, kind) FILTER (WHERE ok) AS src_rowid,
              count(DISTINCT principal_pid) FILTER (WHERE ok) AS n_targets,
              count(*) FILTER (WHERE NOT ok) AS n_doubtful,
-             arg_min(via_alias, kind) FILTER (WHERE ok) AS via_alias
+             arg_min(via_alias, kind) FILTER (WHERE ok) AS via_alias,
+             bool_or(tag = 5) FILTER (WHERE ok) AS det_named
       FROM checked GROUP BY input_id
     )
-    SELECT p.input_id, p.det_kind, p.via_alias, %s
+    SELECT p.input_id, p.det_kind, p.via_alias, p.det_named, %s
     FROM picked p JOIN gnaf_addresses g ON g.rowid = p.src_rowid
     WHERE p.n_targets = 1 AND p.n_doubtful = 0",
     input_keys, eff_name, eff_type, sti_join,
     paste(vapply(.DET_KINDS, function(k) sprintf("WHEN %d THEN %s", k,
       .det_key_string_sql(src_fields, k)), character(1L)), collapse = " "),
-    .GNAF_SELECT_COLS)))
+    .DET_KINDS[["street_type"]], .GNAF_SELECT_COLS)))
   if (nrow(joined) == 0L) return(NULL)
   joined <- parsed[joined, on = "input_id", nomatch = 0L]
   # A state may be added, never changed.
@@ -274,7 +296,10 @@ gnaf_rebuild_det_keys <- function(con) {
   joined <- .score_pairs(joined, weights = weights)
   .set_exact_match_basis(joined, con)
   joined[match_basis != "exact_components", match_basis := "deterministic"]
-  joined <- joined[total_score >= min_score]
+  # The weighted total undervalues the name-plus-type reading (PARK vs PARK
+  # RISE); the ladder, which re-scores every hit, may keep it regardless.
+  joined <- joined[total_score >= min_score | (keep_named & det_named %in% TRUE)]
+  joined[, det_named := NULL]
   if (nrow(joined) == 0L) return(NULL)
   joined[, match_rank := 1L]
   joined

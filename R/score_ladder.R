@@ -118,6 +118,9 @@
                                   street_sim, .LADDER$street_match_sim))
   whole <- function(code) sprintf("CASE WHEN %s THEN 'equivalent' ELSE %s END",
                                   col("lad_eq_full"), code)
+  # The input's type word was part of the name: its real type was left out.
+  type_code <- sprintf("CASE WHEN %s THEN 'omitted' ELSE %s END", col("lad_eq_notype"),
+    whole(presence(col("mt_in_street_type"), col("mt_street_type"))))
   c(
     sprintf("%s AS lad_street_sim", street_sim),
     sprintf("%s AS lad_locality_sim", loc_sim),
@@ -130,8 +133,7 @@
     sprintf(paste0("CASE WHEN %1$s = '' THEN 'omitted' WHEN %1$s = %2$s THEN 'exact' ",
       "ELSE 'conflict' END AS code_state"), .score_value_sql(col("in_state")),
       .score_value_sql(col("state"))),
-    sprintf("%s AS code_street_type",
-            whole(presence(col("mt_in_street_type"), col("mt_street_type")))),
+    sprintf("%s AS code_street_type", type_code),
     sprintf("%s AS code_street_suffix",
             whole(presence(col("mt_in_street_suffix"), col("mt_street_suffix")))),
     sprintf("%s AS code_number", number),
@@ -275,17 +277,22 @@
 }
 
 # Per pair: lad_eq_cost, the cost of reading the input street as the
-# candidate's (NA if it cannot be), and lad_eq_full, TRUE when that needed the
+# candidate's (NA if it cannot be); lad_eq_full, TRUE when that needed the
 # name, type and suffix read together (which catches a street type the parser
-# left in the name, as in "CASTLES RD" + "SOUTH").
+# left in the name, as in "CASTLES RD" + "SOUTH"); and lad_eq_notype, TRUE
+# when the input's "type" is really the last word of the name and the real
+# type was left out ("52 HOME HILL, AYR" read as HOME + HILL for HOME HILL
+# ROAD; the parser may also have respelled that word, FOUR as FORD).
 .ladder_street_equiv <- function(pairs) {
   n <- nrow(pairs)
   out <- rep(NA_real_, n)
   whole <- rep(FALSE, n)
+  notype <- rep(FALSE, n)
   i_name <- .score_name_value(.pair_column(pairs, "in_street_name"))
   g_name <- .score_name_value(.pair_column(pairs, "street_name"))
   todo <- which(nzchar(i_name) & nzchar(g_name) & i_name != g_name)
-  if (!length(todo)) return(list(lad_eq_cost = out, lad_eq_full = whole))
+  if (!length(todo)) return(list(lad_eq_cost = out, lad_eq_full = whole,
+                                 lad_eq_notype = notype))
   full <- function(name, type, suffix) {
     paste(name[todo], .score_value(.pair_column(pairs, type))[todo],
           .score_value(.pair_column(pairs, suffix))[todo])
@@ -300,9 +307,50 @@
   full_cost <- rep(NA_real_, length(todo))
   full_cost[retry] <- vapply(retry, function(k)
     .ladder_words_cost(ifw[[k]], gfw[[k]], allow_extra = TRUE), numeric(1L))
-  out[todo] <- ifelse(is.na(names_cost), full_cost, names_cost)
+  # Name plus the input's type word against the candidate's name alone, when
+  # the candidate has a type of its own that the input does not show.
+  i_type <- .score_value(.pair_column(pairs, "in_street_type"))[todo]
+  g_type <- .score_value(.pair_column(pairs, "street_type"))[todo]
+  again <- retry[is.na(full_cost[retry]) & nzchar(i_type[retry]) &
+                   nzchar(g_type[retry]) & i_type[retry] != g_type[retry]]
+  notype_cost <- rep(NA_real_, length(todo))
+  if (length(again)) {
+    names_again <- i_name[todo][again]
+    inw <- .ladder_street_words(paste(names_again, i_type[again]))
+    notype_cost[again] <- vapply(seq_along(again), function(k)
+      .ladder_words_cost(inw[[k]], gw[[again[k]]]), numeric(1L))
+    # The parser may have respelled the word as the nearest street type (FOUR
+    # as FORD, PAULS as PALMS); compare the word as it was typed, too.
+    if ("input_raw" %in% names(pairs)) {
+      typed <- .ladder_typed_word_after(pairs$input_raw[todo][again], names_again)
+      use <- which(is.na(notype_cost[again]) & !is.na(typed))
+      if (length(use)) {
+        tw <- .ladder_street_words(paste(names_again[use], typed[use]))
+        notype_cost[again[use]] <- vapply(seq_along(use), function(k)
+          .ladder_words_cost(tw[[k]], gw[[again[use[k]]]]), numeric(1L))
+      }
+    }
+  }
+  cost <- ifelse(is.na(names_cost), ifelse(is.na(full_cost), notype_cost, full_cost),
+                 names_cost)
+  out[todo] <- cost
   whole[todo] <- is.na(names_cost) & !is.na(full_cost)
-  list(lad_eq_cost = out, lad_eq_full = whole)
+  notype[todo] <- is.na(names_cost) & is.na(full_cost) & !is.na(notype_cost)
+  list(lad_eq_cost = out, lad_eq_full = whole, lad_eq_notype = notype)
+}
+
+# The word typed straight after a street name's last word in the raw input
+# (NA when it cannot be found). SAINT and MOUNT may have been typed ST and MT.
+.ladder_typed_word_after <- function(raw, name) {
+  raw <- toupper(raw)
+  last <- sub("^.* ", "", name)
+  last <- ifelse(last == "SAINT", "(?:SAINT|ST)", ifelse(last == "MOUNT", "(?:MOUNT|MT)",
+                                                      gsub("([^A-Z0-9 ])", "\\\\\\1", last)))
+  vapply(seq_along(raw), function(k) {
+    if (is.na(raw[k]) || !nzchar(last[k])) return(NA_character_)
+    m <- regmatches(raw[k], regexec(paste0("\\b", last[k], "\\s+([A-Z]+)\\b"), raw[k], perl = TRUE))[[1L]]
+    if (length(m) == 2L) m[2L] else NA_character_
+  }, character(1L))
 }
 
 # Ladder columns for pairs held in R (parsed in_* columns plus candidate

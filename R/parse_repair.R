@@ -1,0 +1,125 @@
+# Parse repairs that need the database.
+#
+# address_parse() works from the text alone, so some splits cannot be known
+# until the lookup is at hand. These repairs run in gnaf_match() after
+# parsing, change only the rows they recognise, and only when the lookup
+# confirms the new reading (see also .recover_missing_locality()).
+
+# "12 A SMITH ST": a letter typed apart from its number. Street names can
+# start with an initial (T E PETERS DRIVE, J HICKEY AVENUE), so the letter is
+# moved to the number only when the street as parsed ("A SMITH") does not
+# exist in the input's postcode or suburb and the rest ("SMITH") does.
+.repair_spaced_number_suffix <- function(con, parsed) {
+  idx <- parsed[, which(!is.na(in_number_first) & is.na(in_number_suffix) &
+    !is.na(in_street_name) & grepl("^[A-Z] [A-Z]", in_street_name) &
+    (!is.na(in_postcode) | !is.na(in_locality)))]
+  if (!length(idx)) return(invisible(NULL))
+  check <- data.table(row = idx, full = parsed$in_street_name[idx],
+                      rest = substring(parsed$in_street_name[idx], 3L),
+                      postcode = as.integer(parsed$in_postcode[idx]),
+                      locality = parsed$in_locality[idx])
+  duckdb::duckdb_register(con, "__gnafr_suffix_check__", check, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_suffix_check__"), silent = TRUE), add = TRUE)
+  area <- "(g.postcode = c.postcode OR g.locality_name = c.locality)"
+  streets <- paste(vapply(intersect(c("gnaf_addresses", "custom_addresses"),
+                                    DBI::dbListTables(con)), function(t)
+    sprintf("SELECT street_name, postcode, locality_name FROM %s", t), ""),
+    collapse = " UNION ALL ")
+  found <- setDT(DBI::dbGetQuery(con, sprintf("
+    WITH g AS (%2$s)
+    SELECT DISTINCT c.row, 'full' AS which FROM __gnafr_suffix_check__ c
+      JOIN g ON g.street_name = c.full WHERE %1$s
+    UNION ALL
+    SELECT DISTINCT c.row, 'rest' AS which FROM __gnafr_suffix_check__ c
+      JOIN g ON g.street_name = c.rest WHERE %1$s", area, streets)))
+  fix <- setdiff(found[which == "rest", row], found[which == "full", row])
+  if (!length(fix)) return(invisible(NULL))
+  set(parsed, fix, "in_number_suffix", substr(parsed$in_street_name[fix], 1L, 1L))
+  set(parsed, fix, "in_street_name", substring(parsed$in_street_name[fix], 3L))
+  invisible(NULL)
+}
+
+# "122 MOUNT COTTON CAPALABA QLD 4157": with no street type and no commas the
+# parser cannot tell where the street ends, and guesses street MOUNT, suburb
+# COTTON CAPALABA. When that suburb is not one the postcode has (exactly or
+# within one typing slip), its leading words go back to the street until what
+# is left is a known suburb of the postcode ("CAPALABA"). If no ending is a
+# suburb, the input named none: "MOUNT COTTON, QLD 4157" is all street.
+#
+# A compass word read as the street type is treated the same way, but only
+# when it starts a known suburb: "5 SMITH NORTH LAKES QLD 4509" is SMITH in
+# NORTH LAKES, though NORTH is also a (rare) street type.
+.UNTYPED_COMPASS_TYPES <- c("NORTH", "SOUTH", "EAST", "WEST")
+
+.recover_untyped_locality <- function(con, parsed) {
+  idx <- parsed[, which(!is.na(in_locality) & !is.na(in_street_name) &
+    (is.na(in_street_type) | in_street_type %in% .UNTYPED_COMPASS_TYPES) &
+    !is.na(in_postcode))]
+  # A comma before the suburb settles where the street ended ("88 THE
+  # ESPLANADE, SURFERS PRSD"): a misspelt suburb stays a suburb.
+  if (length(idx) && "input_raw" %in% names(parsed)) {
+    first <- sub(" .*$", "", parsed$in_locality[idx])
+    comma <- vapply(seq_along(idx), function(k) grepl(
+      paste0(",\\s*", gsub("([^A-Z0-9])", "\\\\\\1", first[k]), "\\b"),
+      toupper(parsed$input_raw[idx[k]]), perl = TRUE), logical(1L))
+    idx <- idx[!comma]
+  }
+  if (!length(idx)) return(invisible(NULL))
+  rows <- data.table(row = idx, postcode = as.integer(parsed$in_postcode[idx]),
+                     state = parsed$in_state[idx], locality = parsed$in_locality[idx])
+  query <- function(dt, sql) {
+    duckdb::duckdb_register(con, "__gnafr_untyped__", dt, overwrite = TRUE)
+    on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_untyped__"), silent = TRUE))
+    setDT(DBI::dbGetQuery(con, sql))
+  }
+  # Suburbs the postcode has, as typed or one slip away, are left alone.
+  known <- query(rows, "
+    SELECT DISTINCT c.row FROM __gnafr_untyped__ c
+    JOIN gnaf_locality_index l ON l.postcode = c.postcode
+     AND (c.state IS NULL OR l.state = c.state)
+    WHERE l.locality_name = c.locality
+       OR (ABS(LENGTH(l.locality_name) - LENGTH(c.locality)) <= 1
+           AND damerau_levenshtein(l.locality_name, c.locality) <= 1)")
+  rows <- rows[!row %in% known$row]
+  if (!nrow(rows)) return(invisible(NULL))
+
+  compass <- !is.na(parsed$in_street_type[rows$row])
+  words <- strsplit(paste(parsed$in_street_name[rows$row],
+    ifelse(compass, parsed$in_street_type[rows$row], ""), rows$locality), "\\s+")
+  n_words <- lengths(words)
+  tries <- rbindlist(lapply(3:1, function(k) {
+    ok <- which(n_words > k)
+    if (!length(ok)) return(NULL)
+    data.table(row = rows$row[ok], k = k, postcode = rows$postcode[ok], state = rows$state[ok],
+      suffix = vapply(words[ok], function(w) paste(utils::tail(w, k), collapse = " "), ""),
+      prefix = vapply(words[ok], function(w) paste(utils::head(w, length(w) - k), collapse = " "), ""))
+  }))
+  tries <- tries[prefix != "THE"]
+  hits <- if (nrow(tries)) query(tries, "
+    SELECT DISTINCT c.row, c.k, c.suffix, c.prefix FROM __gnafr_untyped__ c
+    JOIN gnaf_locality_index l ON l.postcode = c.postcode AND l.locality_name = c.suffix
+     AND (c.state IS NULL OR l.state = c.state)") else data.table()
+  if (nrow(hits)) {
+    # The longest suburb wins, so RIVER HEIGHTS is not cut to HEIGHTS.
+    setorder(hits, row, -k)
+    hits <- hits[!duplicated(row)]
+    # A compass type moves only into a suburb it begins (NORTH LAKES).
+    type_now <- parsed$in_street_type[hits$row]
+    hits <- hits[is.na(type_now) | startsWith(suffix, paste0(type_now, " "))]
+  }
+  if (nrow(hits)) {
+    set(parsed, hits$row, "in_locality", hits$suffix)
+    # A lone trailing letter abbreviates a street type ("34 ELM A WOODRIDGE").
+    street <- sub("^(.+) [A-Z]$", "\\1", hits$prefix)
+    set(parsed, hits$row, "in_street_name", street)
+    set(parsed, hits$row, "in_street_type", NA_character_)
+  }
+  # With no known suburb at the end, only an untyped street absorbs it.
+  none <- setdiff(rows$row[!compass], hits$row %||% integer())
+  if (length(none)) {
+    set(parsed, none, "in_street_name",
+        paste(parsed$in_street_name[none], parsed$in_locality[none]))
+    set(parsed, none, "in_locality", NA_character_)
+  }
+  invisible(NULL)
+}

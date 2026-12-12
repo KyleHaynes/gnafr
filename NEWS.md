@@ -17,6 +17,29 @@
 - Shortened or reworded street names now match, such as "Gly" for Gully,
   "Saint" for St or "Mount" for Mt.
 - The old scoring is still there for now: use `scoring = "legacy"`.
+- Addresses that are spelt right, or have just one slip (a wrong or missing
+  postcode, suburb or street type), are now matched straight away, without
+  guesswork. These show `match_basis = "deterministic"`. If an address could
+  be more than one place, it still goes through the normal scoring.
+- A result whose candidates all scored too low now says `below_min_score`
+  instead of `no_candidate`.
+
+## Addresses with missing parts
+
+- Addresses written without a street type now match far more often, for
+  example "52 Home Hill, Ayr" for Home Hill Road, or "8 Park Rise, Bli Bli" for
+  Park Rise Lane.
+- Without a street type or commas, the known suburbs are used to tell where
+  the street ends: "122 Mount Cotton Capalaba 4157" and "5 Smith North Lakes"
+  now match.
+- A letter written apart from the house number ("12 A Smith St") is now read
+  as 12A when the street confirms it.
+- When the suburb is left out and the same address exists in two suburbs with
+  that postcode, the result is marked tied for review instead of picking one.
+- Initials such as "L.G. Smith" are no longer read as a level, and "XXX"
+  placeholders are ignored.
+- `dev/benchmark_edge_cases.R` measures how matching copes with each of
+  these, plus other common slips.
 
 ## Address sources
 
@@ -27,12 +50,6 @@
   doesn't already have are added; the rest are linked.
 - `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in one go.
   `gnaf_remove_source()` takes a source out again.
-- Addresses that are spelt right, or have just one slip (a wrong or missing
-  postcode, suburb or street type), are now matched straight away, without
-  guesswork. These show `match_basis = "deterministic"`. If an address could
-  be more than one place, it still goes through the normal scoring.
-- A result whose candidates all scored too low now says `below_min_score`
-  instead of `no_candidate`.
 
 ## Fixes
 

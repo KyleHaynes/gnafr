@@ -1,5 +1,90 @@
 # Matching performance investigation
 
+## Addresses with missing parts, 12 December 2026
+
+`dev/benchmark_edge_cases.R` samples 2,000 real principal addresses (a third
+with a unit) and writes each one in up to 24 ways: no state, no postcode, no
+suburb, no street type, combinations of these, no commas, unit as `2/66` or
+`U2`, `ST.`, lower case, a spaced number suffix, a care-of line, an `XXX`
+placeholder. Every version is matched and scored against the address it came
+from.
+
+Labels that differ only by SAINT/ST or MOUNT/MT count as the same address:
+G-NAF holds some addresses twice that way, and no input can tell them apart.
+"Accepted" means `action = "accept"`.
+
+What failed, and the fix for each:
+
+- **The last word of a street name read as the street type.** "52 HOME HILL"
+  parsed as HOME + type HILL, so HOME HILL ROAD scored 37.
+  - The ladder now also reads the name plus the input's type word as the
+    candidate's name, with the real type left out (`ST:O`).
+  - With no type, the parser respells the last word as the nearest type
+    (FOUR as FORD, PAULS as PALMS), so the word as typed is compared too.
+  - When the type word is a real one (8 PARK RISE for PARK RISE LANE), the
+    right street was never shortlisted. A second deterministic-key reading,
+    name plus type word with no type, finds it. It only wins when exactly one
+    address fits, and it beats the reading that needs the type changed.
+- **No street type and no commas.** The parser can't tell where the street
+  ends ("122 MOUNT COTTON CAPALABA" gave street MOUNT, suburb COTTON
+  CAPALABA).
+  - When the parsed suburb isn't one the postcode has (exactly or within one
+    slip), words move back to the street until the rest is a known suburb of
+    the postcode.
+  - If no ending is a suburb, the input named none.
+  - A comma before the suburb blocks this, so a misspelt suburb stays a
+    suburb.
+  - A compass word read as the type (5 SMITH NORTH LAKES) moves only into a
+    suburb it begins.
+- **A spaced number suffix.** "12 A SMITH ST" put the A in the street name.
+  Real street names start with initials (T E PETERS DRIVE, 173 streets in
+  QLD), so the A moves to the number only when the lookup has SMITH but not
+  A SMITH in that postcode or suburb.
+- **Ties hidden by aliases.** With no suburb, the suburb-alias rows of one
+  address filled all three shortlist places. The same number on the same
+  street in another suburb of the postcode was never seen, so a coin-flip
+  was accepted at 98.
+  - Each address now takes at most two places before any of its further rows.
+  - In SQL this runs on a shortlist of 15 per input, which keeps the extra
+    sort cheap.
+- **Parser:**
+  - initials ("L.G. SMITH") were read as level G;
+  - `XXX` placeholders became a building name;
+  - with no street type, the type guess also looked at words before the
+    house number (VLLA 37 3 TOWNSHIP gave a VILLA street type);
+  - an input range with the same number at both ends (3A-3B) lost its end in
+    the deterministic key.
+
+| Case | n | Correct before | Correct after | Accepted wrong before | after |
+|---|---:|---:|---:|---:|---:|
+| Full address | 2000 | 99.90% | 99.90% | 2 | 2 |
+| No suburb (state + postcode) | 2000 | 99.25% | 99.35% | 12 | 0 |
+| Postcode only | 2000 | 99.20% | 99.30% | 12 | 0 |
+| No street type | 2000 | 95.30% | 99.10% | 3 | 0 |
+| No street type, no commas | 2000 | 89.95% | 98.35% | 4 | 1 |
+| No street type, no postcode | 2000 | 95.15% | 96.30% | 2 | 2 |
+| No street type, no suburb | 2000 | 89.20% | 96.40% | 19 | 4 |
+| Spaced number suffix (12 A) | 55 | 0.00% | 94.55% | 0 | 0 |
+| Street and state only | 2000 | 86.05% | 86.05% | 0 | 0 |
+| **All 41,281 inputs** | | **97.49%** | **98.64%** | **77** | **27** |
+
+**Unchanged:** the other cases were already at 98.5% or better, among them:
+- no state, no postcode, no commas;
+- state written in full, postcode before state;
+- `ST.`, units written as 2/66 or U2;
+- care-of lines and placeholders.
+
+**Street and state only:** no suburb and no postcode. Such inputs are honestly
+ambiguous across the state, and the ties are now reported: 1,508 of
+2,000 were tied or ambiguous, against 283 before.
+
+**Held-out test split** (the simulated benchmark above):
+- 99.34% correct, 84 wrong, against 99.35% and 85 before;
+- 18.1 s against 17.9 s.
+
+**The edge-case run itself was faster:** 119 s against 149 s, because fewer
+inputs fall through to the second search.
+
 ## Ladder scoring, 12 December 2026
 
 `scoring = "ladder"` (now the default, `R/score_ladder.R`) re-scores the best

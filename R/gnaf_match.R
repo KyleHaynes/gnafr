@@ -519,7 +519,11 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   # real connection exists, recover it against the actual locality index.
   # Gated behind locality_fallback since it's the same kind of DB-assisted
   # locality guessing that flag already controls.
-  if (isTRUE(locality_fallback)) .recover_missing_locality(con, parsed)
+  if (isTRUE(locality_fallback)) {
+    .recover_missing_locality(con, parsed)
+    .recover_untyped_locality(con, parsed)
+  }
+  .repair_spaced_number_suffix(con, parsed)
 
   if (length(rest_idx) > 0L)
     .cli_match_step(verbose, "Standardising parsed input addresses.")
@@ -615,7 +619,7 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   if (det_usable) {
     det_timer <- proc.time()[["elapsed"]]
     det_path <- .det_key_match(con, slow_parsed[!input_id %in% skip_ids],
-                               weights, min_score)
+                               weights, min_score, keep_named = scoring == "ladder")
     det_elapsed <- proc.time()[["elapsed"]] - det_timer
     if (!is.null(det_path)) {
       results[["deterministic"]] <- det_path
@@ -924,6 +928,16 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
     # Preserve identity preferences before deduplicating and applying top-N.
     .order_address_matches(out)
     out <- unique(out, by = c("input_id", "address_detail_pid"))
+    # The ladder needs distinct addresses to judge ties, so each address takes
+    # at most two places before any further rows of it (a stable reorder).
+    if (scoring == "ladder" && all(c("alias_type", "principal_pid") %in% names(out))) {
+      out[, .address_key := fifelse(!is.na(alias_type) & alias_type != "street_only" &
+                                      !is.na(principal_pid) & nzchar(principal_pid),
+                                    principal_pid, address_detail_pid)]
+      out[, .extra_row := seq_len(.N) > 2L, by = .(input_id, .address_key)]
+      setorder(out, input_id, .extra_row)
+      out[, c(".address_key", ".extra_row") := NULL]
+    }
 
     # Re-apply max_results and assign final rank
     out <- out[out[, .I[seq_len(min(.N, max_results))], by = input_id]$V1]
@@ -1372,6 +1386,8 @@ identified AS (
 ),
 components AS (
   SELECT g_rowid, input_id, address_detail_pid, is_identity,
+    COALESCE(CASE WHEN c.o_alias_type IS NOT NULL AND c.o_alias_type <> 'street_only'
+      THEN NULLIF(c.o_principal_pid, '') END, c.address_detail_pid) AS address_group,
     CASE WHEN c.in_postcode = c.postcode AND is_identity
       THEN 'exact_components' ELSE 'weighted' END AS match_basis,
     CAST(ABS(c.number_first - c.in_number_first) AS INTEGER) AS number_distance,
@@ -1382,12 +1398,29 @@ scored AS (
   SELECT *, %s AS total_score
   FROM components
 ),
-ranked AS (
+shortlist AS (
   SELECT *,
     ROW_NUMBER() OVER (PARTITION BY input_id, passes ORDER BY
       (match_basis = 'exact_components') DESC, total_score DESC,
-      number_distance ASC NULLS LAST, address_detail_pid) AS match_rank
+      number_distance ASC NULLS LAST, address_detail_pid) AS pre_rank
   FROM (SELECT *, total_score >= %d AS passes FROM scored) s
+  QUALIFY (passes AND pre_rank <= %d) OR (NOT passes AND pre_rank = 1)
+),
+grouped AS (
+  -- The aliases of one address are not competitors: each address takes at
+  -- most two places (its best rows, often the principal and an alias) before
+  -- any further rows, so its aliases cannot crowd out a real rival. Done on
+  -- a generous shortlist, so the extra sort stays small.
+  SELECT *,
+    ROW_NUMBER() OVER (PARTITION BY input_id, passes, address_group ORDER BY pre_rank)
+      AS group_rank
+  FROM shortlist
+),
+ranked AS (
+  SELECT *,
+    ROW_NUMBER() OVER (PARTITION BY input_id, passes ORDER BY (group_rank <= 2) DESC,
+      pre_rank) AS match_rank
+  FROM grouped
   QUALIFY (passes AND match_rank <= %d) OR (NOT passes AND match_rank = 1)
 )
 SELECT %s, r.input_id, %s, r.total_score, r.match_rank, r.match_basis,
@@ -1405,7 +1438,9 @@ JOIN candidates o ON o.input_id = r.input_id AND o.g_rowid = r.g_rowid%s
     identity_sql,
     sel_scores,
     score_total,
-    min_score, max_results,
+    min_score,
+    as.integer(min(max(5 * as.numeric(max_results), 15), .Machine$integer.max)),
+    max_results,
     paste0("o.o_", out_cols, " AS ", out_cols, collapse = ", "),
     final_scores,
     # Filtered after the window, which DuckDB cannot push a filter through.

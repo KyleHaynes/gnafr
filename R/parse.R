@@ -815,6 +815,9 @@ address_parse <- function(addresses, normalize = TRUE) {
   level_m <- stringi::stri_match_first_regex(bst[cand], level_re)
   has_level <- !is.na(level_m[, 1L])
   if (any(has_level)) {
+    has_level[has_level] <- !.level_is_initials(bst[cand][has_level], level_re, ft_alt)
+  }
+  if (any(has_level)) {
     idx <- cand[has_level]
     in_level_type[idx] <- unname(level_map[level_m[has_level, 2L]])
     in_level_number[idx] <- level_m[has_level, 3L]
@@ -1324,12 +1327,29 @@ address_parse <- function(addresses, normalize = TRUE) {
 # Returns a list with: street_name, number_first, number_last,
 #                      flat_type, flat_number, building_name
 # ---------------------------------------------------------------------------
-.extract_special_designators <- function(s, level_map, level_alt) {
+# TRUE where the first level match in `s` is really a pair of initials, as in
+# "12 L.G. SMITH CRESCENT" (dots are spaces by now): a bare L, one letter, then
+# a word of two or more letters that is not a unit word. LEVEL G, L G 12 and
+# L G SHOP 5 stay levels.
+.level_is_initials <- function(s, level_re, ft_alt = NULL) {
+  m <- stringi::stri_match_first_regex(s, level_re)
+  end <- stringi::stri_locate_first_regex(s, level_re)[, 2L]
+  after <- substring(s, end + 1L)
+  unit_word <- if (is.null(ft_alt)) rep(FALSE, length(s)) else
+    grepl(paste0("^\\s+(?:", ft_alt, ")\\b"), after, perl = TRUE)
+  out <- m[, 2L] %in% "L" & grepl("^[A-Z]$", m[, 3L]) &
+    grepl("^\\s+[A-Z]{2,}\\b", after, perl = TRUE) & !unit_word
+  out[is.na(out)] <- FALSE
+  out
+}
+
+.extract_special_designators <- function(s, level_map, level_alt, ft_alt = NULL) {
   level_type <- level_number <- lot_number <- NA_character_
   level_re <- paste0(
     "\\b(", level_alt, ")\\s+([A-Z0-9]+(?:-[A-Z0-9]+)?)\\b"
   )
   level <- regmatches(s, regexec(level_re, s, perl = TRUE))[[1L]]
+  if (length(level) == 3L && .level_is_initials(s, level_re, ft_alt)) level <- character()
   if (length(level) == 3L) {
     level_type <- unname(level_map[[level[[2L]]]])
     level_number <- level[[3L]]
@@ -1394,7 +1414,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   s <- trimws(s)
   if (!nzchar(s)) return(out)
 
-  special <- .extract_special_designators(s, level_map, level_alt)
+  special <- .extract_special_designators(s, level_map, level_alt, ft_alt)
   s <- special$text
   out$level_type <- special$level_type
   out$level_number <- special$level_number
@@ -1635,7 +1655,12 @@ address_parse <- function(addresses, normalize = TRUE) {
   n     <- length(words)
   if (n < 2L) return(NULL)
 
-  cand <- which(!grepl("^[0-9]", words, perl = TRUE))
+  numeric <- grepl("^[0-9]", words, perl = TRUE)
+  cand <- which(!numeric)
+  # The street type follows the house number: words before it are unit and
+  # building words (VLLA 37 3 TOWNSHIP is a villa, not a VILLA street type).
+  house <- which(numeric & rev(cumsum(rev(!numeric))) > 0L)
+  if (length(house)) cand <- cand[cand > max(house)]
   if (length(cand) == 0L) return(NULL)
 
   st_keys  <- names(st_map)
