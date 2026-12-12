@@ -12,6 +12,8 @@
 #   20,000 simulated              20.6 s   14.6 s
 #   100,000 simulated             69.5 s   36.4 s   (about 2,700 a second)
 #   100,000, scoring = "legacy"   33.8 s   26.7 s
+#   50,000 street typos                     34.4 s   (section 6b)
+#   100,000 street typos                    58.9 s   (about 1,700 a second)
 #
 # Of the 100,000, about 90,800 matched the address they were made from, both
 # before and after.
@@ -131,7 +133,9 @@ big
 
 # ---- 6b. 50,000 with a typo in the street name: the slow route ---------------
 # The quick route fixes at most one postcode, suburb or street type, never the
-# street name. So these all go through full scoring, the worst case for speed.
+# street name, so most go through full scoring, the worst case for speed.
+# About 18% still take the quick route: their typo lands on the street type,
+# which the quick route can leave out.
 # Most have a second small slip as well (suburb typo, no commas, odd case).
 typo <- sim[perturbations %like% "street_typo"]
 set.seed(20261212)
@@ -140,7 +144,7 @@ typo[1:10, .(simulated_address, ADDRESS_LABEL, perturbations)]   # what they loo
 
 slow <- time_batch(typo$simulated_address, truth = typo$ADDRESS_DETAIL_PID,
                    label = "50,000 street typos")
-slow                                    # quick should be close to 0
+slow                                    # mine: 34.4 s, about 18% still quick
 
 # Which kinds of slip did worst?
 r_typo <- attr(slow, "results")
