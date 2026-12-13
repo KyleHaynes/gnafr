@@ -1,19 +1,55 @@
-#' Launch an interactive geocoding app for GNAF matching
+#' Launch the gnafr geocoder app
 #'
-#' Opens a Shiny app that lets you connect to a DuckDB database, submit one
-#' address per line, review `gnaf_match()` results, and inspect full-string
-#' Jaro-Winkler and Jaccard similarity diagnostics between the input string and
-#' the matched address label.
+#' A point-and-click front end to everything gnafr does, for people who would
+#' rather not write R:
 #'
-#' @param con Optional DBI connection created by [gnaf_connect()]. If omitted,
-#'   the app can open a connection from `db_path`.
-#' @param db_path Optional DuckDB path to pre-fill in the app and connect to on
+#' * **Single search**: type one address and see every step: how it was read,
+#'   each candidate, the verdict (accept, accept with changes or review), how
+#'   its confidence was worked out point by point, the checks that apply, and
+#'   every source's point on a map. The same search is shown as R code.
+#' * **Batch**: paste addresses or use a CSV. In the background, a batch is
+#'   matched 100,000 addresses at a time, with progress, and can be
+#'   cancelled. With a connection passed in (`con =`) or background jobs
+#'   off, it is matched in one go and the app waits until it finishes. Results come with a
+#'   summary (how many to accept, check or review), a table that filters,
+#'   searches and sorts across every page, a map, how each input was read,
+#'   a text comparison, and downloads of every
+#'   row, the best match per address, or only those that need a check.
+#' * **Database**: build the lookup from G-NAF and Queensland's PLI, add your
+#'   own addresses or a named source, remove a source, rebuild indexes and
+#'   clear the match cache.
+#' * **Settings**: every [gnaf_match()] option, explained, with presets and the
+#'   equivalent R call.
+#' * **R script**: everything done in the app (searches, batches, downloads
+#'   and database changes) written as R code that does the same thing. Steps
+#'   can be removed or given notes, and the script copied or downloaded and
+#'   re-run with [source()].
+#' * **Help**: what every label, code and column means. Every coloured label
+#'   in the app links to its entry, and every control and column heading
+#'   explains itself on hover. Hover tips can be switched off in the header,
+#'   which also has a light/dark switch; both choices are remembered.
+#'
+#' The gear in the header opens **Options**: table spacing and text size, the
+#' Batch columns and their order, default rows per page and sort, map
+#' background and point limits, background batches, and what the R script
+#' records. Options and match settings can be saved as your defaults, in
+#' `tools::R_user_dir("gnafr", "config")` (or the file named by
+#' `options(gnafr.app_options_file = ...)`), and are put back each time the
+#' app starts.
+#'
+#' @param con Optional DBI connection created by [gnaf_connect()]. The app
+#'   uses it and leaves it open when the session ends.
+#' @param db_path Optional DuckDB path to pre-fill in the app and open on
 #'   launch when `con` is `NULL`.
 #' @param launch.browser Passed to [shiny::runApp()] when `run = TRUE`.
 #' @param run If `TRUE` (default), launches the app immediately. If `FALSE`,
 #'   returns the [shiny::shiny.appobj()] for embedding or testing.
 #' @return Invisibly returns the app object when `run = TRUE`, otherwise returns
 #'   the app object.
+#' @examples
+#' \dontrun{
+#' gnaf_app(db_path = "C:/data/gnaf_qld.duckdb")
+#' }
 #' @export
 gnaf_app <- function(con = NULL, db_path = NULL,
                      launch.browser = interactive(), run = TRUE) {
@@ -26,600 +62,191 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     stop("'db_path' must be a single character string")
   }
 
-  # Mirror the package defaults so the app never scores differently from a
-  # plain gnaf_match() call (and never silently bypasses the match cache).
-  default_weights <- .default_match_weights()
-
-  ui <- bslib::page_sidebar(
-    title = "gnafr geocoder",
+  version <- tryCatch(as.character(utils::packageVersion("gnafr")), error = function(e) "dev")
+  ui <- bslib::page_navbar(
+    id = "nav",
+    title = shiny::tags$span(shiny::tags$span(class = "g-brand-mark", shiny::icon("location-dot")),
+                             "gnafr geocoder", shiny::tags$span(class = "g-brand-ver", version)),
     window_title = "gnafr geocoder",
-    theme = bslib::bs_theme(version = 5),
-    sidebar = bslib::sidebar(
-      id = "gnaf-sidebar",
-      width = 360,
-      open = "desktop",
-      bslib::accordion(
-        id = "gnaf-controls",
-        open = c("connection", "addresses", "run"),
-        bslib::accordion_panel(
-          "Connection",
-          value = "connection",
-          icon = shiny::icon("plug"),
-          shiny::textInput("db_path", "DuckDB path", value = if (is.null(db_path)) "" else db_path),
-          shiny::actionButton("connect", "Connect", class = "btn-primary"),
-          shiny::div(class = "section-gap"),
-          shiny::uiOutput("connection_status")
-        ),
-        bslib::accordion_panel(
-          "Addresses",
-          value = "addresses",
-          icon = shiny::icon("map-location-dot"),
-          shiny::textAreaInput(
-            "addresses",
-            "Addresses (one per line)",
-            rows = 12,
-            placeholder = paste(
-              "10 St James Ct, Tamborine Mountain QLD 4272",
-              "77 broadwater rd mount gravatt east 4122",
-              sep = "\n"
-            )
-          )
-        ),
-        bslib::accordion_panel(
-          "Match options",
-          value = "match",
-          icon = shiny::icon("sliders"),
-          shiny::numericInput("max_results", "Matches per input", value = 3, min = 1, max = 50, step = 1),
-          shiny::numericInput("min_score", "Minimum total score", value = 40, min = 0, max = 100, step = 1),
-          shiny::checkboxInput("include_custom", "Include custom addresses", value = TRUE),
-          shiny::checkboxInput("include_aliases", "Include aliases", value = TRUE),
-          shiny::selectizeInput(
-            "alias_types", "Alias types",
-            choices = .gnaf_alias_type_choices(), multiple = TRUE,
-            options = list(placeholder = "All rows (default)")
-          ),
-          shiny::div(
-            class = "help-text",
-            "Leave empty to match every row. Unchecking 'Include aliases' is equivalent to 'Core rows only'."
-          ),
-          shiny::checkboxInput("resolve_principal", "Resolve principal (add principal_* columns)", value = FALSE),
-          shiny::checkboxInput("return_principal", "Return principal address", value = FALSE),
-          shiny::checkboxInput("return_primary", "Return primary address", value = FALSE),
-          shiny::checkboxInput("locality_fallback", "Locality fallback", value = TRUE),
-          shiny::checkboxInput("street_only_fallback", "Street-only fallback", value = FALSE),
-          shiny::numericInput("fallback_threshold", "Fallback threshold", value = 90, min = 0, max = 100, step = 1)
-        ),
-        bslib::accordion_panel(
-          "Scoring weights",
-          value = "weights",
-          icon = shiny::icon("scale-balanced"),
-          shiny::div(class = "help-text", "Weights must sum to 100."),
-          shiny::numericInput("w_postcode", "Postcode", value = default_weights$postcode, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_suburb", "Suburb", value = default_weights$suburb, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_street_name", "Street name", value = default_weights$street_name, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_street_type", "Street type", value = default_weights$street_type, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_number", "Number", value = default_weights$number, min = 0, max = 100, step = 1),
-          shiny::numericInput("w_flat", "Flat / level", value = default_weights$flat, min = 0, max = 100, step = 1)
-        ),
-        bslib::accordion_panel(
-          "Advanced",
-          value = "advanced",
-          icon = shiny::icon("gears"),
-          shiny::checkboxInput("normalize", "Normalise input", value = TRUE),
-          shiny::checkboxInput("cache", "Use match cache", value = TRUE),
-          shiny::numericInput("cache_threshold", "Cache threshold", value = 95, min = 0, max = 100, step = 1),
-          shiny::checkboxInput("verbose", "Verbose output", value = FALSE),
-          shiny::selectizeInput(
-            "geographies", "Geographies",
-            choices = NULL, multiple = TRUE,
-            options = list(placeholder = "None")
-          )
-        ),
-        bslib::accordion_panel(
-          "Run",
-          value = "run",
-          icon = shiny::icon("play"),
-          shiny::actionButton("run_match", "Geocode", class = "btn-success", width = "100%"),
-          shiny::downloadButton("download_results", "Download CSV"),
-          shiny::div(
-            class = "help-text section-gap",
-            "The results table adds full-string Jaro-Winkler and Jaccard similarity scores between each input string and its matched address label."
-          )
-        )
-      )
-    ),
-    shiny::tags$head(
-      shiny::tags$style(shiny::HTML(jsdiffr::diff_css_default())),
-      shiny::tags$style(shiny::HTML(
-        ".app-subtitle {margin: 0 0 16px; color: #486581;}\n",
-        ".panel {background: #f8fbff; border: 1px solid #d9e2ec; border-radius: 14px; padding: 18px;}\n",
-        ".metric-grid {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 20px;}\n",
-        ".metric-card {background: linear-gradient(135deg, #102a43, #1f5f8b); color: #fff; border-radius: 14px; padding: 16px 18px;}\n",
-        ".metric-label {font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.8;}\n",
-        ".metric-value {font-size: 28px; font-weight: 700; line-height: 1.2; margin-top: 6px;}\n",
-        ".status-pill {display: inline-block; padding: 6px 10px; border-radius: 999px; background: #d9f99d; color: #365314; font-weight: 600;}\n",
-        ".status-pill--warn {background: #fee2e2; color: #991b1b;}\n",
-        ".help-text {color: #52606d; font-size: 13px;}\n",
-        ".section-gap {margin-top: 16px;}\n",
-        ".reactable {font-size: 12px;}\n",
-        ".reactable .rt-th, .reactable .rt-td {padding: 6px 8px;}\n",
-        ".reactable .rt-tr-group {min-height:auto;}\n",
-        ".details-shell {max-width: 780px; padding: 8px 10px; background: #f8fbff; border-radius: 10px;}\n",
-        ".details-title {font-size: 12px; font-weight: 700; margin-bottom: 8px; color: #102a43;}\n",
-        ".diff-cell {padding: 0px 1px;}\n",
-        ".diff-cell .jsdiff-pre {white-space: pre-wrap; font-size: 12px;}\n",
-        ".diff-controls {margin: 16px 0;}\n",
-        "@media (max-width: 900px) {.metric-grid {grid-template-columns: 1fr;}}"
-      ))
-    ),
-    shiny::div(
-      class = "app-subtitle",
-      "Run address matching against your DuckDB-backed GNAF database and inspect text similarity diagnostics for each match."
-    ),
-    shiny::uiOutput("metrics"),
-    shiny::tabsetPanel(
-      shiny::tabPanel("Matches", reactable::reactableOutput("results_table")),
-      shiny::tabPanel("Parsed Inputs", reactable::reactableOutput("parsed_table")),
-      shiny::tabPanel(
-        "Compare",
-        shiny::div(
-          class = "panel diff-controls",
-          shiny::fluidRow(
-            shiny::column(
-              5,
-              shiny::radioButtons(
-                "diff_pair", "Compare",
-                choices = c(
-                  "Input vs Standardised"           = "raw_std",
-                  "Input vs Matched address"         = "raw_match",
-                  "Standardised vs Matched address"  = "std_match"
-                ),
-                selected = "std_match"
-              )
-            ),
-            shiny::column(
-              4,
-              shiny::radioButtons(
-                "diff_granularity", "Diff level",
-                choices = c("Words" = "diff_words", "Characters" = "diff_chars"),
-                selected = "diff_chars", inline = TRUE
-              )
-            ),
-            shiny::column(
-              3,
-              shiny::checkboxInput("diff_changes_only", "Only rows with differences", value = FALSE)
-            )
-          ),
-          shiny::fluidRow(
-            shiny::column(
-              12,
-              shiny::selectizeInput(
-                "diff_extra_cols", "Additional columns",
-                choices = .gnaf_diff_extra_choices(), multiple = TRUE,
-                width = "100%",
-                options = list(placeholder = "Add columns to show before the comparison columns")
-              )
-            )
-          )
-        ),
-        reactable::reactableOutput("diff_table")
-      )
-    )
+    theme = .app_theme(),
+    navbar_options = bslib::navbar_options(theme = "dark"),
+    fillable = FALSE,
+    header = shiny::tagList(.app_assets(), if (.app_has("offcanvas")) .app_options_ui()),
+    bslib::nav_panel("Home", value = "home", icon = shiny::icon("house"), .app_home_ui(db_path)),
+    bslib::nav_panel("Single search", value = "search", icon = shiny::icon("magnifying-glass"), .app_inspect_ui()),
+    bslib::nav_panel("Batch", value = "batch", icon = shiny::icon("table-list"), .app_batch_ui()),
+    bslib::nav_panel("Database", value = "database", icon = shiny::icon("database"), .app_database_ui()),
+    bslib::nav_panel("Settings", value = "settings", icon = shiny::icon("sliders"), .app_settings_ui()),
+    bslib::nav_panel("R script", value = "script", icon = shiny::icon("code"), .app_script_ui()),
+    if (!.app_has("offcanvas")) bslib::nav_panel("Options", value = "options", icon = shiny::icon("gear"),
+      shiny::div(class = "g-page", bslib::card(bslib::card_body(.app_options_ui())))),
+    bslib::nav_panel("Help", value = "help", icon = shiny::icon("circle-question"),
+      shiny::div(class = "g-page",
+        shiny::div(class = "g-page-head", shiny::div(shiny::h2("What everything means"),
+          shiny::p("Every label, code and column the geocoder shows, in plain words. Click a coloured label anywhere in the app to jump straight to its entry."))),
+        bslib::card(bslib::card_body(.app_glossary_ui())))),
+    bslib::nav_spacer(),
+    bslib::nav_item(shiny::div(class = "g-head-tools",
+      shiny::uiOutput("script_pill", inline = TRUE),
+      shiny::uiOutput("conn_pill", inline = TRUE),
+      shiny::tags$div(class = "form-check form-switch", `data-gnafr-tip` = "Show or hide these explanations when you hover over things. Your choice is remembered.",
+        shiny::tags$input(class = "form-check-input", type = "checkbox", id = "gnafr-tips", checked = NA),
+        shiny::tags$label(class = "form-check-label", `for` = "gnafr-tips", "Tooltips")),
+      shiny::tags$span(`data-gnafr-tip` = "Switch between light and dark. Your choice is remembered.",
+                       bslib::input_dark_mode(id = "color_mode", mode = "light")),
+      if (.app_has("offcanvas")) shiny::tags$button(type = "button", class = "btn btn-sm g-gear", `data-gnafr-tip` = "Options: tables, columns, maps, batches, the R script, and saving your defaults.",
+        `aria-label` = "Options", `data-bs-toggle` = "offcanvas", `data-bs-target` = "#options_panel", shiny::icon("gear"))))
   )
 
   server <- function(input, output, session) {
+    prefs <- .app_options_server(input, output, session)
+    script <- .app_script_server(input, output, session, prefs)
+    record <- script$record
+    record_connect <- function(path, read_only) record("Open the lookup", "Home",
+      function(again) .app_script_connect(path, read_only, again), kind = "connect")
+
     # Each session owns its connection state. Reactive values also invalidate
     # current_con() when the user connects or replaces a connection.
     app_state <- shiny::reactiveValues(con = con, owns_connection = FALSE)
-    connection_info <- shiny::reactiveVal(list(connected = !is.null(con), path = db_path, status = NULL))
-    results_rv <- shiny::reactiveVal(.gnaf_empty_app_results())
-    parsed_rv <- shiny::reactiveVal(.gnaf_empty_parsed())
+    connection_info <- shiny::reactiveVal(list(connected = !is.null(con), path = db_path, status = NULL,
+                                               read_only = FALSE))
 
     release_connection <- function() {
       owned <- shiny::isolate(app_state$owns_connection)
       connection <- shiny::isolate(app_state$con)
       if (isTRUE(owned) && !is.null(connection)) {
-        try(gnaf_disconnect(connection), silent = TRUE)
+        try(gnaf_disconnect(connection, shutdown = .app_exclusive_connection(connection)), silent = TRUE)
       }
       app_state$con <- NULL
       app_state$owns_connection <- FALSE
     }
+    current_con <- shiny::reactive(app_state$con)
 
-    current_con <- shiny::reactive({
-      app_state$con
-    })
-
-    if (!is.null(con)) {
-      connection_info(list(
-        connected = TRUE,
-        path = if (is.null(db_path)) "Existing connection" else db_path,
-        status = tryCatch(gnaf_status(con), error = function(e) NULL)
-      ))
-    } else if (!is.null(db_path) && nzchar(trimws(db_path))) {
+    open <- function(path, read_only = FALSE) {
       tryCatch({
-        app_state$con <- gnaf_connect(trimws(db_path))
+        app_state$con <- gnaf_connect(path, read_only = read_only)
         app_state$owns_connection <- TRUE
-        connection_info(list(
-          connected = TRUE,
-          path = trimws(db_path),
-          status = gnaf_status(app_state$con)
-        ))
+        connection_info(list(connected = TRUE, path = path, status = gnaf_status(app_state$con),
+                             read_only = read_only))
+        TRUE
       }, error = function(e) {
         release_connection()
-        connection_info(list(connected = FALSE, path = trimws(db_path), status = conditionMessage(e)))
+        connection_info(list(connected = FALSE, path = path, status = conditionMessage(e), read_only = read_only))
+        FALSE
       })
     }
+    if (!is.null(con)) {
+      connection_info(list(connected = TRUE, path = if (is.null(db_path)) "Existing connection" else db_path,
+                           status = tryCatch(gnaf_status(con), error = function(e) NULL), read_only = FALSE))
+      record_connect(db_path, FALSE)
+    } else if (!is.null(db_path) && nzchar(trimws(db_path))) {
+      if (open(trimws(db_path))) record_connect(trimws(db_path), FALSE)
+    }
 
+    batch <- NULL
     shiny::observeEvent(input$connect, {
-      shiny::req(nzchar(trimws(input$db_path)))
-
-      tryCatch({
-        release_connection()
-        app_state$con <- gnaf_connect(trimws(input$db_path))
-        app_state$owns_connection <- TRUE
-        connection_info(list(
-          connected = TRUE,
-          path = trimws(input$db_path),
-          status = gnaf_status(app_state$con)
-        ))
-        shiny::showNotification("Connected to DuckDB database.", type = "message")
-      }, error = function(e) {
-        release_connection()
-        connection_info(list(connected = FALSE, path = trimws(input$db_path), status = conditionMessage(e)))
-        shiny::showNotification(conditionMessage(e), type = "error", duration = NULL)
-      })
-    })
-
-    shiny::observeEvent(input$run_match, {
-      shiny::req(current_con())
-
-      addresses <- trimws(unlist(strsplit(input$addresses %||% "", "\\r?\\n", perl = TRUE)))
-      addresses <- addresses[nzchar(addresses)]
-
-      if (length(addresses) == 0L) {
-        shiny::showNotification("Enter at least one address.", type = "warning")
-        return(invisible(NULL))
-      }
-
-      # Alias filtering: "Include aliases" unchecked is equivalent to
-      # alias_types = NA (core rows only), and cannot be combined with an
-      # explicit alias_types selection.
-      include_aliases_arg <- isTRUE(input$include_aliases)
-      alias_types_raw <- input$alias_types %||% character(0)
-      if (!include_aliases_arg) {
-        alias_types_arg <- NULL
-      } else if (length(alias_types_raw) == 0L) {
-        alias_types_arg <- NULL
-      } else {
-        alias_types_arg <- if ("__core__" %in% alias_types_raw) {
-          c(NA_character_, setdiff(alias_types_raw, "__core__"))
-        } else {
-          alias_types_raw
-        }
-      }
-
-      # Geographies: empty means none, "__all__" means every registered layer.
-      geographies_raw <- input$geographies %||% character(0)
-      geographies_arg <- if (length(geographies_raw) == 0L) {
-        NULL
-      } else if ("__all__" %in% geographies_raw) {
-        TRUE
-      } else {
-        setdiff(geographies_raw, "__all__")
-      }
-
-      # Scoring weights must sum to 100 before they reach gnaf_match().
-      weights_arg <- list(
-        postcode = as.numeric(input$w_postcode),
-        suburb = as.numeric(input$w_suburb),
-        street_name = as.numeric(input$w_street_name),
-        street_type = as.numeric(input$w_street_type),
-        number = as.numeric(input$w_number),
-        flat = as.numeric(input$w_flat)
-      )
-      if (!isTRUE(all.equal(sum(unlist(weights_arg)), 100, tolerance = 1e-8))) {
-        shiny::showNotification(
-          "Scoring weights must sum to 100. Adjust the weights and try again.",
-          type = "error", duration = NULL
-        )
-        return(invisible(NULL))
-      }
-
-      tryCatch({
-        shiny::withProgress(message = "Geocoding", value = 0.1, {
-          parsed <- address_parse(addresses, normalize = isTRUE(input$normalize))
-          shiny::incProgress(0.35, detail = "Parsed input addresses")
-
-          matches <- gnaf_match(
-            addresses = addresses,
-            con = current_con(),
-            max_results = as.integer(input$max_results),
-            min_score = as.integer(input$min_score),
-            include_custom = isTRUE(input$include_custom),
-            include_aliases = include_aliases_arg,
-            alias_types = alias_types_arg,
-            resolve_principal = isTRUE(input$resolve_principal),
-            return_principal = isTRUE(input$return_principal),
-            return_primary = isTRUE(input$return_primary),
-            locality_fallback = isTRUE(input$locality_fallback),
-            street_only_fallback = isTRUE(input$street_only_fallback),
-            fallback_threshold = as.integer(input$fallback_threshold),
-            weights = weights_arg,
-            normalize = isTRUE(input$normalize),
-            cache = isTRUE(input$cache),
-            cache_threshold = as.integer(input$cache_threshold),
-            verbose = isTRUE(input$verbose),
-            geographies = geographies_arg
-          )
-          shiny::incProgress(0.45, detail = "Matched against database")
-
-          results_rv(.gnaf_prepare_app_results(matches))
-          parsed_rv(parsed)
-          shiny::incProgress(0.1, detail = "Rendered tables")
-        })
-      }, error = function(e) {
-        results_rv(.gnaf_empty_app_results())
-        parsed_rv(.gnaf_empty_parsed())
-        shiny::showNotification(conditionMessage(e), type = "error", duration = NULL)
-      })
-    })
-
-    # Refresh the available geography layers whenever the connection changes.
-    shiny::observe({
-      con2 <- current_con()
-      geo_choices <- if (is.null(con2)) {
-        character(0)
-      } else {
-        geo_names <- tryCatch(
-          gnaf_list_geographies(con2)$name,
-          error = function(e) character(0)
-        )
-        if (length(geo_names) > 0L) {
-          c("All registered" = "__all__", geo_names)
-        } else {
-          character(0)
-        }
-      }
-      shiny::updateSelectizeInput(
-        session, "geographies",
-        choices = geo_choices, selected = character(0)
-      )
-    })
-
-    session$onSessionEnded(function() {
+      shiny::req(is.null(batch$active()), nzchar(trimws(input$db_path %||% "")))
+      batch$clear()
+      inspection(NULL)
       release_connection()
+      if (open(trimws(input$db_path), isTRUE(input$read_only))) {
+        shiny::showNotification("Database open.", type = "message")
+        record_connect(trimws(input$db_path), isTRUE(input$read_only))
+      } else {
+        shiny::showNotification(connection_info()$status, type = "error", duration = NULL)
+      }
     })
 
+    match_options <- shiny::reactive({
+      opts <- .app_match_options(input)
+      # A read-only database cannot store matches in its cache.
+      if (isTRUE(connection_info()$read_only)) opts$cache <- FALSE
+      opts
+    })
+    safe_options <- shiny::reactive(tryCatch(match_options(), error = function(e) e))
+    db_path_now <- shiny::reactive(connection_info()$path)
+
+    batch <- .app_batch_server(input, output, session, current_con, app_state,
+                               connection_info, release_connection, match_options, prefs, record)
+    database <- .app_database_server(input, output, session, current_con, connection_info, batch$active, record)
+    inspection <- .app_inspect_server(input, output, session, current_con, batch$active, match_options, db_path_now,
+                                      prefs, record)
+
+    # Options that set a starting value on another page.
+    shiny::observeEvent(input$opt_inspect_n, shiny::updateNumericInput(session, "inspect_n", value = prefs()$inspect_n),
+                        ignoreInit = TRUE)
+    shiny::observeEvent(input$opt_page_size, for (view in c("matches", "parsed", "compare"))
+      shiny::updateSelectInput(session, paste0(view, "_size"), selected = input$opt_page_size), ignoreInit = TRUE)
+
+    # Presets.
+    for (id in names(.APP_PRESETS)) local({
+      preset <- id
+      shiny::observeEvent(input[[paste0("preset_", preset)]], {
+        .app_apply_preset(session, preset)
+        shiny::showNotification(paste("Settings:", .APP_PRESETS[[preset]]$label), type = "message", duration = 3)
+      })
+    })
+    shiny::observeEvent(input$preset_standard_top, .app_apply_preset(session, "standard"))
+
+    # Boundary layers available in this database.
+    shiny::observe({
+      connection_info()
+      con2 <- shiny::isolate(current_con())
+      geo <- if (is.null(con2)) character() else tryCatch(gnaf_list_geographies(con2)$name, error = function(e) character())
+      choices <- if (length(geo)) c("All registered" = "__all__", geo) else character()
+      shiny::updateSelectizeInput(session, "geographies", choices = choices,
+                                  selected = intersect(shiny::isolate(input$geographies), choices))
+    })
+
+    session$onSessionEnded(function() release_connection())
+
+    output$conn_pill <- shiny::renderUI({
+      info <- connection_info()
+      if (isTRUE(info$connected)) {
+        name <- basename(info$path %||% "connection")
+        .app_tip(shiny::tags$a(class = "g-conn on", href = "#", `data-gnafr-nav` = "home",
+          shiny::tags$span(class = "dot"), name, if (isTRUE(info$read_only)) " (read-only)"),
+          paste("Open:", info$path %||% "an existing connection"))
+      } else {
+        .app_tip(shiny::tags$a(class = "g-conn", href = "#", `data-gnafr-nav` = "home",
+          shiny::tags$span(class = "dot"), "No database"), "Open a lookup on the Home page.")
+      }
+    })
     output$connection_status <- shiny::renderUI({
       info <- connection_info()
       if (isTRUE(info$connected)) {
-        status_rows <- info$status
-        rows_text <- if (is.data.table(status_rows) && nrow(status_rows) > 0L) {
-          paste(sprintf("%s: %s", status_rows$table, format(status_rows$rows, big.mark = ",")), collapse = " | ")
-        } else {
-          "Connection ready"
-        }
-
-        shiny::tagList(
-          shiny::div(class = "status-pill", "Connected"),
-          shiny::p(shiny::tags$strong("Database:"), info$path %||% "Existing connection"),
-          shiny::p(rows_text, class = "help-text")
-        )
+        shiny::div(class = "g-row", .app_badge("Open", "good"),
+          shiny::tags$span(class = "g-hint", style = "margin:0;", shiny::tags$code(info$path %||% "Existing connection"),
+                           if (isTRUE(info$read_only)) " \u00b7 read-only"))
       } else {
-        message_text <- info$status %||% "Not connected"
-        shiny::tagList(
-          shiny::div(class = "status-pill status-pill--warn", "Disconnected"),
-          shiny::p(message_text, class = "help-text")
-        )
+        shiny::div(class = "g-row", .app_badge("Not open", "bad"),
+                   shiny::tags$span(class = "g-hint", style = "margin:0;", info$status %||% "Enter a path and press Open."))
       }
     })
-
-    output$metrics <- shiny::renderUI({
-      results <- results_rv()
-      best <- results[matched %in% TRUE & match_rank == 1L]
-      matched_inputs <- uniqueN(best$input_id)
-      unmatched_inputs <- uniqueN(results[matched %in% FALSE, input_id])
-      match_rate <- if (uniqueN(results$input_id) > 0L) {
-        round(100 * matched_inputs / uniqueN(results$input_id), 1)
-      } else {
-        NA_real_
-      }
-      avg_score <- if (nrow(best) > 0L) round(mean(best$total_score, na.rm = TRUE), 1) else NA_real_
-      avg_text <- if (nrow(best) > 0L) round(mean(best$text_similarity, na.rm = TRUE), 1) else NA_real_
-
-      shiny::div(
-        class = "metric-grid",
-        .gnaf_metric_card("Matched inputs", format(matched_inputs, big.mark = ",")),
-        .gnaf_metric_card("Match rate", if (is.na(match_rate)) "-" else sprintf("%.1f%%", match_rate)),
-        .gnaf_metric_card("Unmatched inputs", format(unmatched_inputs, big.mark = ","))
-      )
+    output$home_overview <- shiny::renderUI(.app_db_tiles(database$counts(), connection_info()))
+    output$settings_code <- shiny::renderUI({
+      opts <- safe_options()
+      if (inherits(opts, "error")) return(.app_hint(conditionMessage(opts)))
+      shiny::tags$pre(class = "g-code", id = "settings_code_text",
+                    .app_r_code(opts, "10 St James Ct, Tamborine Mountain QLD 4272", db_path = db_path_now()))
     })
-
-    output$results_table <- reactable::renderReactable({
-      results <- results_rv()
-      score_fill <- function(score) .gnaf_score_fill(score)
-      comparison_cell <- function(value, index) {
-        row <- results[index, ]
-        fill <- if (isTRUE(row$matched)) score_fill(row$text_similarity) else "#e5e7eb"
-        match_text <- if (isTRUE(row$matched) && !is.na(row$address_label)) {
-          row$address_label
-        } else {
-          sprintf("No match (%s)", row$match_status %||% "unmatched")
-        }
-
-        shiny::div(
-          style = sprintf(
-            "background:%s; border-radius:12px; padding:10px 12px;",
-            fill
-          ),
-          shiny::div(style = "font-size:11px; text-transform:uppercase; letter-spacing:0.08em; opacity:0.75;", "Input"),
-          shiny::div(style = "font-weight:700; margin-bottom:8px;", row$input_raw),
-          shiny::div(style = "font-size:11px; text-transform:uppercase; letter-spacing:0.08em; opacity:0.75;", "Matched"),
-          shiny::div(style = "font-weight:700;", match_text)
-        )
-      }
-
-      reactable::reactable(
-        results,
-        defaultPageSize = 12,
-        searchable = TRUE,
-        filterable = TRUE,
-        highlight = TRUE,
-        striped = TRUE,
-        resizable = TRUE,
-        defaultSorted = list(matched = "desc", input_id = "asc", match_rank = "asc"),
-        columns = list(
-          input_id = reactable::colDef(name = "Input", maxWidth = 80),
-          match_rank = reactable::colDef(name = "Rank", maxWidth = 80),
-          matched = reactable::colDef(name = "Matched", maxWidth = 90),
-          match_status = reactable::colDef(name = "Status", minWidth = 130),
-          match_basis = reactable::colDef(name = "Match basis", minWidth = 140),
-          input_standardised = reactable::colDef(name = "Standardised", minWidth = 260),
-          comparison = reactable::colDef(name = "Input / matched", minWidth = 420, cell = comparison_cell),
-          total_score = .gnaf_score_col("Total", digits = 0),
-          text_similarity = .gnaf_score_col("Text score", digits = 1),
-          jarowinkler_score = .gnaf_score_col("Jaro-Winkler", digits = 1),
-          jaccard_score = .gnaf_score_col("Jaccard", digits = 1),
-          levenshtein_score = .gnaf_score_col("Levenshtein", digits = 1),
-          longitude = reactable::colDef(format = reactable::colFormat(digits = 6)),
-          latitude = reactable::colDef(format = reactable::colFormat(digits = 6))
-        ),
-        defaultColDef = reactable::colDef(na = "-", minWidth = 80),
-        theme = .gnaf_reactable_theme(),
-        columnGroups = list(
-          reactable::colGroup(name = "Comparison", columns = c("input_standardised", "comparison")),
-          reactable::colGroup(name = "Diagnostics", columns = c("total_score", "text_similarity", "jarowinkler_score", "jaccard_score", "levenshtein_score"))
-        ),
-        details = function(index) {
-          row <- results[index, ]
-          parsed <- parsed_rv()[input_id == row$input_id, .(
-            in_locality,
-            in_street_name,
-            in_street_type,
-            in_number_first,
-            in_number_last,
-            in_flat_type,
-            in_flat_number,
-            in_building_name
-          )]
-
-          shiny::tagList(
-            shiny::tags$div(
-              class = "details-shell",
-              shiny::div(class = "details-title", "Parsed input"),
-              reactable::reactable(
-                parsed,
-                compact = TRUE,
-                bordered = FALSE,
-                pagination = FALSE,
-                fullWidth = FALSE,
-                defaultColDef = reactable::colDef(minWidth = 76, na = "-"),
-                theme = .gnaf_details_theme()
-              )
-            )
-          )
-        }
-      )
+    output$weights_check <- shiny::renderUI({
+      w <- suppressWarnings(as.numeric(c(input$w_postcode, input$w_suburb, input$w_street_name,
+                                         input$w_street_type, input$w_number, input$w_flat)))
+      total <- sum(w, na.rm = TRUE)
+      if (isTRUE(all.equal(total, 100))) .app_badge("Adds up to 100", "good")
+      else .app_badge(sprintf("Adds up to %g: must be 100", total), "bad", "Matching is blocked until the weights add up to 100.")
     })
-
-    output$parsed_table <- reactable::renderReactable({
-      reactable::reactable(
-        parsed_rv(),
-        defaultPageSize = 10,
-        searchable = TRUE,
-        filterable = TRUE,
-        striped = TRUE,
-        resizable = TRUE,
-        theme = .gnaf_reactable_theme(),
-        columns = list(input_raw = reactable::colDef(minWidth = 280))
-      )
-    })
-
-    output$diff_table <- reactable::renderReactable({
-      pair_cols <- .gnaf_diff_pair_columns(input$diff_pair %||% "raw_std")
-      method_fn <- if (identical(input$diff_granularity, "diff_chars")) {
-        jsdiffr::diff_chars
-      } else {
-        jsdiffr::diff_words
-      }
-
-      results <- results_rv()
-      # Drop any picked column that duplicates the active left/right pair, and
-      # any that no longer exists on the current results (e.g. stale picks
-      # left over from before a re-match).
-      extra_cols <- setdiff(
-        intersect(input$diff_extra_cols %||% character(0), names(results)),
-        c(pair_cols$left, pair_cols$right)
-      )
-
-      diff_data <- results[, c(
-        "input_id", "match_rank", "matched", "match_status",
-        extra_cols, pair_cols$left, pair_cols$right
-      ), with = FALSE]
-      data.table::setnames(diff_data, c(pair_cols$left, pair_cols$right), c("left", "right"))
-      diff_data[, has_diff := !is.na(right) & nzchar(right) & (is.na(left) | left != right)]
-      diff_data[, diff := ""]
-      # Extra columns sit between the always-shown identity columns and the
-      # standardised/matched-address/diff columns, per the column picker above.
-      data.table::setcolorder(diff_data, c(
-        "input_id", "match_rank", "matched", "match_status",
-        extra_cols, "left", "right", "has_diff", "diff"
-      ))
-
-      if (isTRUE(input$diff_changes_only)) {
-        diff_data <- diff_data[has_diff == TRUE]
-      }
-
-      diff_cell <- function(value, index) {
-        row <- diff_data[index, ]
-        .gnaf_diff_cell(row$left, row$right, method_fn)
-      }
-
-      extra_col_defs <- stats::setNames(
-        lapply(extra_cols, function(col) reactable::colDef(name = .gnaf_pretty_colname(col), minWidth = 120)),
-        extra_cols
-      )
-
-      reactable::reactable(
-        diff_data,
-        defaultPageSize = 12,
-        searchable = TRUE,
-        filterable = TRUE,
-        highlight = TRUE,
-        striped = TRUE,
-        resizable = TRUE,
-        defaultSorted = list(has_diff = "desc"),
-        columns = c(
-          list(
-            input_id     = reactable::colDef(name = "Input", maxWidth = 80),
-            match_rank   = reactable::colDef(name = "Rank", maxWidth = 80),
-            matched      = reactable::colDef(name = "Matched", maxWidth = 90),
-            match_status = reactable::colDef(name = "Status", minWidth = 130)
-          ),
-          extra_col_defs,
-          list(
-            left         = reactable::colDef(name = pair_cols$left_label, minWidth = 220),
-            right        = reactable::colDef(name = pair_cols$right_label, minWidth = 220),
-            has_diff     = reactable::colDef(show = FALSE),
-            diff         = reactable::colDef(name = "Diff", cell = diff_cell, html = TRUE, minWidth = 380)
-          )
-        ),
-        defaultColDef = reactable::colDef(na = "-", minWidth = 80),
-        theme = .gnaf_reactable_theme()
-      )
-    })
-
-    output$download_results <- shiny::downloadHandler(
-      filename = function() {
-        sprintf("gnafr-geocode-%s.csv", format(Sys.time(), "%Y%m%d-%H%M%S"))
-      },
-      content = function(file) {
-        data.table::fwrite(results_rv(), file)
-      }
-    )
+    output$inspect_settings <- shiny::renderUI(.app_settings_summary(safe_options()))
+    output$batch_settings <- shiny::renderUI(.app_settings_summary(safe_options()))
   }
 
-  app <- shiny::shinyApp(ui = ui, server = server)
+  app <- shiny::shinyApp(ui = ui, server = server, onStart = function() {
+    if (is.null(getOption("shiny.maxRequestSize"))) {
+      options(shiny.maxRequestSize = 100 * 1024^2)
+      shiny::onStop(function() options(shiny.maxRequestSize = NULL))
+    }
+  })
   if (!isTRUE(run)) {
     return(app)
   }
@@ -628,281 +255,43 @@ gnaf_app <- function(con = NULL, db_path = NULL,
   invisible(app)
 }
 
-.gnaf_require_app_packages <- function() {
-  needed <- c("shiny", "bslib", "reactable", "jsdiffr")
-  missing <- needed[!vapply(needed, requireNamespace, logical(1), quietly = TRUE)]
-  if (length(missing) > 0L) {
-    stop(
-      "Install app dependencies first: install.packages(c(",
-      paste(sprintf('"%s"', missing), collapse = ", "),
-      "))",
-      call. = FALSE
-    )
-  }
-}
-
-# Alias-type choices offered in the Match options panel. "__core__" is a sentinel
-# for core (non-alias) rows, translated to NA in the run_match observer.
-.gnaf_alias_type_choices <- function() {
-  c(
-    "Core rows (no alias)" = "__core__",
-    "Street-only aliases" = "street_only",
-    "Address aliases (ADDRESS:RA)" = "ADDRESS:RA",
-    "Address synonyms (ADDRESS:SYN)" = "ADDRESS:SYN",
-    "Locality synonyms (LOCALITY:SYN)" = "LOCALITY:SYN",
-    "Locality street refs (LOCALITY:SR)" = "LOCALITY:SR",
-    "Street synonyms (STREET:SYN)" = "STREET:SYN",
-    "Street alternatives (STREET:ALT)" = "STREET:ALT"
-  )
-}
-
-#' Add full-string text similarity scores to `gnaf_match()` results
-#'
-#' Compares each input string with its matched address label (both passed
-#' through the same text normalisation) and appends four 0-100 similarity
-#' columns: `jarowinkler_score`, `jaccard_score` (character bigrams),
-#' `levenshtein_score` (1 minus edit distance over the longer string) and
-#' `text_similarity` (the mean of the Jaro-Winkler and Jaccard scores).
-#' Unmatched rows get `NA`.
-#' When linked addresses are returned, uses `matched_address_label` so these
-#' diagnostics still describe the candidate that was scored and ranked.
-#'
-#' These are whole-string diagnostics that complement the component scores
-#' from matching, and are the extra columns shown in [gnaf_app()] and
-#' [gnaf_threshold_filter()]. The filter code generated by the threshold app
-#' calls this function when a text-score threshold is in use.
-#' By default the source is `input_raw`, not the reconstructed parsed address.
-#' Normalisation repairs encoding and spacing, uppercases, and removes commas
-#' and full stops. It does not expand street-type abbreviations or reconstruct
-#' parsed components.
-#' These scores do not participate in candidate retrieval or ranking.
-#'
-#' @param x A `data.table` returned by [gnaf_match()].
-#' @param input Which input text to compare: `"raw"` (default) or
-#'   `"standardised"` (the reconstructed `input_standardised` column).
-#' @return A copy of `x` with the four score columns appended.
-#' @examples
-#' \dontrun{
-#' scored <- gnaf_text_scores(gnaf_match(addresses, con))
-#' scored[jarowinkler_score < 85]
-#' }
-#' @export
-gnaf_text_scores <- function(x, input = c("raw", "standardised")) {
-  if (!is.data.table(x)) stop("'x' must be a data.table returned by gnaf_match()")
-  input <- match.arg(input)
-  input_col <- paste0("input_", input)
-  missing_cols <- setdiff(c(input_col, "address_label", "matched"), names(x))
-  if (length(missing_cols) > 0L) {
-    stop("'x' is missing columns: ", paste(missing_cols, collapse = ", "))
-  }
-
-  out <- copy(x)
-  input_norm <- .normalize_addr(out[[input_col]])
-  match_label <- if ("matched_address_label" %in% names(out)) {
-    out$matched_address_label
-  } else {
-    out$address_label
-  }
-  match_norm <- .normalize_addr(fifelse(is.na(match_label), "", match_label))
-  matched_idx <- out$matched %in% TRUE & !is.na(input_norm) &
-    nzchar(input_norm) & !is.na(match_norm) & nzchar(match_norm)
-
-  jw <- jaccard <- lev <- rep(NA_real_, nrow(out))
-  if (any(matched_idx)) {
-    left <- input_norm[matched_idx]
-    right <- match_norm[matched_idx]
-    jw[matched_idx] <- fast.string::jaro_winkler(left, right, p = 0.1)
-    jaccard[matched_idx] <- 1 - stringdist::stringdist(left, right, method = "jaccard", q = 2)
-    lev[matched_idx] <- 1 - stringdist::stringdist(left, right, method = "lv") /
-      pmax(nchar(left), nchar(right), 1L)
-  }
-
-  out[, jarowinkler_score := round(pmax(jw, 0) * 100, 1)]
-  out[, jaccard_score := round(pmax(jaccard, 0) * 100, 1)]
-  out[, levenshtein_score := round(pmax(lev, 0) * 100, 1)]
-  out[, text_similarity := round((jarowinkler_score + jaccard_score) / 2, 1)]
-  out[]
-}
-
-.gnaf_prepare_app_results <- function(results) {
-  if (!is.data.table(results) || nrow(results) == 0L) {
-    return(.gnaf_empty_app_results())
-  }
-  out <- gnaf_text_scores(results)
-  out[, comparison := ""]
-  out[]
-}
-
-.gnaf_empty_app_results <- function() {
-  data.table(
-    input_id = integer(),
-    input_raw = character(),
-    input_standardised = character(),
-    match_rank = integer(),
-    matched = logical(),
-    match_status = character(),
-    match_basis = character(),
-    total_score = integer(),
-    score_postcode = integer(),
-    score_suburb = integer(),
-    score_street_name = integer(),
-    score_street_type = integer(),
-    score_number = integer(),
-    score_flat = integer(),
-    address_detail_pid = character(),
-    address_label = character(),
-    building_name = character(),
-    flat_type = character(),
-    flat_number = character(),
-    number_first = integer(),
-    number_last = integer(),
-    street_name = character(),
-    street_type = character(),
-    street_suffix = character(),
-    locality_name = character(),
-    state = character(),
-    postcode = integer(),
-    longitude = numeric(),
-    latitude = numeric(),
-    source = character(),
-    in_postcode = integer(),
-    in_state = character(),
-    in_locality = character(),
-    in_street_name = character(),
-    in_street_type = character(),
-    in_street_suffix = character(),
-    in_number_last = integer(),
-    in_flat_type = character(),
-    in_flat_number = character(),
-    in_building_name = character(),
-    in_number_first = integer(),
-    comparison = character(),
-    jarowinkler_score = numeric(),
-    jaccard_score = numeric(),
-    levenshtein_score = numeric(),
-    text_similarity = numeric()
-  )
-}
-
-.gnaf_empty_parsed <- function() {
-  data.table(
-    input_id = integer(),
-    input_raw = character(),
-    in_postcode = integer(),
-    in_state = character(),
-    in_locality = character(),
-    in_street_name = character(),
-    in_street_type = character(),
-    in_street_suffix = character(),
-    in_number_first = integer(),
-    in_number_last = integer(),
-    in_flat_type = character(),
-    in_flat_number = character(),
-    in_building_name = character()
-  )
-}
-
-.gnaf_metric_card <- function(label, value) {
-  shiny::div(
-    class = "metric-card",
-    shiny::div(class = "metric-label", label),
-    shiny::div(class = "metric-value", value)
-  )
-}
-
-.gnaf_reactable_theme <- function() {
-  reactable::reactableTheme(
-    borderColor = "#d9e2ec",
-    stripedColor = "#f8fbff",
-    highlightColor = "#eef2ff",
-    cellPadding = "6px 8px",
-    style = list(fontSize = "12px", lineHeight = "1.35"),
-    headerStyle = list(fontSize = "11px", textTransform = "uppercase", letterSpacing = "0.05em"),
-    rowSelectedStyle = list(backgroundColor = "#dbeafe")
-  )
-}
-
-.gnaf_details_theme <- function() {
-  reactable::reactableTheme(
-    borderColor = "#e2e8f0",
-    cellPadding = "4px 6px",
-    style = list(fontSize = "11px", lineHeight = "1.25"),
-    headerStyle = list(fontSize = "10px", textTransform = "uppercase", letterSpacing = "0.05em")
-  )
-}
-
-.gnaf_score_fill <- function(score) {
-  if (length(score) == 0L || is.na(score)) return("#e5e7eb")
-  palette <- grDevices::colorRampPalette(c("#7f1d1d", "#b45309", "#f59e0b", "#84cc16", "#166534"))(101)
-  idx <- max(1L, min(101L, as.integer(round(score)) + 1L))
-  palette[idx]
-}
-
-# Colour relative to `max` (a component's weight) rather than 100, so a full
-# street_type score of 10 reads as strong instead of as a weak red.
-.gnaf_score_col <- function(name, digits = 1, max = 100) {
-  if (!is.finite(max) || max <= 0) max <- 100
-  reactable::colDef(
-    name = name,
-    align = "center",
-    format = reactable::colFormat(digits = digits),
-    style = function(value) {
-      if (length(value) == 0L || is.na(value)) {
-        return(list(background = "#f3f4f6", color = "#6b7280", fontWeight = 500))
-      }
-      pct <- 100 * value / max
-      list(
-        background = .gnaf_score_fill(pct),
-        color = if (isTRUE(pct >= 70)) "#f8fafc" else "#102a43",
-        fontWeight = 700
-      )
-    }
-  )
-}
-
-.gnaf_pretty_colname <- function(x) {
-  x <- gsub("_", " ", x)
-  tools::toTitleCase(x)
-}
-
-# Candidate columns offered in the Compare tab's "Additional columns" picker.
-# Derived from the canonical results schema so it stays in sync with
-# .gnaf_empty_app_results(); excludes columns that are either always shown
-# (input_id, match_rank, matched, match_status) or internal-only (comparison).
-.gnaf_diff_extra_choices <- function() {
-  all_cols <- names(.gnaf_empty_app_results())
-  always_shown <- c("input_id", "match_rank", "matched", "match_status", "comparison")
-  candidates <- setdiff(all_cols, always_shown)
-  stats::setNames(candidates, vapply(candidates, .gnaf_pretty_colname, character(1)))
-}
-
-.gnaf_diff_pair_columns <- function(pair) {
-  switch(
-    pair,
-    raw_std = list(
-      left = "input_raw", right = "input_standardised",
-      left_label = "Input", right_label = "Standardised"
-    ),
-    raw_match = list(
-      left = "input_raw", right = "address_label",
-      left_label = "Input", right_label = "Matched address"
-    ),
-    std_match = list(
-      left = "input_standardised", right = "address_label",
-      left_label = "Standardised", right_label = "Matched address"
-    ),
-    stop("Unknown diff pair: ", pair, call. = FALSE)
-  )
-}
-
-.gnaf_diff_cell <- function(left, right, method_fn) {
-  if (is.na(right) || !nzchar(right)) {
-    return('<div class="help-text">No match to compare</div>')
-  }
-  if (is.na(left)) left <- ""
-  changes <- method_fn(left, right)
-  sprintf(
-    '<div class="diff-cell">%s</div>',
-    jsdiffr::diff_to_html(changes, wrap = TRUE, pre = FALSE)
-  )
+.app_home_ui <- function(db_path) {
+  ctl <- .app_input
+  step <- function(icon, title, text, panel, button) bslib::card(bslib::card_body(
+    shiny::div(style = "display:flex;gap:12px;align-items:flex-start;",
+      shiny::tags$span(class = "g-brand-mark", style = "width:34px;height:34px;flex:none;", shiny::icon(icon)),
+      shiny::div(shiny::tags$div(style = "font-weight:650;font-size:1.02rem;margin-bottom:4px;", title),
+        shiny::tags$div(class = "g-hint", text),
+        shiny::tags$a(href = "#", class = "btn btn-sm btn-outline-primary", `data-gnafr-nav` = panel, button)))))
+  actions <- .APP_GLOSSARY$action
+  shiny::div(class = "g-page",
+    shiny::div(class = "g-page-head", shiny::div(shiny::h2("Australian address matching"),
+      shiny::p("Match addresses against the Geocoded National Address File (G-NAF) and other sources you load, and see exactly why each one matched. Everything runs on this computer: no address leaves it."))),
+    bslib::layout_columns(col_widths = c(5, 7),
+      bslib::card(class = "g-accent-card", .app_card_header("Open a lookup", .app_info(title = "The lookup",
+          shiny::tags$p("gnafr matches against a DuckDB file built from G-NAF. Open one you have built, or type a new file name and build it on the Database page."),
+          shiny::tags$p("In R: ", shiny::tags$code("gnaf_app(db_path = \"C:/data/gnaf_qld.duckdb\")"), " opens it for you."))),
+        bslib::card_body(
+          ctl(shiny::textInput, "db_path", "Database file", value = db_path %||% "", placeholder = "C:/data/gnaf_qld.duckdb"),
+          shiny::div(class = "g-row",
+            .app_locked(ctl(shiny::actionButton, "connect", "Open", icon = shiny::icon("plug"), class = "btn-primary")),
+            ctl(shiny::checkboxInput, "read_only", "Read-only", FALSE)),
+          shiny::uiOutput("connection_status"))),
+      bslib::card(.app_card_header("What's in it"), bslib::card_body(shiny::uiOutput("home_overview")))),
+    bslib::layout_column_wrap(width = "300px",
+      step("magnifying-glass", "Check one address", "See how it is read, every candidate, the confidence worked out point by point, and the map.",
+           "search", "Single search"),
+      step("table-list", "Match a list", "Paste addresses or use a CSV of any size. Get a summary, filter the results, map them and download them.",
+           "batch", "Batch"),
+      step("database", "Build or extend the lookup", "Load G-NAF and Queensland's PLI, add your own addresses, and look after the indexes.",
+           "database", "Database"),
+      step("circle-question", "Learn what the results mean", "Every label, code and column explained in plain words.",
+           "help", "Help")),
+    bslib::card(.app_card_header("Reading a result in ten seconds", NULL, .app_nav_link("Everything explained", "help")),
+      bslib::card_body(
+        shiny::tags$p(class = "g-hint", "Every match gets an action. Hover over one for a summary, or click it for the full explanation."),
+        bslib::layout_column_wrap(width = "260px", !!!lapply(names(actions), function(a) shiny::div(
+          .app_term_badge("action", a, "lg"), shiny::tags$p(class = "g-hint", style = "margin-top:6px;", actions[[a]]$short)))),
+        shiny::tags$p(class = "g-hint", style = "margin-top:8px;",
+          "Behind each action is a confidence from 0 to 100, a match level (how far down the address it reaches) and a match code for each part of the address."))))
 }

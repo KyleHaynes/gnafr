@@ -1,0 +1,52 @@
+# A dated release for each version that reaches main.
+#
+# When main gets a DESCRIPTION version that has no tag yet, this tags the
+# commit vYYYY.MM.DD and publishes a GitHub release whose notes are that
+# version's section of NEWS.md. A push that keeps the version does nothing.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^Version:[[:space:]]*//p' DESCRIPTION | tr -d '\r')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Skip a version that is already released
+        id: check
+        run: |
+          if git rev-parse -q --verify "refs/tags/${{ steps.version.outputs.tag }}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Take this version's notes from NEWS.md
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          sh dev/release_notes.sh "${{ steps.version.outputs.version }}" > notes.md
+          test -s notes.md || { echo "NEWS.md has no section for ${{ steps.version.outputs.version }}"; exit 1; }
+
+      - name: Tag and publish
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" --target "$GITHUB_SHA" \
+            --title "gnafr ${{ steps.version.outputs.version }}" --notes-file notes.md

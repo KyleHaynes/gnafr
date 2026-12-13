@@ -12,7 +12,9 @@ test_that("number token extraction preserves prefixes, boundaries and unusual st
     street_name = c(
       rep("MAIN", 7L), "A+B", "(OLD) MAIN", "3RD", rep("MAIN", 7L),
       "", NA, "MAIN", "MAIN", " main "
-    )
+    ),
+    # A stored number skips extraction unless the label has a suffix letter.
+    number_first = NA_integer_
   )
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)
@@ -150,13 +152,18 @@ test_that("postcode score pruning retains every candidate reaching the threshold
                number_first = 10L, street_type = "ROAD", locality_name = "BRISBANE", state = "QLD")]
   suppressMessages(gnaf_add(con, rows))
   inputs <- address_parse(c("10 Main Road, Brisbane QLD 4000", "10 Main Road, Brisbane QLD",
-    "10 Xilliam Road, Brisbane QLD 4000", "10 Mount Gravatt East Road, Brisbane QLD 4067"))
+    "10 Xilliam Road, Brisbane QLD 4000", "10 Mount Gravatt East Road, Brisbane QLD 4067",
+    "10 Main Road, Brisbnae QLD 4000"))
   duckdb::duckdb_register(con, "bound_inputs", inputs)
   for (weights in list(.default_match_weights(),
     list(postcode = 20.5, suburb = 15.5, street_name = 39.5, street_type = 9.5, number = 10, flat = 5),
     list(postcode = 50, suburb = 20, street_name = 0, street_type = 10, number = 15, flat = 5))) {
     all <- .run_duckdb_score_query(con, "bound_inputs", "custom_addresses",
       "g.state = i.in_state", .number_prefilter_sql(), weights, 100L, 0L)$matches
+    rescored <- .score_pairs(data.table::data.table(
+      in_locality = inputs$in_locality[match(all$input_id, inputs$input_id)],
+      locality_name = all$locality_name), weights)
+    expect_identical(all$score_suburb, rescored$score_suburb)
     for (threshold in c(60L, 80L, 86L, 95L)) {
       actual <- .run_duckdb_score_query(con, "bound_inputs", "custom_addresses",
         "g.state = i.in_state", .number_prefilter_sql(), weights, 100L, threshold)$matches
@@ -209,5 +216,77 @@ test_that("bulk ranking uses edit evidence and retains zero-padded lot candidate
     pruned <- score(min(out$total_score))
     expect_identical(pruned$address_detail_pid, c("Z_CORRECT", "LOT"))
     expect_identical(pruned$total_score, out$total_score)
+  }
+})
+
+test_that("street-level pruning returns exactly what the row-level bound returns", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  streets <- c("MAIN", "MAINE", "MAIN NORTH", "MAIN SOUTH", "WILLIAM", "OTHER",
+               "THE POINT CIRCUIT", "  main  ", NA)
+  rows <- data.table::CJ(postcode = c(4000L, 4001L, 4999L, NA),
+                         state = c("QLD", "NSW"), street_name = streets,
+                         number_first = c(10L, 12L, NA), sorted = FALSE)
+  rows[, street_type := "ROAD"]
+  rows[street_name == "THE POINT CIRCUIT", street_type := NA_character_]
+  # The same spelling with a stored type must not borrow the backfilled split.
+  rows <- data.table::rbindlist(list(rows,
+    rows[street_name == "THE POINT CIRCUIT"][, street_type := "ROAD"]))
+  rows[, `:=`(address_detail_pid = sprintf("P%04d", .I),
+              address_label = paste(number_first, street_name, street_type),
+              locality_name = "BRISBANE")]
+  suppressMessages(gnaf_add(con, rows))
+  gnaf_rebuild_street_type_index(con)
+  inputs <- address_parse(c(
+    "10 Main Road, Brisbane QLD 4000", "12 Main North Road, Brisbane QLD 4001",
+    "10 Xilliam Road, Brisbane QLD 4000", "10 The Point Circuit, Brisbane QLD 4000",
+    "Main Road, Brisbane QLD 4000", "10 Brisbane QLD 4000",
+    "10 Main Road, Brisbane NSW 4999", "10 Zzz Road, Brisbane QLD 4000"))
+  inputs[, alt_postcode := rep(c(4001L, 4000L), 4L)]
+  duckdb::duckdb_register(con, "street_prune_inputs", inputs)
+  blocks <- list(
+    list(join = "g.postcode = i.in_postcode", block = c(postcode = "in_postcode")),
+    list(join = "g.postcode = i.alt_postcode", block = c(postcode = "alt_postcode")),
+    list(join = "g.state = i.in_state", block = c(state = "in_state")))
+  weight_sets <- list(.default_match_weights(),
+    list(postcode = 20.5, suburb = 15.5, street_name = 39.5, street_type = 9.5, number = 10, flat = 5),
+    list(postcode = 50, suburb = 20, street_name = 0, street_type = 10, number = 15, flat = 5))
+  compared <- 0L
+  for (case in blocks) for (weights in weight_sets) for (threshold in c(1L, 60L, 86L, 95L)) {
+    run <- function(street_block) {
+      out <- .run_duckdb_score_query(con, "street_prune_inputs", "custom_addresses",
+        case$join, .number_prefilter_sql(), weights, 500L, threshold,
+        street_block = street_block)$matches
+      if (!is.null(out)) data.table::setorder(out, input_id, match_rank)
+      out
+    }
+    expected <- run(NULL)
+    expect_identical(run(case$block), expected)
+    compared <- compared + NROW(expected)
+  }
+  expect_gt(compared, 0L)
+  expect_false(any(grepl("^__gnafr_", DBI::dbListTables(con))))
+})
+
+test_that("state fallback answers inputs with and without a street name", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  suppressMessages(gnaf_add(con, data.table::data.table(
+    address_detail_pid = c("NAMED", "LOT"),
+    address_label = c("10 MAIN ROAD", "LOT 7 OTHER ROAD"),
+    number_first = c(10L, NA), lot_number = c(NA, "7"),
+    street_name = c("MAIN", "OTHER"), street_type = "ROAD",
+    locality_name = "BRISBANE", state = "QLD", postcode = 4000L)))
+  inputs <- address_parse(c("10 Main Road, Brisbane QLD", "Lot 7 Other Road, Brisbane QLD"))
+  inputs[2L, `:=`(in_street_name = NA_character_, in_street_type = NA_character_)]
+  for (rows in list(1:2, 1L, 2L)) {
+    out <- .match_state_duckdb(con, inputs[rows], 1L, 30L,
+                              .default_match_weights(), TRUE)
+    data.table::setorder(out$matches, input_id)
+    expect_identical(out$matches$address_detail_pid, c("NAMED", "LOT")[rows])
+    expect_equal(out$matches$match_rank, rep(1, length(rows)))
+    expect_identical(sort(out$diagnostics$input_id), inputs$input_id[rows])
   }
 })

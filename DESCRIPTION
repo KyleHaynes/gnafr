@@ -1,7 +1,7 @@
 Package: gnafr
 Type: Package
 Title: Australian Address Matching Using GNAF
-Version: 0.0.6
+Version: 2026.12.13
 Authors@R: person("Kyle", "Haynes", role = c("aut", "cre"),
     email = "kyle@kylehaynes.com.au")
 Description: Fast bulk address matching against the Geocoded National Address
@@ -16,6 +16,7 @@ Depends:
     R (>= 4.0)
 Imports:
     bslib,
+    callr,
     cli,
     data.table (>= 1.14.0),
     DBI (>= 1.1.0),
@@ -24,8 +25,11 @@ Imports:
     ggplot2,
     grDevices,
     jsdiffr,
+    jsonlite,
+    later,
     leaflet,
     leaflet.extras,
+    ps,
     reactable,
     sf,
     shiny,
@@ -36,6 +40,7 @@ Imports:
     utils,
     viridisLite
 Suggests:
+    pkgload,
     testthat (>= 3.0.0)
 Remotes:
     KyleHaynes/fast.string,

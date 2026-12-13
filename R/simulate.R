@@ -179,7 +179,8 @@ address_perturb_sample <- function(x, n = min(1000L, nrow(x)), replace = FALSE,
   editable <- which(nchar(tokens) >= 4L & !grepl("^\\d+$", tokens))
   if (length(editable) == 0L) return(label)
 
-  token_idx <- sample(editable, 1L)
+  # sample(k, 1) draws from 1:k when only one word can take the typo.
+  token_idx <- editable[sample.int(length(editable), 1L)]
   tokens[token_idx] <- .introduce_typo(tokens[token_idx])
   parts[target_idx] <- paste(tokens, collapse = " ")
   trimws(paste(parts, collapse = ", "))

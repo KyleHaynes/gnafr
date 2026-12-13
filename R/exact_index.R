@@ -11,16 +11,16 @@
 #   * principal rows only (alias_type IS NULL);
 #   * a key that points at more than one address is dropped, so anything
 #     ambiguous still goes through the full matcher;
-#   * a key that is a genuine label always beats a variant of another label.
+#   * surviving keys keep the kind closest to the original label.
 
-.EXACT_INDEX_VERSION <- 1L
+.EXACT_INDEX_VERSION <- 2L
 
-# One key per string: upper case, commas and full stops removed, whitespace
+# One key per string: upper case, separators and full stops removed, whitespace
 # collapsed, spaces around "-" and "/" removed. The SQL form is used on both
 # sides (index build and input lookup) so the two can never drift apart.
 .exact_key_sql <- function(x) {
   sprintf(paste0("upper(trim(regexp_replace(regexp_replace(%s, ",
-                 "'[,.\\s\\pZ]+', ' ', 'g'), '\\s*([-/])\\s*', '\\1', 'g')))"), x)
+                 "'[,.;\\s\\pZ]+', ' ', 'g'), '\\s*([-/])\\s*', '\\1', 'g')))"), x)
 }
 
 # Written short forms worth indexing, by canonical GNAF word. Only forms that
@@ -102,10 +102,11 @@
 #' case, with or without commas) are matched without being parsed, standardised
 #' or scored, which is much faster for large batches.
 #'
-#' Each principal address contributes its label with commas and full stops
-#' removed, plus (when \code{variants = TRUE}) the common written forms of it:
-#' the flat word shortened (\code{UNIT 5 12 MAIN STREET} as \code{U 5 12 MAIN
-#' STREET} and \code{5/12 MAIN STREET}), the street type shortened
+#' Each principal address contributes its label with commas, semicolons and
+#' full stops removed, plus (when \code{variants = TRUE}) common written forms:
+#' the flat word shortened or joined to its number (\code{UNIT 5 12 MAIN
+#' STREET} as \code{U 5 12 MAIN STREET}, \code{U5 12 MAIN STREET} or
+#' \code{5/12 MAIN STREET}), the street type shortened
 #' (\code{MAIN ST}, \code{MAIN AVE}), and the state left out
 #' (\code{... KEPERRA 4054}). A key that would identify more than one address
 #' is left out, so ambiguous inputs are still resolved by the full matcher.
@@ -175,10 +176,21 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
     paste0(paste(forms, collapse = ""), paste(slash, collapse = ""))
   } else ""
 
+  # A compact dwelling marker has the same meaning when the label contains a
+  # separate street number. Reuse the parser's small set of marker words.
+  compact_stage <- if (variants) {
+    pattern <- paste0("^(", paste(.COMPACT_FLAT_WORDS, collapse = "|"),
+                      ") ([0-9]+[A-Z]? [0-9]+[A-Z]?(-[0-9]+[A-Z]?)? [A-Z])")
+    sprintf("
+    UNION ALL
+    SELECT pid, regexp_replace(k, '%s', '\\1\\2'), st, pc, kind + 8
+    FROM flats WHERE regexp_matches(k, '%s')", pattern, pattern)
+  } else ""
+
   state_stage <- if (variants) "
     UNION ALL
     SELECT pid, left(k, length(k) - length(st) - length(pc) - 2) || ' ' || pc, st, pc, kind + 4
-    FROM flats WHERE ends_with(k, ' ' || st || ' ' || pc)" else ""
+    FROM written WHERE ends_with(k, ' ' || st || ' ' || pc)" else ""
 
   sql <- sprintf("
     CREATE OR REPLACE TABLE gnaf_exact_index AS
@@ -209,9 +221,12 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
     flats AS (
       SELECT pid, k, st, pc, kind FROM streets %s
     ),
+    written AS (
+      SELECT pid, k, st, pc, kind FROM flats %s
+    ),
     forms AS (
       SELECT DISTINCT pid, k, kind FROM (
-        SELECT pid, k, st, pc, kind FROM flats %s
+        SELECT pid, k, st, pc, kind FROM written %s
       ) WHERE k IS NOT NULL AND k <> ''
     ),
     -- Ambiguity is judged across EVERY form of a key, not just the strongest
@@ -233,7 +248,7 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
     FROM forms f JOIN best b ON b.k = f.k AND b.kind = f.kind
     GROUP BY f.k, f.kind
     ORDER BY f.k",
-    key("address_label"), key("street_name"), street_stage, flat_stage, state_stage)
+    key("address_label"), key("street_name"), street_stage, flat_stage, compact_stage, state_stage)
 
   # The index and the meta row that vouches for it must land together: a meta
   # row describing an index that was never written would be trusted.
@@ -281,30 +296,6 @@ gnaf_rebuild_exact_index <- function(con, variants = TRUE) {
     error = function(e) NULL)
   if (is.null(meta) || nrow(meta) != 1L) return(NULL)
   list(variants = isTRUE(meta$variants))
-}
-
-# The score every component earns when the input is the address itself: each
-# weight in full, produced by the real scorer so custom weights, rounding and
-# any future component keep working.
-.perfect_scores <- function(weights) {
-  chr <- NA_character_
-  int <- NA_integer_
-  pair <- data.table::data.table(
-    in_postcode = 4000L, postcode = 4000L, in_state = "QLD", state = "QLD",
-    in_locality = "X", locality_name = "X",
-    in_street_name = "Y", street_name = "Y",
-    in_street_type = "STREET", street_type = "STREET",
-    in_street_suffix = chr, street_suffix = chr,
-    in_number_first = 1L, number_first = 1L,
-    in_number_last = int, number_last = int, in_number_suffix = chr,
-    in_flat_type = chr, flat_type = chr, in_flat_number = chr, flat_number = chr,
-    in_level_type = chr, level_type = chr, in_level_number = chr, level_number = chr,
-    in_lot_number = chr, lot_number = chr, in_building_name = chr, building_name = chr,
-    address_label = "1 Y STREET, X QLD 4000")
-  scored <- .score_pairs(pair, weights)
-  as.list(scored[, c("score_postcode", "score_suburb", "score_street_name",
-                     "score_street_type", "score_number", "score_flat",
-                     "total_score"), with = FALSE])
 }
 
 # Look every input up in the index. Returns NULL when nothing hits, otherwise

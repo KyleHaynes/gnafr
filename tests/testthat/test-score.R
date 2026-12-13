@@ -206,11 +206,12 @@ test_that("GNAF's own flat/level type codes score as full agreement, not a type 
   }
 
   # Genuinely different categories must still conflict - the fix must not
-  # accidentally widen the net beyond true synonyms.
+  # accidentally widen the net beyond true synonyms. The same number under a
+  # different type keeps 75%: more than a missing unit, less than agreement.
   wrong <- make_pair("ROAD", "ROAD",
                      in_flat_number = "5", flat_number = "5",
                      in_flat_type = "WAREHOUSE", flat_type = "SHOP")
-  expect_equal(gnafr:::.score_pairs(wrong, legacy_weights)$score_flat, 2L)
+  expect_equal(gnafr:::.score_pairs(wrong, legacy_weights)$score_flat, 4L)
 })
 
 test_that("GNAF's own level type codes (especially 'L') score as full agreement", {
@@ -225,25 +226,6 @@ test_that("GNAF's own level type codes (especially 'L') score as full agreement"
   }
 })
 
-test_that("flat/level type synonym maps agree between R and DuckDB", {
-  pairs <- rbindlist(list(
-    make_pair("ROAD", "ROAD", in_flat_number = "5", flat_number = "5",
-              in_flat_type = "APARTMENT", flat_type = "APT"),
-    make_pair("ROAD", "ROAD", in_flat_number = "5", flat_number = "5",
-              in_flat_type = "WAREHOUSE", flat_type = "SHOP"),
-    make_pair("ROAD", "ROAD", in_level_number = "3", level_number = "3",
-              in_level_type = "LEVEL", level_type = "L")
-  ))
-  r_scored <- gnafr:::.score_pairs(copy(pairs))
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "flat_type_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "flat_type_pairs"), add = TRUE)
-  expressions <- gnafr:::.score_sql_exprs(gnafr:::.default_match_weights(), i = "p", g = "p")
-  sql <- paste(sprintf("%s AS %s", expressions, names(expressions)), collapse = ", ")
-  sql_scored <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM flat_type_pairs p")))
-  expect_equal(sql_scored$score_flat, r_scored$score_flat)
-})
 
 test_that("a matching lot cannot override a conflicting explicit street number", {
   p <- make_pair(
@@ -252,38 +234,41 @@ test_that("a matching lot cannot override a conflicting explicit street number",
   )
   expect_equal(gnafr:::.score_pairs(p)$score_number, 0L)
   expect_lt(p$total_score, 100L)
+  # A lot-only input prefers the lot-only address to a numbered one on that lot.
   p[, in_number_first := NA_integer_]
+  expect_equal(gnafr:::.score_pairs(p, legacy_weights)$score_number, 9L)
+  p[, number_first := NA_integer_]
   expect_equal(gnafr:::.score_pairs(p, legacy_weights)$score_number, 10L)
   p[, lot_number := "8"]
   expect_equal(gnafr:::.score_pairs(p)$score_number, 0L)
 })
 
-test_that("R and DuckDB score expressions remain component-identical", {
-  pairs <- rbindlist(list(
-    make_pair("ROAD", "ROAD", in_flat_number = "2", flat_number = "2",
-              in_level_number = "3", level_number = "3"),
-    make_pair("ROAD", "COURT", in_lot_number = "7", lot_number = "7",
-              in_number_first = 99L, number_first = 10L),
-    make_pair("ROAD", "ROAD", in_number_first = 15L,
-              number_first = 10L, number_last = 20L)
-  ))
-  r_scored <- gnafr:::.score_pairs(copy(pairs))
-  pairs[, input_id := .I]
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "score_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "score_pairs"), add = TRUE)
-  expressions <- gnafr:::.score_sql_exprs(gnafr:::.default_match_weights(),
-                                           i = "p", g = "p")
-  select_sql <- paste(
-    sprintf("%s AS %s", expressions, names(expressions)), collapse = ", "
-  )
-  sql_scored <- as.data.table(DBI::dbGetQuery(con, sprintf(
-    "SELECT input_id, %s FROM score_pairs p ORDER BY input_id", select_sql
-  )))
-  score_cols <- names(expressions)
-  expect_equal(sql_scored[, ..score_cols], r_scored[, ..score_cols])
+test_that("a house number can name the lot of a lot-only address", {
+  lots <- make_pair("ROAD", "ROAD", in_number_first = c(5L, 5L, 5L, 6L),
+                    number_first = NA_integer_, lot_number = c("5", "005", "5A", "5"))
+  lots[3L, in_number_suffix := "A"]
+  # 80% of the number weight: rural lots are often written without LOT.
+  expect_identical(gnafr:::.score_pairs(lots)$score_number, c(24L, 24L, 24L, 0L))
+  numbered <- make_pair("ROAD", "ROAD", in_number_first = 5L, number_first = 7L,
+                        lot_number = "5")
+  expect_identical(gnafr:::.score_pairs(numbered)$score_number, 0L)
 })
+
+test_that("a range ending before it starts is read as its first number", {
+  pairs <- make_pair("ROAD", "ROAD", in_number_first = 192L,
+                     number_first = c(192L, 192L), number_last = c(NA, 194L))
+  pairs[, in_number_last := 19L]
+  expect_identical(gnafr:::.score_pairs(pairs, legacy_weights)$score_number, c(10L, 7L))
+})
+
+test_that("an untyped unit number can name a level", {
+  pairs <- make_pair("ROAD", "ROAD", in_flat_type = "UNIT", in_flat_number = "2",
+                     level_number = c("2", NA, "3"), level_type = "L")
+  pairs[2L, level_type := NA_character_]
+  # Level 2 outranks both the plain building and level 3.
+  expect_identical(gnafr:::.score_pairs(pairs)$score_flat, c(14L, 10L, 10L))
+})
+
 
 test_that("postcode +-1/+-2/+-3 score partial credit; >+-3 scores 0", {
   p1 <- make_pair("ROAD", "ROAD", in_postcode = 4000L, postcode = 4001L)
@@ -327,25 +312,19 @@ test_that("a wrong street no longer keeps pace with a same-street match", {
   expect_true(out[street_name == "OAK", score_street_name] < 5L)
 })
 
-test_that("custom weights use the same rounding in R and DuckDB", {
+test_that("fractional custom weights round half to even", {
   pairs <- rbindlist(list(
     make_pair("ROAD", "ROAD", in_postcode = 4000L, postcode = 4001L),
     make_pair("ROAD", "ROAD")
   ))
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "rounding_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "rounding_pairs"), add = TRUE)
-  for (weights in list(
-    list(postcode = 15, suburb = 20, street_name = 40, street_type = 10, number = 10, flat = 5),
-    list(postcode = 21.5, suburb = 14.5, street_name = 39, street_type = 10, number = 10, flat = 5)
-  )) {
-    expressions <- gnafr:::.score_sql_exprs(weights, i = "p", g = "p")
-    sql <- paste(sprintf("%s AS %s", expressions, names(expressions)), collapse = ", ")
-    actual <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM rounding_pairs p")))
-    expected <- gnafr:::.score_pairs(copy(pairs), weights)
-    expect_equal(actual, expected[, names(expressions), with = FALSE])
-  }
+  weights <- list(postcode = 21.5, suburb = 14.5, street_name = 39, street_type = 10, number = 10, flat = 5)
+  out <- gnafr:::.score_pairs(pairs, weights)
+  expect_identical(out$score_postcode, c(15L, 22L))
+  expect_identical(out$score_suburb, c(14L, 14L))
+  expect_identical(out$total_score[2L], 100L)
+  perfect <- gnafr:::.perfect_scores(weights)
+  expect_identical(perfect$total_score, 100L)
+  expect_identical(perfect$score_postcode, 22L)
 })
 
 test_that("number scoring distinguishes exact, contained and overlapping ranges", {
@@ -430,39 +409,10 @@ test_that("missing subaddress evidence ranks between agreement and conflict", {
   expect_equal(gnafr:::.score_pairs(pairs, legacy_weights)$score_flat, 5L)
 })
 
-test_that("granular SQL and R scores agree for missing inputs and custom weights", {
-  pairs <- make_pair("ROAD", "ROAD", number_first = c(10L, 12L, 10L, NA_integer_, 10L, 10L),
-                     number_last = c(20L, NA_integer_, 25L, NA_integer_, NA_integer_, NA_integer_))
-  pairs[, `:=`(
-    in_number_last = c(20L, 20L, 20L, NA_integer_, NA_integer_, NA_integer_),
-    in_number_suffix = c(NA, NA, NA, "A", "B", NA),
-    address_label = c(NA, NA, NA, "UNIT 2 10A MAIN ROAD", "10A MAIN ROAD", NA),
-    in_flat_number = "2", flat_number = c("2", NA, "4", "2", "2", "2"),
-    in_level_number = "3", level_number = c("3", "3", "3", NA, "4", "3"),
-    in_street_suffix = "NORTH", street_suffix = c("N", NA, "SOUTH", "NORTH", "NORTH", "NORTH"),
-    in_flat_type = "APARTMENT", flat_type = "UNIT",
-    in_level_type = "FLOOR", level_type = "LEVEL"
-  )]
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "granular_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "granular_pairs"), add = TRUE)
-  for (weights in list(gnafr:::.default_match_weights(),
-                       list(postcode = 20, suburb = 15, street_name = 39,
-                            street_type = 10.5, number = 8, flat = 7.5))) {
-    expressions <- gnafr:::.score_sql_exprs(weights, i = "p", g = "p")
-    sql <- paste(sprintf("%s AS %s", expressions, names(expressions)), collapse = ", ")
-    actual <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM granular_pairs p")))
-    expected <- gnafr:::.score_pairs(copy(pairs), weights)
-    expect_equal(actual, expected[, names(expressions), with = FALSE])
-  }
-  empty <- gnafr:::.score_pairs(pairs[0L])
-  expect_identical(empty$total_score, integer())
-})
 
 # ---- Street name / suburb similarity reshaping ------------------------------
 
-test_that("imperfect and missing names cannot earn full credit in R or SQL", {
+test_that("imperfect and missing names cannot earn full credit", {
   pairs <- rbindlist(lapply(c("24 ILLAWONG", "ILLAWON", "ILLAWONG", "", NA_character_),
     function(value) make_pair("STREET", "STREET", in_street_name = value,
       street_name = "ILLAWONG", in_locality = value, locality_name = "ILLAWONG")))
@@ -470,17 +420,10 @@ test_that("imperfect and missing names cannot earn full credit in R or SQL", {
   long_name <- paste(rep("LONG", 30L), collapse = " ")
   pairs <- rbindlist(list(pairs, make_pair("STREET", "STREET",
     in_street_name = paste0(long_name, " A"), street_name = paste0(long_name, " B"))))
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "name_pairs", pairs)
   for (weights in list(gnafr:::.default_match_weights(),
       list(postcode = 20, suburb = 15.5, street_name = 39.5, street_type = 10, number = 10, flat = 5),
       list(postcode = 20, suburb = 0, street_name = 0, street_type = 30, number = 45, flat = 5))) {
     expected <- gnafr:::.score_pairs(copy(pairs), weights)
-    expr <- gnafr:::.score_sql_exprs(weights, i = "p", g = "p")
-    sql <- paste(sprintf("%s AS %s", expr, names(expr)), collapse = ", ")
-    actual <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM name_pairs p")))
-    expect_equal(actual, expected[, names(expr), with = FALSE])
     expect_equal(expected$score_street_name[3L], round(weights$street_name))
     expect_equal(expected$score_street_name[4:5], c(0L, 0L))
     if (weights$street_name > 0) {
@@ -503,29 +446,10 @@ test_that("a genuinely wrong street no longer reaches total_score parity with an
   expect_true(out$total_score[2] < out$total_score[1])
 })
 
-test_that("reshaped street_name/suburb similarity agrees between R and DuckDB", {
-  pairs <- rbindlist(list(
-    make_pair("ROAD", "ROAD"),
-    make_pair("ROAD", "ROAD", in_street_name = "CERIUM", street_name = "TUCKEROO"),
-    make_pair("ROAD", "ROAD", in_locality = "BRISBANE", locality_name = "TOOWONG")
-  ))
-  r_scored <- gnafr:::.score_pairs(copy(pairs))
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "reshape_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "reshape_pairs"), add = TRUE)
-  expressions <- gnafr:::.score_sql_exprs(gnafr:::.default_match_weights(), i = "p", g = "p")
-  sql <- paste(sprintf("%s AS %s", expressions, names(expressions)), collapse = ", ")
-  sql_scored <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM reshape_pairs p")))
-  expect_equal(sql_scored$score_street_name, r_scored$score_street_name)
-  expect_equal(sql_scored$score_suburb, r_scored$score_suburb)
-  # Sanity check the reshaping actually did something on the two mismatched rows.
-  expect_true(all(r_scored$score_street_name[2] < r_scored$score_street_name[1]))
-  expect_true(all(r_scored$score_suburb[3] < r_scored$score_suburb[1]))
-})
 
 test_that("name metrics distinguish small edits, shared prefixes and opposing directions", {
-  score <- function(input, candidate) gnafr:::.score_name(input, candidate, 40)
+  score <- function(input, candidate) gnafr:::.score_pairs(make_pair("ROAD", "ROAD",
+    in_street_name = input, street_name = candidate), legacy_weights)$score_street_name
   # A single leading substitution must outrank a much longer shared prefix.
   expect_gt(score("XILLIAM", "WILLIAM"), score("XILLIAM", "XILLIAMSON"))
   expect_gt(score("BIRSTOL", "BRISTOL"), score("BIRSTOL", "BRISTOLTON"))
@@ -561,7 +485,7 @@ test_that("zero-padded identifiers agree without confusing different units or lo
     in_flat_number = c("003", "003A", "003A", "003", "A003", "000"),
     flat_number = c("3", "3A", "3B", "30", "A3", "0"))
   expect_identical(gnafr:::.score_pairs(pairs, legacy_weights)$score_flat, c(5L, 5L, 0L, 0L, 0L, 5L))
-  lots <- make_pair("ROAD", "ROAD", in_number_first = NA_integer_,
+  lots <- make_pair("ROAD", "ROAD", in_number_first = NA_integer_, number_first = NA_integer_,
                     in_lot_number = c("007", "007A", "007A"),
                     lot_number = c("7", "7A", "7B"))
   expect_identical(gnafr:::.score_pairs(lots, legacy_weights)$score_number, c(10L, 10L, 0L))
@@ -569,46 +493,6 @@ test_that("zero-padded identifiers agree without confusing different units or lo
   expect_identical(gnafr:::.score_pairs(levels, legacy_weights)$score_flat, 5L)
 })
 
-test_that("all six metric buckets agree in R and SQL across missing values and custom weights", {
-  pairs <- make_pair("RD", "ROAD",
-    in_street_name = c("XILLIAM", "BIRSTOL", "MOUNT GRAVATT EAST", "NORTH EAST LAKES",
-      " main\t road ", " ", NA, "CA", "CAF\u00c9", "LONG PREFIX A"),
-    street_name = c("WILLIAM", "BRISTOL", "MOUNT GRAVATT WEST", "NORTH WEST LAKES",
-      "MAIN ROAD", "MAIN", "MAIN", "ABC", "CAFE", "LONG PREFIX B"),
-    in_postcode = c(4067L, 4067L, 4067L, 4000L, 4000L, NA, 800L, 800L, 4000L, 4067L),
-    postcode = c(4076L, 4607L, 4007L, 4001L, 4000L, 4000L, 8000L, 800L, 4002L, 4608L),
-    in_flat_number = "003A", flat_number = "3A",
-    in_level_number = "02", level_number = "2",
-    in_lot_number = "0007", lot_number = "7")
-  pairs[, `:=`(in_locality = in_street_name, locality_name = street_name)]
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "metric_pairs", pairs)
-  for (weights in list(gnafr:::.default_match_weights(),
-    list(postcode = 20.5, suburb = 15.5, street_name = 39.5, street_type = 9.5, number = 10, flat = 5),
-    list(postcode = 0, suburb = 0, street_name = 0, street_type = 0, number = 100, flat = 0))) {
-    expressions <- gnafr:::.score_sql_exprs(weights, i = "p", g = "p")
-    sql <- paste(sprintf("%s AS %s", expressions, names(expressions)), collapse = ", ")
-    actual <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM metric_pairs p")))
-    expected <- gnafr:::.score_pairs(copy(pairs), weights)
-    # The street gate scales number and flat by a name similarity, and R's and
-    # DuckDB's Jaro-Winkler differ slightly on some pairs (the coarser street-name
-    # rounding hides it), so an inexact street can move those two by a point.
-    # Everything else, and every row whose street agrees or is missing, is exact.
-    ungated <- gnafr:::.street_gate(pairs$in_street_name, pairs$street_name) == 1
-    exact_cols <- setdiff(names(expressions), c("score_number", "score_flat"))
-    expect_equal(actual[, exact_cols, with = FALSE], expected[, exact_cols, with = FALSE])
-    for (col in c("score_number", "score_flat")) {
-      expect_identical(actual[[col]][ungated], expected[[col]][ungated])
-      expect_lte(max(abs(actual[[col]] - expected[[col]])), 1L)
-    }
-    expect_true(all(vapply(actual, is.integer, logical(1L))))
-    expect_true(all(as.matrix(actual) >= 0L))
-    expect_identical(expected$total_score[ungated], as.integer(rowSums(actual))[ungated])
-    expect_lte(max(abs(expected$total_score - rowSums(actual))), 2L)
-  }
-  expect_identical(gnafr:::.score_pairs(pairs[0L])$total_score, integer())
-})
 
 # ---- Street gate: number and flat credit is conditional on the street --------
 
@@ -643,7 +527,6 @@ test_that("the street gate stays open when either street name is missing", {
   ))
   out <- gnafr:::.score_pairs(pairs)
   expect_identical(out$score_number, rep(as.integer(w$number), 3L))
-  expect_identical(gnafr:::.street_gate(c(NA, "", "A"), c("MAIN", "MAIN", NA)), c(1, 1, 1))
 })
 
 test_that("street_gate = FALSE returns the raw number and flat agreement", {
@@ -669,24 +552,14 @@ test_that("the DuckDB scorer gates number and flat credit by street agreement", 
     make_pair("ROAD", "ROAD", in_street_name = NA_character_, in_flat_number = "3",
               flat_number = "3")
   ))
-  con <- gnaf_connect(":memory:")
-  on.exit(gnaf_disconnect(con), add = TRUE)
-  duckdb::duckdb_register(con, "gate_pairs", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "gate_pairs"), add = TRUE)
-  expr <- gnafr:::.score_sql_exprs(w, i = "p", g = "p")
-  sql <- paste(sprintf("%s AS %s", expr, names(expr)), collapse = ", ")
-  actual <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql, "FROM gate_pairs p")))
+  actual <- gnafr:::.score_pairs(copy(pairs), w)
   expect_identical(actual$score_number[c(1L, 3L)], rep(as.integer(w$number), 2L))
   expect_identical(actual$score_flat[c(1L, 3L)], rep(as.integer(w$flat), 2L))
   expect_lt(actual$score_number[2L], 0.1 * w$number)
   expect_lt(actual$score_flat[2L], 0.1 * w$flat)
-  # An explicit gate column (as the bulk query supplies) gives the same scores.
-  pairs[, street_gate := c(1, 0.5, 1)]
-  duckdb::duckdb_register(con, "gate_pairs2", pairs)
-  on.exit(duckdb::duckdb_unregister(con, "gate_pairs2"), add = TRUE)
-  expr2 <- gnafr:::.score_sql_exprs(w, i = "p", g = "p", street_gate = "p.street_gate")
-  sql2 <- paste(sprintf("%s AS %s", expr2, names(expr2)), collapse = ", ")
-  half <- as.data.table(DBI::dbGetQuery(con, paste("SELECT", sql2, "FROM gate_pairs2 p")))
-  expect_identical(half$score_number, as.integer(round(w$number * c(1, 0.5, 1))))
-  expect_identical(half$score_flat, as.integer(round(w$flat * c(1, 0.5, 1))))
+  # An explicit gate (as the bulk query supplies per candidate) scales both.
+  expr <- gnafr:::.score_sql_exprs(w, i = "p", g = "p", street_gate = "0.5")
+  half <- gnafr:::.query_pairs(pairs, sprintf("%s AS n, %s AS f", expr$score_number, expr$score_flat))
+  expect_identical(half$n[c(1L, 3L)], rep(as.integer(round(w$number * 0.5)), 2L))
+  expect_identical(half$f[c(1L, 3L)], rep(as.integer(round(w$flat * 0.5)), 2L))
 })

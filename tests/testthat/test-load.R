@@ -33,6 +33,40 @@ test_that("CSV imports preserve string identifiers and ISO dates in quoted paths
                 DBI::dbGetQuery(con, "SELECT lookup_key FROM gnaf_exact_index")$lookup_key)
 })
 
+test_that("Core labels spell out the street type and Core aliases are flagged", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  rows <- rbind(core_csv_row(), core_csv_row(), core_csv_row())
+  rows[, `:=`(
+    ADDRESS_DETAIL_PID = c("P1", "A1", "B1"),
+    ADDRESS_LABEL = c("23 GILCHRIST ST, MOURA QLD 4718",
+                      "23 GILCHRIST ST, MOURA QLD 4718",
+                      "GILCHRIST ST HOUSE 25 GILCHRIST ST N, MOURA QLD 4718"),
+    FLAT_TYPE = NA_character_, FLAT_NUMBER = NA_character_,
+    NUMBER_FIRST = c("23", "23", "25"), STREET_NAME = "GILCHRIST",
+    STREET_TYPE = "ST", STREET_SUFFIX = c(NA, NA, "N"),
+    LOCALITY_NAME = "MOURA", POSTCODE = "4718",
+    ALIAS_PRINCIPAL = c("P", "A", "P"), PRINCIPAL_PID = c(NA, "P1", NA))]
+  path <- tempfile(fileext = ".csv")
+  on.exit(unlink(path), add = TRUE)
+  data.table::fwrite(rows, path)
+  suppressMessages(gnaf_load(con, path))
+  got <- data.table::setDT(DBI::dbGetQuery(con,
+    "SELECT address_detail_pid, address_label, alias_type FROM gnaf_addresses
+     ORDER BY address_detail_pid"))
+  expect_equal(got$address_label, c(
+    "23 GILCHRIST STREET, MOURA QLD 4718",
+    # Only the street phrase before the locality changes, not the building.
+    "GILCHRIST ST HOUSE 25 GILCHRIST STREET N, MOURA QLD 4718",
+    "23 GILCHRIST STREET, MOURA QLD 4718"))
+  expect_equal(got$alias_type, c("ADDRESS:ALIAS", NA, NA))
+  # The principal is answerable from the exact-label index, abbreviated or not.
+  hit <- gnaf_match(c("23 GILCHRIST STREET, MOURA QLD 4718", "23 GILCHRIST ST, MOURA QLD 4718"),
+                    con, cache = FALSE, verbose = FALSE)
+  expect_equal(hit$address_detail_pid, c("P1", "P1"))
+})
+
 test_that("gnaf_load backfills a street-type split for rows with a blank street_type", {
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)

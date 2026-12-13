@@ -7,9 +7,9 @@
 gnaf_connect(
   path,
   read_only = FALSE,
-  memory_limit = NULL,
-  threads = NULL,
-  temp_directory = NULL
+  memory_limit = getOption("gnafr.memory_limit"),
+  threads = getOption("gnafr.threads"),
+  temp_directory = getOption("gnafr.temp_directory")
 )
 }
 \arguments{
@@ -17,26 +17,24 @@ gnaf_connect(
 
 \item{read_only}{Open in read-only mode.}
 
-\item{memory_limit}{Optional DuckDB memory cap, e.g. \code{"8GB"} or
-\code{"75\%"}. DuckDB's default is 80\% of \emph{physical} RAM, which on a
-machine where other software (corporate endpoint agents, antivirus,
-browsers) already holds a lot of memory can exceed what is actually
-available and crash the whole R session mid-load instead of raising an R
-error. If \code{gnaf_load()}/\code{gnaf_load_psv()} terminates R
-unexpectedly, set this well below the machine's free RAM (e.g.
-\code{"4GB"}) — DuckDB then spills to disk instead of over-allocating.}
+\item{memory_limit}{DuckDB memory cap, e.g. \code{"8GB"} or \code{"75\%"}.
+By default gnafr picks one from the memory free when you connect: half of
+it, at most 40\% of the computer's total and at least 4 GB, so other
+programs keep room and DuckDB spills to disk instead of running out. On a
+32 GB computer with 20 GB free that is 10 GB. DuckDB's own default, 80\%
+of all memory, runs a 32 GB computer out of memory while building a
+database. Set a value once per session with
+\code{options(gnafr.memory_limit = "16GB")}.}
 
-\item{threads}{Optional number of DuckDB worker threads. Defaults to every
-logical core, and each concurrent pipeline holds its own buffers, so
-many-core machines have a substantially higher peak memory footprint for
-the same load. Lowering this (e.g. \code{4}) is the other half of taming
-memory spikes during bulk loads.}
+\item{threads}{Number of DuckDB worker threads. Defaults to
+\code{getOption("gnafr.threads")}, or DuckDB's own default of every
+logical core when that is unset.}
 
-\item{temp_directory}{Optional directory DuckDB uses to spill data that
-exceeds \code{memory_limit}. For file-backed databases DuckDB defaults to
-\file{<path>.tmp} next to the database file; set this explicitly if that
-drive is small, quota-limited, or synced/scanned (OneDrive, DFS,
-aggressive antivirus).}
+\item{temp_directory}{Directory DuckDB uses to spill data that exceeds
+\code{memory_limit}. Defaults to \code{getOption("gnafr.temp_directory")},
+or for file-backed databases \file{<path>.tmp} next to the database file;
+set this if that drive is small, quota-limited, or synced/scanned
+(OneDrive, DFS, aggressive antivirus).}
 }
 \value{
 A DBI connection object.

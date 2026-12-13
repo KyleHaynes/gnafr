@@ -139,12 +139,13 @@ test_that("the load reports what G-NAF already had and what was added", {
   expect_identical(stat(s, "Usable addresses"), 20)
   expect_identical(stat(s, "Already in G-NAF (same label)"), 3)
   expect_identical(
-    stat(s, "Already in G-NAF (same label ignoring building name / flat type)"), 2)
+    stat(s, "Already in G-NAF (same address written differently)"), 2)
   expect_identical(stat(s, "Duplicate label within the PLI"), 1)
   expect_identical(stat(s, "Added"), 14)
   # the stages account for every usable address
   expect_identical(sum(s$n[s$stage %in% c("Already in G-NAF (same label)",
-    "Already in G-NAF (same label ignoring building name / flat type)",
+    "Already in G-NAF (same address written differently)",
+    "In G-NAF as more than one address (not linked)",
     "Already loaded from a previous PLI file", "Duplicate label within the PLI",
     "Added")]), stat(s, "Usable addresses"))
   expect_equal(s$pct[s$stage == "Added"], round(100 * 14 / 20, 2))
@@ -353,4 +354,161 @@ test_that("the CLI-style summary prints without error", {
   con <- gnaf_fixture()
   on.exit(gnaf_disconnect(con), add = TRUE)
   expect_message(gnaf_load_pli(con, pli_file(pli_rows()), verbose = TRUE), "PLI load summary")
+})
+
+# ---- Same address, written differently (found by checking the real PLI) ----
+#
+# Against the December 2026 PLI, most "new" addresses were G-NAF's own written
+# another way: flat codes G-NAF stores as TNHS but prints as TOWNHOUSE, ST for
+# SAINT, a range 454-454, a postcode we had to guess. Adding them twice makes
+# one address look like two, so the indexes stop answering it. And lot-only
+# labels are not unique: LOT 3 on two plans along one road are two properties.
+
+written_differently_fixture <- function() {
+  con <- gnaf_fixture()
+  far <- gnafr:::.pli_to_gda2020(data.table::data.table(lon = 153.1, lat = -27.1, datum = "GDA94"))
+  near <- gnafr:::.pli_to_gda2020(data.table::data.table(lon = 153.0, lat = -27.0, datum = "GDA94"))
+  row <- function(pid, label, ..., street_name, street_type = "STREET", locality = "KEPERRA",
+                  postcode = 4054L, lon = 153, lat = -27.4) {
+    data.table::data.table(address_detail_pid = pid, address_label = label,
+      street_name = street_name, street_type = street_type, locality_name = locality,
+      state = "QLD", postcode = postcode, longitude = lon, latitude = lat, source = "gnaf", ...)
+  }
+  rows <- data.table::rbindlist(list(
+    # G-NAF keeps the flat code; the label prints its word.
+    row("T1", "TOWNHOUSE 3 40 MAIN STREET, KEPERRA QLD 4054", number_first = 40L,
+        flat_type = "TNHS", flat_number = "3", street_name = "MAIN"),
+    row("T2", "RIVERSIDE DUPLEX 1 42 MAIN STREET, KEPERRA QLD 4054", number_first = 42L,
+        flat_type = "DUPL", flat_number = "1", building_name = "RIVERSIDE", street_name = "MAIN"),
+    row("K1", "7 SAINT KILDA PLACE, KEPERRA QLD 4054", number_first = 7L,
+        street_name = "SAINT KILDA", street_type = "PLACE"),
+    row("R1", "454 TALL ROAD, KEPERRA QLD 4054", number_first = 454L, street_name = "TALL",
+        street_type = "ROAD"),
+    row("H1", "9 CHINCHILLA - WONDAI ROAD, KEPERRA QLD 4054", number_first = 9L,
+        street_name = "CHINCHILLA - WONDAI", street_type = "ROAD"),
+    # Two G-NAF units that a generic flat word cannot tell apart.
+    row("A1", "SHOP 4 50 MAIN STREET, KEPERRA QLD 4054", number_first = 50L,
+        flat_type = "SHOP", flat_number = "4", street_name = "MAIN"),
+    row("A2", "SUITE 4 50 MAIN STREET, KEPERRA QLD 4054", number_first = 50L,
+        flat_type = "SE", flat_number = "4", street_name = "MAIN"),
+    # G-NAF holds 2 HERALD CLOSE as an address and as a street alias of 2
+    # HERALD STREET.
+    row("HS", "2 HERALD STREET, KEPERRA QLD 4054", number_first = 2L, street_name = "HERALD"),
+    row("HC", "2 HERALD CLOSE, KEPERRA QLD 4054", number_first = 2L, street_name = "HERALD",
+        street_type = "CLOSE"),
+    row("HCA", "2 HERALD CLOSE, KEPERRA QLD 4054", number_first = 2L, street_name = "HERALD",
+        street_type = "CLOSE", alias_type = "STREET:SYN", principal_pid = "HS"),
+    # A lot-only address on one plan.
+    row("L1", "LOT 3 RIDGE ROAD, KEPERRA QLD 4054", lot_number = "3",
+        legal_parcel_id = "3/RP1", street_name = "RIDGE", street_type = "ROAD"),
+    # A street over two postcodes of one locality: our postcode for a PLI
+    # address on it can be wrong, so the points decide.
+    row("E1", "2 EPS ROAD, SPLITVILLE QLD 4100", number_first = 2L, street_name = "EPS",
+        street_type = "ROAD", locality = "SPLITVILLE", postcode = 4100L,
+        lon = near$lon2020, lat = near$lat2020),
+    row("E2", "8 EPS ROAD, SPLITVILLE QLD 4100", number_first = 8L, street_name = "EPS",
+        street_type = "ROAD", locality = "SPLITVILLE", postcode = 4100L,
+        lon = near$lon2020, lat = near$lat2020),
+    row("E3", "4 EPS ROAD, SPLITVILLE QLD 4101", number_first = 4L, street_name = "EPS",
+        street_type = "ROAD", locality = "SPLITVILLE", postcode = 4101L,
+        lon = far$lon2020, lat = far$lat2020),
+    row("E4", "6 EPS ROAD, SPLITVILLE QLD 4101", number_first = 6L, street_name = "EPS",
+        street_type = "ROAD", locality = "SPLITVILLE", postcode = 4101L,
+        lon = far$lon2020, lat = far$lat2020),
+    row("E5", "10 EPS ROAD, SPLITVILLE QLD 4101", number_first = 10L, street_name = "EPS",
+        street_type = "ROAD", locality = "SPLITVILLE", postcode = 4101L,
+        lon = far$lon2020, lat = far$lat2020)
+  ), fill = TRUE)
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(rows))
+  gnaf_rebuild_locality_index(con)
+  con
+}
+
+written_differently_rows <- function() {
+  r <- function(pid, ...) pli_row(ADDRESS_PID = pid, ...)
+  list(
+    r("5001", UNIT_TYPE = "U", UNIT_NUMBER = "3", STREET_NO_1 = "40", STREET_NAME = "MAIN",
+      STREET_TYPE = "STREET"),
+    r("5002", UNIT_TYPE = "U", UNIT_NUMBER = "1", STREET_NO_1 = "42", STREET_NAME = "MAIN",
+      STREET_TYPE = "STREET"),
+    r("5003", STREET_NO_1 = "7", STREET_NAME = "ST KILDA", STREET_TYPE = "PLACE"),
+    r("5004", STREET_NO_1 = "454", STREET_NO_2 = "454", STREET_NAME = "TALL", STREET_TYPE = "ROAD"),
+    r("5005", STREET_NO_1 = "9", STREET_NAME = "CHINCHILLA WONDAI", STREET_TYPE = "ROAD"),
+    r("5006", UNIT_TYPE = "U", UNIT_NUMBER = "4", STREET_NO_1 = "50", STREET_NAME = "MAIN",
+      STREET_TYPE = "STREET"),
+    r("5007", LOT = "3", PLAN = "RP1", STREET_NAME = "RIDGE", STREET_TYPE = "ROAD"),
+    r("5008", LOT = "3", PLAN = "RP2", STREET_NAME = "RIDGE", STREET_TYPE = "ROAD"),
+    r("5009", LOT = "7", PLAN = "RP5", STREET_NAME = "VALE", STREET_TYPE = "ROAD"),
+    r("5010", LOT = "7", PLAN = "RP6", STREET_NAME = "VALE", STREET_TYPE = "ROAD"),
+    r("5013", STREET_NO_1 = "2", STREET_NAME = "HERALD", STREET_TYPE = "CLOSE"),
+    # On EPS ROAD next to G-NAF's 2 EPS ROAD, and far from G-NAF's 8 EPS ROAD.
+    r("5011", STREET_NO_1 = "2", STREET_NAME = "EPS", STREET_TYPE = "ROAD",
+      LOCALITY = "SPLITVILLE", LATITUDE = "-27.0001", LONGITUDE = "153.0001"),
+    r("5012", STREET_NO_1 = "8", STREET_NAME = "EPS", STREET_TYPE = "ROAD",
+      LOCALITY = "SPLITVILLE", LATITUDE = "-27.1", LONGITUDE = "153.1")
+  )
+}
+
+source_links <- function(con) data.table::setDT(DBI::dbGetQuery(con,
+  "SELECT source_pid, address_detail_pid, link_kind FROM address_source_links
+   WHERE source = 'pli' ORDER BY source_pid"))
+
+test_that("one address written differently is linked, not added again", {
+  con <- written_differently_fixture()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  pli_load(con, written_differently_rows())
+  links <- source_links(con)
+  linked_to <- function(pid) links[source_pid == pid, address_detail_pid]
+  # U for G-NAF's TNHS / DUPL (and past a building name), ST for SAINT, a
+  # hyphen for a space, 454-454 for 454.
+  expect_identical(linked_to("5001"), "T1")
+  expect_identical(linked_to("5002"), "T2")
+  expect_identical(linked_to("5003"), "K1")
+  expect_identical(linked_to("5004"), "R1")
+  expect_identical(links[source_pid == "5004", link_kind], "exact")
+  expect_identical(linked_to("5005"), "H1")
+  # The same lot on the same plan is the same address.
+  expect_identical(linked_to("5007"), "L1")
+  # The address itself, not the address it is also an alias of.
+  expect_identical(linked_to("5013"), "HC")
+  expect_identical(links[source_pid == "5013", link_kind], "exact")
+  # A guessed postcode is set aside when the points agree.
+  expect_identical(linked_to("5011"), "E1")
+  added <- pli_loaded(con)$address_detail_pid
+  expect_false(any(paste0("PLI", c("5001", "5002", "5003", "5004", "5005", "5007", "5011"))
+                   %in% added))
+})
+
+test_that("nothing is linked to the wrong address", {
+  con <- written_differently_fixture()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  s <- pli_load(con, written_differently_rows())
+  links <- source_links(con)
+  added <- pli_loaded(con)$address_detail_pid
+  # UNIT 4 could be SHOP 4 or SUITE 4: in G-NAF, but not linked to either, and
+  # not added as a third address.
+  expect_false("5006" %in% links$source_pid)
+  expect_false("PLI5006" %in% added)
+  expect_identical(stat(s, "In G-NAF as more than one address (not linked)"), 1)
+  # LOT 3 on another plan is another property: added, not linked to L1.
+  expect_identical(links[source_pid == "5008", link_kind], "added")
+  expect_true("PLI5008" %in% added)
+  # Two lots 7 on different plans are both added, not one dropped as a repeat.
+  expect_true(all(c("PLI5009", "PLI5010") %in% added))
+  # 8 EPS ROAD far from G-NAF's 8 EPS ROAD (other postcode) is not linked to it.
+  expect_identical(links[source_pid == "5012", link_kind], "added")
+})
+
+test_that("a lot-only label on two plans is not answered as one address", {
+  con <- written_differently_fixture()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_rebuild_exact_index(con)
+  gnaf_rebuild_det_keys(con)
+  pli_load(con, written_differently_rows())
+  out <- gnaf_match("LOT 3 RIDGE ROAD, KEPERRA QLD 4054", con, cache = FALSE, verbose = FALSE)
+  expect_false(out$match_basis %in% c("exact_components", "deterministic"))
+  expect_false(identical(out$action, "accept"))
+  # with the plan's lot named alone, it still is not one address
+  out <- gnaf_match("LOT 7 VALE ROAD, KEPERRA QLD 4054", con, cache = FALSE, verbose = FALSE)
+  expect_false(identical(out$action, "accept"))
 })

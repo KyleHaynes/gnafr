@@ -2,24 +2,22 @@
 #'
 #' @param path Path to the DuckDB file. Pass ":memory:" for an in-memory DB.
 #' @param read_only Open in read-only mode.
-#' @param memory_limit Optional DuckDB memory cap, e.g. \code{"8GB"} or
-#'   \code{"75\%"}. DuckDB's default is 80\% of \emph{physical} RAM, which on a
-#'   machine where other software (corporate endpoint agents, antivirus,
-#'   browsers) already holds a lot of memory can exceed what is actually
-#'   available and crash the whole R session mid-load instead of raising an R
-#'   error. If \code{gnaf_load()}/\code{gnaf_load_psv()} terminates R
-#'   unexpectedly, set this well below the machine's free RAM (e.g.
-#'   \code{"4GB"}) — DuckDB then spills to disk instead of over-allocating.
-#' @param threads Optional number of DuckDB worker threads. Defaults to every
-#'   logical core, and each concurrent pipeline holds its own buffers, so
-#'   many-core machines have a substantially higher peak memory footprint for
-#'   the same load. Lowering this (e.g. \code{4}) is the other half of taming
-#'   memory spikes during bulk loads.
-#' @param temp_directory Optional directory DuckDB uses to spill data that
-#'   exceeds \code{memory_limit}. For file-backed databases DuckDB defaults to
-#'   \file{<path>.tmp} next to the database file; set this explicitly if that
-#'   drive is small, quota-limited, or synced/scanned (OneDrive, DFS,
-#'   aggressive antivirus).
+#' @param memory_limit DuckDB memory cap, e.g. \code{"8GB"} or \code{"75\%"}.
+#'   By default gnafr picks one from the memory free when you connect: half of
+#'   it, at most 40\% of the computer's total and at least 4 GB, so other
+#'   programs keep room and DuckDB spills to disk instead of running out. On a
+#'   32 GB computer with 20 GB free that is 10 GB. DuckDB's own default, 80\%
+#'   of all memory, runs a 32 GB computer out of memory while building a
+#'   database. Set a value once per session with
+#'   \code{options(gnafr.memory_limit = "16GB")}.
+#' @param threads Number of DuckDB worker threads. Defaults to
+#'   \code{getOption("gnafr.threads")}, or DuckDB's own default of every
+#'   logical core when that is unset.
+#' @param temp_directory Directory DuckDB uses to spill data that exceeds
+#'   \code{memory_limit}. Defaults to \code{getOption("gnafr.temp_directory")},
+#'   or for file-backed databases \file{<path>.tmp} next to the database file;
+#'   set this if that drive is small, quota-limited, or synced/scanned
+#'   (OneDrive, DFS, aggressive antivirus).
 #' @details DuckDB shares file-backed database instances within an R session.
 #'   A connection cannot change the mode of an existing instance. Close its
 #'   connections and release the instance with [gnaf_disconnect()] before
@@ -30,10 +28,13 @@
 #'   instance is reused.
 #' @return A DBI connection object.
 #' @export
-gnaf_connect <- function(path, read_only = FALSE, memory_limit = NULL,
-                         threads = NULL, temp_directory = NULL) {
+gnaf_connect <- function(path, read_only = FALSE,
+                         memory_limit = getOption("gnafr.memory_limit"),
+                         threads = getOption("gnafr.threads"),
+                         temp_directory = getOption("gnafr.temp_directory")) {
   if (!is.logical(read_only) || length(read_only) != 1L || is.na(read_only))
     stop("'read_only' must be TRUE or FALSE", call. = FALSE)
+  if (is.null(memory_limit)) memory_limit <- .default_memory_limit()
   if (!is.null(memory_limit) &&
       (!is.character(memory_limit) || length(memory_limit) != 1L ||
        is.na(memory_limit) || !nzchar(memory_limit)))
@@ -65,6 +66,23 @@ gnaf_connect <- function(path, read_only = FALSE, memory_limit = NULL,
     ))
 
   con
+}
+
+# The memory cap gnaf_connect() uses when none is given: half the memory free
+# now, at most 40% of the total, and never below 4 GB (a QLD build fails at 3).
+# NULL, leaving DuckDB's own default, when memory can't be read.
+.default_memory_limit <- function(mem = .system_memory()) {
+  if (is.null(mem)) return(NULL)
+  gb <- min(0.5 * mem$avail, 0.4 * mem$total) / 2^30
+  sprintf("%dGB", max(4L, as.integer(floor(gb))))
+}
+
+.system_memory <- function() {
+  tryCatch({
+    m <- ps::ps_system_memory()
+    if (!is.finite(m$avail) || !is.finite(m$total) || m$total <= 0) NULL
+    else list(total = m$total, avail = m$avail)
+  }, error = function(e) NULL)
 }
 
 #' Disconnect from a gnafr database
@@ -234,6 +252,9 @@ gnaf_init <- function(con) {
     "CREATE INDEX IF NOT EXISTS idx_gnaf_label ON gnaf_addresses(address_label)")
   DBI::dbExecute(con,
     "CREATE INDEX IF NOT EXISTS idx_cust_label ON custom_addresses(address_label)")
+
+  # Address sources added on top of G-NAF and their links (R/sources.R).
+  .ensure_source_tables(con)
 
   invisible(con)
 }
@@ -495,6 +516,8 @@ gnaf_canonicalize_street_types <- function(con) {
     if (!is.null(.exact_index_state_any(con))) {
       gnaf_rebuild_exact_index(con, variants = .exact_index_state_any(con)$variants)
     }
+    # The deterministic keys hold canonical street types too.
+    if (DBI::dbExistsTable(con, "gnaf_det_keys")) gnaf_rebuild_det_keys(con)
   }
   message(sprintf("Updated %s rows.", format(n, big.mark = ",")))
   invisible(n)
@@ -535,12 +558,33 @@ gnaf_canonicalize_street_types <- function(con) {
 #' @param collapse_same_coordinates Passed to \code{gnaf_load_psv}; remove
 #'   secondaries and their aliases when the linked GNAF primary has exactly
 #'   the same finite coordinates. Default \code{FALSE} preserves unit detail.
+#' @param sources Optional named list of address sources to add on top of
+#'   G-NAF, in order, each adding only what the lookup lacks. An element named
+#'   \code{pli} is the path to the Queensland PLI extract
+#'   (\code{\link{gnaf_load_pli}}); any other element is a data.frame for
+#'   \code{\link{gnaf_add_source}}, with its name as the source name. Sources
+#'   are added again from scratch (\code{overwrite = TRUE}), so they stay in
+#'   step with the G-NAF just loaded. For example
+#'   \code{sources = list(pli = "DP_PROP_LOCATION_INDEX_QLD.zip")}.
 #' @return Invisibly, the result of \code{gnaf_status(con)}.
 #' @export
 gnaf_build_db <- function(con, gnaf_dir, states = "QLD", overwrite = FALSE,
                           load_aliases = TRUE, build_street_aliases = TRUE,
-                          collapse_same_coordinates = FALSE) {
+                          collapse_same_coordinates = FALSE, sources = NULL) {
   .validate_collapse_same_coordinates(collapse_same_coordinates)
+  if (!is.null(sources)) {
+    if (!is.list(sources) || is.data.frame(sources) || is.null(names(sources)) ||
+        any(!nzchar(names(sources))))
+      stop("'sources' must be a named list, e.g. list(pli = path)", call. = FALSE)
+    for (nm in names(sources)) {
+      ok <- if (nm == "pli") is.character(sources[[nm]]) && length(sources[[nm]]) == 1L &&
+        file.exists(sources[[nm]]) else is.data.frame(sources[[nm]])
+      if (!ok) stop("sources$", nm, " must be ",
+                    if (nm == "pli") "the path to the PLI extract" else "a data.frame",
+                    call. = FALSE)
+      if (nm != "pli") .validate_source_name(nm)
+    }
+  }
   gnaf_dir <- normalizePath(gnaf_dir, mustWork = TRUE)
 
   if (identical(toupper(states), "ALL")) {
@@ -552,11 +596,26 @@ gnaf_build_db <- function(con, gnaf_dir, states = "QLD", overwrite = FALSE,
   }
 
   gnaf_init(con)
-  gnaf_load_psv(con, gnaf_dir, state = states, overwrite = overwrite,
-               load_aliases = load_aliases,
-               collapse_same_coordinates = collapse_same_coordinates)
+  withCallingHandlers(
+    gnaf_load_psv(con, gnaf_dir, state = states, overwrite = overwrite,
+                  load_aliases = load_aliases,
+                  collapse_same_coordinates = collapse_same_coordinates),
+    # The sources named here are re-applied below.
+    warning = function(w) {
+      if (length(sources) && startsWith(conditionMessage(w), "G-NAF was reloaded under"))
+        invokeRestart("muffleWarning")
+    })
 
   if (isTRUE(build_street_aliases)) gnaf_build_street_aliases(con)
+
+  # Each source is re-applied in full, so the reload warning does not apply.
+  for (nm in names(sources)) {
+    if (nm == "pli") {
+      gnaf_load_pli(con, sources[[nm]], overwrite = TRUE)
+    } else {
+      gnaf_add_source(con, sources[[nm]], source = nm, overwrite = TRUE)
+    }
+  }
 
   status <- gnaf_status(con)
   print(status)

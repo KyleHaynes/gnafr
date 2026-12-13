@@ -124,6 +124,20 @@ test_that("geo fields can lead the locality after a street comma", {
   expect_true(all(is.na(p$in_building_name)))
 })
 
+test_that("mixed comma boundaries and duplicate inputs retain their own geography", {
+  x <- c("NEW,SOUTH WALES,2000 SYDNEY", "42 Main Rd, West End QLD 4101",
+         "19 Excalibur Ct Paradise, Point QLD 4216", NA_character_,
+         "new,south wales,2000 sydney", "NEW,SOUTH WALES,2000 SYDNEY")
+  p <- address_parse(x)
+  expect_identical(p$input_id, seq_along(x))
+  expect_identical(p$input_raw, x)
+  expect_identical(p$in_state, c("NSW", "QLD", "QLD", NA, "NSW", "NSW"))
+  expect_identical(p$in_postcode, c(2000L, 4101L, 4216L, NA, 2000L, 2000L))
+  expect_identical(p$in_locality, c("SYDNEY", "WEST END", "PARADISE POINT", NA,
+                                    "SYDNEY", "SYDNEY"))
+  expect_identical(p$in_street_name, c(NA, "MAIN", "EXCALIBUR", NA, NA, NA))
+})
+
 test_that("extra geo commas preserve the street and locality boundary", {
   x <- c("15 Mollison St, West End, QLD, 4101",
     "15 Mollison St, West End, QLD 4101",
@@ -148,6 +162,40 @@ test_that("pasted whitespace and hyphens preserve address structure", {
   expect_equal(p$in_street_name, rep("SMITH", length(x)))
   expect_equal(p$in_locality, rep("KIPPA-RING", length(x)))
   expect_identical(p$input_raw, x)
+})
+
+test_that("pasted country lines and compact state codes preserve geography", {
+  x <- c("25 Smith St; Keperra; Q.L.D. 4054",
+         "25 Smith St\nKeperra QLD4054\nAustralia",
+         "25 Smith St, Keperra 4054QLD, AUS",
+         "25 Smith St, Keperra 4054 Q.L.D., Australia",
+         "25 Smith St, Keperra 4054 Australia")
+  p <- address_parse(x)
+  expect_identical(p$input_raw, x)
+  expect_identical(p$in_number_first, rep(25L, length(x)))
+  expect_identical(p$in_street_name, rep("SMITH", length(x)))
+  expect_identical(p$in_locality, rep("KEPERRA", length(x)))
+  expect_identical(p$in_state, c(rep("QLD", 4), NA_character_))
+  expect_identical(p$in_postcode, rep(4054L, length(x)))
+
+  keep <- address_parse(c("25 Smith St, South Australia",
+                          "25 Smith St, Australia Hill QLD 4054",
+                          "25 Smith St, ParklandsQLD4054",
+                          "25 Smith St, Keperra 4054 USA"))
+  expect_identical(keep$in_state, c("SA", "QLD", NA_character_, NA_character_))
+  expect_identical(keep$in_locality[2L], "AUSTRALIA HILL")
+  expect_true(is.na(keep$in_postcode[4L]))
+})
+
+test_that("compact dwelling markers need a separate street number", {
+  x <- c("APT3 25 Smith St, Keperra QLD 4054",
+         "APARTMENT3A/25 Smith St, Keperra QLD 4054",
+         "FLAT3, 25 Smith St, Keperra QLD 4054",
+         "UNIT3, Smith St, Keperra QLD 4054")
+  p <- address_parse(x)
+  expect_identical(p$in_flat_type, c("APARTMENT", "APARTMENT", "FLAT", NA_character_))
+  expect_identical(p$in_flat_number, c("3", "3A", "3", NA_character_))
+  expect_identical(p$in_number_first[1:3], rep(25L, 3))
 })
 
 test_that("invalid UTF-8 bytes are repaired without losing valid address fields", {

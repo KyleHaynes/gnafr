@@ -54,11 +54,13 @@ test_that("the index holds each label and the requested written variants", {
     "U 50 11 ROLLESTON STREET KEPERRA QLD 4054",
     "U 50 11 ROLLESTON ST KEPERRA QLD 4054",
     "U 50 11 ROLLESTON ST KEPERRA 4054",
+    "U50 11 ROLLESTON ST KEPERRA 4054",
+    "UNIT50 11 ROLLESTON STREET KEPERRA QLD 4054",
     "UNIT 50 11 ROLLESTON ST KEPERRA QLD 4054",
     "50/11 ROLLESTON STREET KEPERRA QLD 4054",
     "50/11 ROLLESTON ST KEPERRA 4054"
   ) %in% keys))
-  expect_length(keys, 12L)
+  expect_length(keys, 20L)
   # A plain address has street-type and state variants only.
   expect_setequal(exact_index_keys(con, "P2"), c(
     "11 ROLLESTON STREET KEPERRA QLD 4054", "11 ROLLESTON ST KEPERRA QLD 4054",
@@ -78,6 +80,28 @@ test_that("keys normalise case, punctuation and spacing the same way on both sid
   # Spaces around a hyphen and full stops are removed from label and input alike.
   expect_true("LOT 24 INGLEWOOD-TEXAS ROAD INGLEWOOD QLD 4387" %in%
                 exact_index_keys(con, "P3"))
+})
+
+test_that("compact dwelling variants match through the index and respect its options", {
+  con <- exact_index_db()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  input <- "U50 11 Rolleston St; Keperra 4054"
+  lookup <- function(normalize) gnafr:::.exact_index_match(
+    con, input, gnafr:::.exact_index_state(con), FALSE, 0L, gnafr:::.WEIGHTS, normalize)
+  expect_identical(lookup(TRUE)$rows$address_detail_pid, "P1")
+  expect_null(lookup(FALSE))
+  gnaf_rebuild_exact_index(con, variants = FALSE)
+  expect_null(lookup(TRUE))
+})
+
+test_that("a compact variant cannot claim another address's label", {
+  rows <- exact_index_rows()
+  rows[2L, address_label := "U50 11 ROLLESTON STREET, KEPERRA QLD 4054"]
+  con <- exact_index_db(rows)
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  key <- "U50 11 ROLLESTON STREET KEPERRA QLD 4054"
+  expect_false(key %in% exact_index_keys(con, "P1"))
+  expect_false(key %in% exact_index_keys(con, "P2"))
 })
 
 test_that("a key two addresses can claim is dropped, by whichever route", {
@@ -243,6 +267,26 @@ test_that("custom addresses with the same label keep competing", {
   out <- gnaf_match("11 ROLLESTON STREET, KEPERRA QLD 4054", con, include_custom = FALSE,
                     cache = FALSE, verbose = FALSE)
   expect_identical(out$address_detail_pid, "P2")
+})
+
+test_that("standardised label lookup preserves all eligible rows per input", {
+  con <- exact_index_db(build = FALSE)
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  custom <- exact_index_rows()[address_detail_pid == "P2-ALIAS"]
+  custom[, address_detail_pid := "CUSTOM-ALIAS"]
+  suppressMessages(gnaf_add(con, custom))
+  matched <- rep("11 Rolleston St, Keperra QLD 4054", 2L)
+  for (n_keys in c(1L, 50L, 51L)) {
+    misses <- sprintf("%d Missing Road, Keperra QLD 4054", seq_len(n_keys - 1L))
+    parsed <- address_parse(c(matched, misses))
+    parsed[, input_standardised := .standardise_input(parsed)]
+    expect_equal(data.table::uniqueN(parsed$input_standardised), n_keys)
+    hits <- .exact_label_match(con, parsed, include_custom = TRUE,
+                               alias_types = "STREET:SYN")
+    data.table::setorder(hits, input_id, address_detail_pid)
+    expect_identical(hits$input_id, c(1L, 1L, 2L, 2L))
+    expect_identical(hits$address_detail_pid, rep(c("CUSTOM-ALIAS", "P2-ALIAS"), 2L))
+  }
 })
 
 test_that("options that could change the answer bypass the index", {

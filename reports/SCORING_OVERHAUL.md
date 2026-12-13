@@ -1,5 +1,10 @@
 # Scoring review and path to learned probabilities
 
+This report records earlier weighted-score experiments and a separate
+calibration workflow. In current gnafr, the weighted `total_score` helps
+retrieve candidates. The default ladder ranks them using `confidence` and
+reports a suggested `action`. See the [ladder scoring notes](MATCHING_PERFORMANCE.md#ladder-scoring-12-december-2026).
+
 The reported lot/street-number problem was real. Previously, any input lot
 replaced the street-number comparison in both retrieval and scoring. With input
 `LOT 7 42 MAIN ROAD`, a different property at `LOT 7 10 MAIN ROAD` could earn all
@@ -8,15 +13,12 @@ before scoring if its stored lot was absent or different.
 
 The fix gives an explicit street number precedence. Lot-only inputs still use
 lots. Lot tokens in candidate labels cannot be recovered as street numbers.
-Cache version 14 prevents reuse of matches computed under the previous rules.
+That fix advanced the cache algorithm to version 14.
 
-This fixes a concrete defect; it does not turn the existing total into a
-probability. For example, the default five-point unit bucket still allows a
-wrong unit to score 95, a supplied state is not a component of the postcode-path
-score, and lot disagreement needs independent inspection when a street number
-is present. Parser errors, incomplete reference data, and competing candidates
-can also produce misleadingly high agreement. Do not treat 100 as automatic
-acceptance. No new arbitrary score cap or weight adjustment establishes accuracy.
+Under weighted scoring, a wrong unit could still score 80 when the remaining
+fields agreed. Ladder confidence uses additional rules for identifier conflicts,
+including wrong units. Both scores describe agreement. Estimating the chance
+of a correct match requires separate validation data.
 
 ## Which text is compared?
 
@@ -162,9 +164,9 @@ with this baseline. If ranking is good but reported confidence is poor, validate
 the acceptance model and its calibration. Compare alternatives by held-out false
 accepts, coverage and runtime, rather than by how often they produce a high score.
 
-No historical student data was supplied for this change. The workflow is ready
-for that evaluation; no production accuracy gain or calibrated probability is
-claimed, and the weighted ranker remains the default.
+The calibration script requires verified historical results. Fit and evaluate
+it with the same ranking mode and candidate settings used in your workflow.
+To reproduce weighted-only experiments, use `scoring = "legacy"`.
 
 Run the workflow's isolated synthetic software checks from the repository root
 with `Rscript --vanilla dev/test_calibrate_match_scores.R`. These exercise

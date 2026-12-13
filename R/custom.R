@@ -35,7 +35,7 @@ gnaf_add <- function(con, addresses, upsert = FALSE) {
 
   DBI::dbBegin(con)
   committed <- FALSE
-  on.exit(if (!committed) DBI::dbRollback(con), add = TRUE)
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE)
 
   # Row counts can reuse a surviving PID after deletions. Allocate above the
   # largest existing numeric suffix, including explicitly supplied CUSTOM IDs.

@@ -1,3 +1,213 @@
+# gnafr 2026.12.13
+
+## Geocoder app
+
+- The app has been rebuilt with a cleaner look, a dark mode, and pages for
+  Home, Single search, Batch, Database, Settings and Help.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Every result explains itself. Hover over a label such as "Review" or
+  "Building only" for a short meaning, or click it for the full explanation on
+  the new Help page, which covers every label, code and output column.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Single search shows how the confidence was worked out point by point, each
+  part of your address beside the match, every candidate, and where each
+  source puts the address on a map.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- Batch runs a large file in the background, 100,000 addresses at a time,
+  with progress and a cancel button. With a connection you pass in, it
+  matches everything in one go, which is faster but keeps the app busy until
+  it is done. It gives a summary of what to accept and what to check,
+  filters, a map, and a download of only the rows that need a check.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- You can build the database, add your own addresses, and remove sources from
+  the app. Settings has presets and shows the same match as R code.
+  ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
+- A new R script page writes down everything you do in the app as R code:
+  each search, batch, download and database change. Download it and run it to
+  repeat the session exactly, with the same settings.
+  ([#37](https://github.com/KyleHaynes/gnafr/issues/37))
+- A gear in the top bar opens Options, in sections: table spacing and text
+  size, which result columns show and in what order, the map background, and
+  more. Save your options and match settings as your defaults and they come
+  back next time. ([#37](https://github.com/KyleHaynes/gnafr/issues/37))
+- Batch results stay quick to page through, even with 100,000 addresses and
+  100 rows a page. A row's full details load when you open it.
+  ([#38](https://github.com/KyleHaynes/gnafr/issues/38))
+- Batch now says why when a CSV has no addresses in it, or when few or none
+  match, instead of finishing with no results. A one-column CSV of addresses
+  with commas in them is now read correctly; before, each address was split
+  in two. ([#40](https://github.com/KyleHaynes/gnafr/issues/40))
+
+## Match interpretation
+
+- `gnaf_match_diagnostics()` explains each match: how complete the address
+  was, how many candidates came back, and why a match may need checking. It
+  never accepts a match for you.
+  ([#27](https://github.com/KyleHaynes/gnafr/issues/27))
+
+## Matching
+
+- Before a match is accepted unseen, gnafr now checks it against what you
+  wrote: no number left out, nothing you gave changed, and no real street
+  "corrected" into another. An address G-NAF holds twice in different places
+  always goes to review. A new `action_reason` column says why a match was
+  held back. See [how this keeps wrong matches out](reports/FAST_LOOKUP_SAFETY.md).
+  ([#39](https://github.com/KyleHaynes/gnafr/issues/39))
+- `gnaf_check_lookups()` checks a database's fast lookups: that they are up
+  to date, that each one leads to a single address, and that made-up addresses
+  are never accepted. ([#39](https://github.com/KyleHaynes/gnafr/issues/39))
+- More wrong matches are held back for a check: a street G-NAF spells two
+  ways (AUTON & JOHNSON and AUTON AND JOHNSON), a lot typed as LT 48 that was
+  read as house number 48, and a building other than the one you wrote. In a
+  100,000-address test, wrong matches accepted unseen fell from 18 to 3, and
+  those 3 were typos that spelled another real address. Run
+  `gnaf_rebuild_det_keys(con)` once so this check stays fast.
+  ([#42](https://github.com/KyleHaynes/gnafr/issues/42))
+- Pasted addresses can include semicolons, a country after the postcode, a
+  state written as Q.L.D. or QLD4054, or an apartment written as APT3.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- More forms such as U3 or APT3 can match straight away. If an address appears
+  in two states, writing the state can settle the tie. See [how fast lookups
+  work and how much space they use](reports/DETERMINISTIC_LOOKUPS.md).
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
+- **New scoring.** Each match now has a `confidence` from 0 to 100, a
+  `match_level` saying how far down the address it matched, a `status`
+  (matched, tied or ambiguous) and a suggested `action` (accept, accept with
+  changes, or review). In our tests 98.6% of addresses can now be accepted
+  without checking, up from 77%, and there are fewer wrong answers.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
+- Shortened or reworded street names now match, such as "Gly" for Gully,
+  "Saint" for St or "Mount" for Mt.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
+- The old scoring is still there for now: use `scoring = "legacy"`.
+  ([#13](https://github.com/KyleHaynes/gnafr/issues/13))
+- Addresses that are spelt right, or have just one slip (a wrong or missing
+  postcode, suburb or street type), are now matched straight away, without
+  guesswork. These show `match_basis = "deterministic"`. If an address could
+  be more than one place, it still goes through the normal scoring.
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
+- A result whose candidates all scored too low now says `below_min_score`
+  instead of `no_candidate`.
+  ([#9](https://github.com/KyleHaynes/gnafr/issues/9))
+
+## Checked against Queensland's own address list
+
+- Matching was checked against Queensland's property index (the PLI), written
+  several ways. Near matches that turned out wrong more often than right are now
+  offered for a check instead of accepted: a number inside a range (12 for
+  10-14), another street type (Road for Street), a lot read as a house number,
+  and 12 for 12A. ([#36](https://github.com/KyleHaynes/gnafr/issues/36))
+- An address with a lot but no house number ("Lot 3 Ridge Road") is never
+  accepted without a check, because the same lot number often appears on more
+  than one plan along a road. ([#35](https://github.com/KyleHaynes/gnafr/issues/35))
+- A quick match that fixes the suburb or street type is now only taken when
+  the address as written is really nearby; otherwise it is scored and offered
+  for a check. ([#34](https://github.com/KyleHaynes/gnafr/issues/34))
+- `dev/benchmark_pli.R` runs this check on your own copy of the PLI.
+  ([#36](https://github.com/KyleHaynes/gnafr/issues/36))
+- A self-test hands gnafr 100,000 official Queensland addresses: 99.6% are
+  read into the right parts, 99.7% come back as themselves, and none is
+  accepted as a different address. Run `dev/selftest_official.R` on your own
+  database; see [the results](reports/OFFICIAL_SELF_TEST.md).
+  ([#21](https://github.com/KyleHaynes/gnafr/issues/21))
+
+## Addresses with missing parts
+
+- Addresses written without a street type now match far more often, for
+  example "52 Home Hill, Ayr" for Home Hill Road, or "8 Park Rise, Bli Bli" for
+  Park Rise Lane. ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- Without a street type or commas, the known suburbs are used to tell where
+  the street ends: "122 Mount Cotton Capalaba 4157" and "5 Smith North Lakes"
+  now match. ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- A letter written apart from the house number ("12 A Smith St") is now read
+  as 12A when the street confirms it.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- When the suburb is left out and the same address exists in two suburbs with
+  that postcode, the result is marked tied for review instead of picking one.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- A street direction written before the suburb ("18 Hall St South Mount
+  Morgan") is now read as part of the street when no such suburb exists.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- Initials such as "L.G. Smith" are no longer read as a level, and "XXX"
+  placeholders are ignored.
+  ([#22](https://github.com/KyleHaynes/gnafr/issues/22))
+- A new test, `dev/benchmark_edge_cases.R`, measures how matching copes with
+  each of these and other common slips.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+
+## Address sources
+
+- When G-NAF and the Queensland PLI both have an address, the PLI's point is
+  now kept instead of thrown away. Results show how many sources agree
+  (`n_sources`) and how far apart their points are (`source_distance_m`).
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- You can add other address lists with `gnaf_add_source()`. Only addresses the
+  database doesn't already have are added; the rest are linked.
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- `gnaf_build_db(sources = list(pli = path))` builds G-NAF and adds the PLI in
+  one go. `gnaf_remove_source()` takes a source out again.
+  ([#16](https://github.com/KyleHaynes/gnafr/issues/16))
+- Loading the PLI now recognises more addresses G-NAF already has, even when
+  written differently (a unit code or word, Saint or St, Mount or Mt, a guessed
+  postcode), so far fewer are added twice. It no longer links a PLI address to
+  the wrong G-NAF address, and it reports labels that G-NAF holds twice.
+  ([#33](https://github.com/KyleHaynes/gnafr/issues/33))
+
+## Fixes
+
+- Old cached results are no longer reused after the scoring rules changed.
+  ([#8](https://github.com/KyleHaynes/gnafr/issues/8))
+- Loading the GNAF Core CSV now marks alias addresses as aliases and writes
+  street types in full (STREET, not ST), so exact lookups find them.
+  ([#10](https://github.com/KyleHaynes/gnafr/issues/10))
+- Our accuracy test now uses fixed test addresses and no longer counts some
+  right answers as wrong. ([#7](https://github.com/KyleHaynes/gnafr/issues/7))
+- Building a database no longer runs out of memory on a 32 GB computer. gnafr
+  now limits its memory use to suit what's free when you connect, and a
+  Queensland build needs only about 4 GB.
+  ([#30](https://github.com/KyleHaynes/gnafr/issues/30))
+- On a newly built database, the quick route for clean addresses never
+  worked, so matching was slower than it should be. If your database was
+  built before this fix, run `gnaf_rebuild_det_keys(con)` once, or rebuild it.
+  ([#31](https://github.com/KyleHaynes/gnafr/issues/31))
+- `address_perturb_sample()` no longer puts a typo into the house number, which
+  turned a test address into a different real address and made right answers
+  look wrong. ([#41](https://github.com/KyleHaynes/gnafr/issues/41))
+
+## Speed
+
+- **This release against 0.0.4**, on the same 100,000 Queensland addresses
+  with typos: 52 seconds instead of 271 (5 times faster), and the right
+  address for 99.0% instead of 97.5%. See
+  [the comparison](reports/RELEASE_BENCHMARK_2026-12-13.md).
+  ([#19](https://github.com/KyleHaynes/gnafr/issues/19))
+- **Large batches are about twice as fast again.** 100,000 addresses now take
+  about 35 seconds on a Queensland database, so 700,000 take 4 to 5 minutes.
+  Addresses are now stored in postcode order, so a search reads only the part
+  of the database it needs. Rebuild your database to get this; building it is
+  also quicker.
+  ([#32](https://github.com/KyleHaynes/gnafr/issues/32))
+- **Bulk matching is about 2 to 4 times faster.** Streets that can't be a good
+  match are ruled out early, before any addresses are compared.
+  ([#28](https://github.com/KyleHaynes/gnafr/issues/28))
+- Matching reads less from the database, and repeated addresses in a batch are
+  only worked out once. ([#28](https://github.com/KyleHaynes/gnafr/issues/28))
+- About a third of typical addresses now skip the slow scoring step, so big
+  batches run roughly 10% faster again.
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
+- The new scoring makes big batches about a third slower than the old scoring.
+  `scoring = "legacy"` is the quicker option if you don't need it.
+  ([#15](https://github.com/KyleHaynes/gnafr/issues/15))
+
+## Releases
+
+- Versions are now dates: this is 2026.12.13. Each version that reaches `main`
+  is tagged (`v2026.12.13`) and published on the
+  [releases page](https://github.com/KyleHaynes/gnafr/releases) with its notes
+  from this file. The README shows how to install a particular release and how
+  to check which one you have.
+  ([#26](https://github.com/KyleHaynes/gnafr/issues/26))
+
 # gnafr 0.0.6
 
 The first release since 0.0.3, so it also carries the unreleased 0.0.4 and

@@ -748,3 +748,28 @@ test_that("a custom address is still matched when an exact-label index exists", 
                          include_custom = FALSE, cache = FALSE, verbose = FALSE)
   expect_identical(out_gnaf$address_detail_pid, "G1")
 })
+
+test_that("an input whose candidates all score under min_score reports below_min_score", {
+  con <- new_fixture_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+
+  # SMITH STREET exists in 4067, but not number 99: candidates are scored and
+  # all fall short of 95.
+  short <- gnaf_match("99 SMITH STREET, ST LUCIA QLD 4067", con,
+                      min_score = 95L, cache = FALSE, verbose = FALSE)
+  expect_false(short$matched)
+  expect_identical(short$match_status, "below_min_score")
+
+  # Nothing at all in that postcode.
+  none <- gnaf_match("99 SMITH STREET, NOWHERE QLD 4999", con,
+                     min_score = 95L, locality_fallback = FALSE,
+                     cache = FALSE, verbose = FALSE)
+  expect_false(none$matched)
+  expect_identical(none$match_status, "no_candidate")
+
+  # Results that pass are unchanged by the extra diagnostic row.
+  ok <- gnaf_match("10 SMITH STREET, ST LUCIA QLD 4067", con,
+                   cache = FALSE, verbose = FALSE)
+  expect_identical(ok$match_status, "matched")
+  expect_identical(ok$address_detail_pid, "A2")
+})
