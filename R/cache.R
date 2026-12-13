@@ -54,7 +54,9 @@
 #      shortlists and the name-plus-type key change which address wins.
 # v25: copied address layouts and state-specific deterministic keys can
 #      change which address wins.
-.CACHE_ALGORITHM_VERSION <- 25L
+# v26: units that start with a letter (B407), a lot inside a building name and
+#      words such as ROMA no longer read as a street type change parsed parts.
+.CACHE_ALGORITHM_VERSION <- 26L
 
 #' Show the current state of the match cache
 #'

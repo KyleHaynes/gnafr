@@ -1,3 +1,20 @@
+# gnafr (unreleased)
+
+## Reading addresses
+
+- Unit numbers that start with a letter, such as `B407` or `A12`, keep the
+  letter. Before, it was dropped or put in the building name, so the wrong unit
+  could be matched. A `U` in front still means unit, so `U5` is unit 5.
+  ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+- A street name that ends in a real word close to a street type, such as
+  `VIA ROMA` or `EAST STREET EXTENDED`, is no longer read as a misspelt type
+  when a comma follows it. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+- A lot written as a whole old address in a building name, such as
+  `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`, stays in the building name, and
+  a number inside a word such as `SP215795` is no longer the house number. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+- `gnaf_check_lookups()` also checks the street-type index. After upgrading,
+  run `gnaf_rebuild_street_type_index(con)` once on each database. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+
 # gnafr 2026.12.13
 
 ## Geocoder app
