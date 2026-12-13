@@ -1,5 +1,24 @@
 # Working agreements for gnafr
 
+## Geocoding quality, edge cases and performance
+
+- Follow the shared quality and performance requirements in
+  [AGENTS.md](AGENTS.md), and read/update
+  [the central edge-case register](reports/EDGE_CASE_REGISTER.md) during every
+  edge-case investigation. These requirements apply to Claude and Codex.
+- Build up durable regression checks as cases are found: correct records,
+  plausible wrong candidates, false acceptances and unchanged normal inputs.
+  A higher match rate or a nearby coordinate is not proof of a correct address.
+- Preserve batch speed. Compare representative workloads against a fixed
+  baseline with equal data, settings, cache and threads; warm up and take at
+  least three measurements. Investigate repeated median slowdowns over 10%,
+  and redesign or defer changes that cause large regressions (over 20%). Record
+  measured quality gains and timing costs; do not hide them behind averages.
+- Keep the central register current with stable case IDs, examples, status,
+  fixes, test links, unresolved questions and an append-only measurement log.
+  Keep historical results and state when different datasets or definitions
+  make two runs incomparable. Record new work as unreleased until merged.
+
 ## Branches and pushing
 
 - Work happens on `development`. When a task is complete, commit and push to
@@ -39,11 +58,8 @@
 
 ## README
 
-- Keep a short "What's new" list near the top of `README.md`: one lay
-  sentence per change, then a bare issue link
-  (`[#17](https://github.com/KyleHaynes/gnafr/issues/17)`). Minimalist: only
-  the headline changes, with the detail left to NEWS. Update it whenever NEWS
-  gains a headline change.
+- Link to `NEWS.md` near the top of `README.md`. Record release changes in
+  NEWS and use the README for usage and links to guides and reports.
 
 ## Versions
 

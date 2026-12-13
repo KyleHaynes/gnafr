@@ -17,3 +17,5 @@
 ^\.slide-check$
 ^simple_benchmark\.R$
 ^quick_start\.R$
+^AGENTS\.md$
+^CLAUDE\.md$

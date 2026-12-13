@@ -55,12 +55,34 @@ edge_case_inputs <- function(s) {
   num_part <- ifelse(is.na(s$number_last), s$number_first,
                      paste0(s$number_first, "-", s$number_last))
   unit <- !is.na(s$flat_number)
-  unit_prefix <- paste0(s$flat_type, " ", s$flat_number, " ")
+  unit_type <- unname(.get_flat_type_map()[s$flat_type])
+  unit_type[is.na(unit_type)] <- s$flat_type[is.na(unit_type)]
+  unit_prefix <- paste0(unit_type, " ", s$flat_number, " ")
   # "UNIT 2 66 SMITH ST" -> "2/66 SMITH ST" (only when the line starts that way).
   line_slash <- ifelse(unit & startsWith(line, unit_prefix),
     paste0(s$flat_number, "/", substring(line, nchar(unit_prefix) + 1L)), NA_character_)
-  line_u <- ifelse(unit & s$flat_type == "UNIT" & startsWith(line, unit_prefix),
+  line_u <- ifelse(unit & unit_type == "UNIT" & startsWith(line, unit_prefix),
     paste0("U", s$flat_number, " ", substring(line, nchar(unit_prefix) + 1L)), NA_character_)
+  explicit_unit <- unit & !is.na(unit_type) & startsWith(line, unit_prefix)
+  house_line <- ifelse(explicit_unit, substring(line, nchar(unit_prefix) + 1L), NA_character_)
+  # Explicit written variants preserve the same unit, house and locality.
+  unit_label <- ifelse(explicit_unit, paste(unit_type, s$flat_number), NA_character_)
+  level_type <- unname(.get_level_type_map()[s$level_type])
+  level_type[is.na(level_type)] <- s$level_type[is.na(level_type)]
+  level <- !is.na(s$level_number) & grepl("^[0-9]+$", s$level_number) &
+    level_type %in% c("LEVEL", "FLOOR")
+  ordinal <- suppressWarnings(as.integer(s$level_number))
+  ending <- ifelse(ordinal %% 100L %in% 11:13, "TH",
+    ifelse(ordinal %% 10L == 1L, "ST", ifelse(ordinal %% 10L == 2L, "ND",
+      ifelse(ordinal %% 10L == 3L, "RD", "TH"))))
+  ordinal_line <- label_line <- rep(NA_character_, nrow(s))
+  for (i in which(level)) {
+    pattern <- paste0("\\b", level_type[i], " +", s$level_number[i], "\\b")
+    if (grepl(pattern, line[i], perl = TRUE)) {
+      ordinal_line[i] <- sub(pattern, paste0(ordinal[i], ending[i], " FLOOR"), line[i], perl = TRUE)
+      label_line[i] <- sub(pattern, paste(level_type[i], "NO.", s$level_number[i]), line[i], perl = TRUE)
+    }
+  }
   loc_abbrev <- sub("^MOUNT ", "MT ", sub("^SAINT ", "ST ", loc))
   loc_abbrev[loc_abbrev == loc] <- NA_character_
   loc_typo <- vapply(loc, function(x) {
@@ -95,6 +117,12 @@ edge_case_inputs <- function(s) {
     street_type_dotted         = paste0(line_short, ", ", loc, " ", st, " ", pc),
     unit_slash                 = ifelse(is.na(line_slash), NA, paste0(line_slash, ", ", loc, " ", st, " ", pc)),
     unit_u_prefix              = ifelse(is.na(line_u), NA, paste0(line_u, " ", loc, " ", pc)),
+    unit_after_street          = ifelse(explicit_unit, paste0(house_line, ", ", unit_label, ", ", loc, " ", st, " ", pc), NA),
+    unit_after_geography       = ifelse(explicit_unit, paste0(house_line, ", ", loc, " ", st, " ", pc, ", ", unit_label), NA),
+    unit_at_sign               = ifelse(explicit_unit, paste0(unit_label, " @ ", house_line, ", ", loc, " ", st, " ", pc), NA),
+    unit_of_house              = ifelse(explicit_unit, paste0(unit_label, " of ", house_line, ", ", loc, " ", st, " ", pc), NA),
+    ordinal_floor              = ifelse(is.na(ordinal_line), NA, paste0(ordinal_line, ", ", loc, " ", st, " ", pc)),
+    level_number_label         = ifelse(is.na(label_line), NA, paste0(label_line, ", ", loc, " ", st, " ", pc)),
     lower_case_punctuation     = tolower(paste0(line, ",, ", loc, ". ", st, " ", pc, ".")),
     locality_mt_st             = ifelse(is.na(loc_abbrev), NA, paste0(line, ", ", loc_abbrev, " ", st, " ", pc)),
     locality_typo_no_postcode  = ifelse(is.na(loc_typo), NA, paste0(line, ", ", loc_typo, " ", st)),

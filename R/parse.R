@@ -311,6 +311,7 @@ address_parse <- function(addresses, normalize = TRUE) {
 
 # Handle punctuation from pasted address fields before full stops are lost.
 .repair_address_layout <- function(x) {
+  x <- .repair_written_address_forms(x)
   x <- stringi::stri_replace_all_fixed(x, ";", ",")
   dotted <- paste0("(?<![A-Z.])([A-Z](?:\\.[A-Z]){1,2})\\.?",
                    "(?=[ ,]*(?:[0-9]{4})?(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)")
@@ -927,7 +928,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # A letter joined to the unit number ("B407/469", "U6019/6") belongs to the
   # unit, not to a building name - see .attached_unit().
   m <- stringi::stri_match_first_regex(
-    bst[cand], "^(.*?)((?:(?<![A-Z])[A-Z])?\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s*(.*)$")
+    bst[cand], "^(.*?)((?:(?<![A-Z])[A-Z]{1,2})?\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s*(.*)$")
   hit <- !is.na(m[, 1L])
   idx <- cand[hit]
   if (length(idx) > 0L) {
@@ -945,7 +946,7 @@ address_parse <- function(addresses, normalize = TRUE) {
     in_building_name[idx] <- fifelse(is_ft,
                                      fifelse(nzchar(ft_prefix), ft_prefix, NA_character_),
                                      fifelse(nzchar(bld), bld, NA_character_))
-    in_flat_number[idx]   <- .attached_unit(m[hit, 3L])
+    in_flat_number[idx]   <- fifelse(is_ft, m[hit, 3L], .attached_unit(m[hit, 3L]))
     num <- .split_number_vec(m[hit, 4L])
     in_number_first[idx]  <- num$first
     in_number_last[idx]   <- num$last
@@ -999,7 +1000,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # is short for UNIT (see .attached_unit()). Not reachable by 4b (requires a
   # space after the marker) or 4c (requires a digit at position 0).
   m <- stringi::stri_match_first_regex(
-    bst[cand], "^([A-Z]\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$")
+    bst[cand], "^([A-Z]{1,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$")
   hit <- !is.na(m[, 1L])
   idx <- cand[hit]
   if (length(idx) > 0L) {
@@ -1496,7 +1497,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # Case A: slash notation anywhere — "building 110/120 street" or "110/120 street"
   # Unit and street numbers may have trailing alpha (e.g. 3A/190B).
   # A letter joined to the unit ("B407/469", "U6019/6") is part of the unit.
-  m_slash <- regexpr("(?:(?<![A-Z])[A-Z])?(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)", s, perl = TRUE)
+  m_slash <- regexpr("(?:(?<![A-Z])[A-Z]{1,2})?(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)", s, perl = TRUE)
   if (m_slash > 0L) {
     slash_end <- m_slash + attr(m_slash, "match.length") - 1L
     slash_str <- substr(s, m_slash, slash_end)
@@ -1518,7 +1519,7 @@ address_parse <- function(addresses, normalize = TRUE) {
     }
 
     parts <- strsplit(slash_str, "/", fixed = TRUE)[[1L]]
-    out$flat_number <- .attached_unit(parts[1L])
+    out$flat_number <- if (length(marker) == 3L) parts[1L] else .attached_unit(parts[1L])
     out <- .apply_parsed_number(out, parts[2L])
 
     out$street_name <- trimws(substr(s, slash_end + 1L, nchar(s)))
@@ -1531,7 +1532,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # because it needs a space between marker and number. The letter stays in
   # the unit number except a U, short for UNIT (see .attached_unit()).
   att_m <- regmatches(s, regexec(
-    "^([A-Z]\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\S.*)$", s,
+    "^([A-Z]{1,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\S.*)$", s,
     perl = TRUE))[[1L]]
   if (length(att_m) == 4L) {
     out$flat_type   <- "UNIT"

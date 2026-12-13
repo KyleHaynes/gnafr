@@ -74,6 +74,25 @@
   # has no house number, must all be written.
   raw <- .repair_address_encoding(as.character(col("input_raw")))
   written <- .safety_numbers(raw)
+  parcels <- .written_parcel_evidence(raw)
+  verified_parcels <- integer()
+  if (nrow(parcels)) {
+    reference <- .candidate_parcel_evidence(v("legal_parcel_id"))
+    parcels[, lot := .score_identifier_value(lot)]
+    parcels[, plan := .parcel_plan_value(plan)]
+    parcels[, known := !is.na(reference$plan[row]) & nzchar(reference$lot[row])]
+    parcels[, known := known & (is.na(v("lot_number")[row]) |
+      .score_identifier_value(v("lot_number")[row]) == reference$lot[row])]
+    parcels[, verified := known & lot == reference$lot[row] & plan == reference$plan[row]]
+    verified_parcels <- unique(parcels$row[parcels$verified %in% TRUE])
+    bad <- parcels[verified == FALSE]
+    if (nrow(bad)) {
+      note(bad$row, ifelse(bad$known,
+        sprintf("The lot and plan you wrote, %s/%s, differs from %s.",
+          bad$lot, bad$plan, v("legal_parcel_id")[bad$row]),
+        sprintf("The lot and plan you wrote, %s/%s, could not be verified for this address.", bad$lot, bad$plan)))
+    }
+  }
   first <- col("number_first")
   required <- rbindlist(list(
     .safety_numbers(as.character(first)),
@@ -86,8 +105,20 @@
     .safety_numbers(v("lot_number")),
     .safety_numbers(as.character(col("postcode"))),
     .safety_numbers(as.character(col("in_postcode"))),
-    .safety_numbers(v("address_label")))))
+    .safety_numbers(v("address_label")),
+    .safety_numbers(v("legal_parcel_id")[verified_parcels], row = verified_parcels))))
   has_text <- !is.na(raw) & nzchar(trimws(raw))
+  units <- .written_unit_evidence(raw)
+  units <- units[!is.na(id) & has_text[row]]
+  if (nrow(units)) {
+    units[, candidate := .score_identifier_value(v("flat_number")[row])]
+    units[, id := .score_identifier_value(id)]
+    bad_units <- units[id != candidate]
+    if (nrow(bad_units)) {
+      u <- bad_units[, .(text = .safety_list(id)), by = row]
+      note(u$row, sprintf("The unit identifier you wrote, %s, is not the unit identifier of this address.", u$text))
+    }
+  }
   extra <- unique(written[!allowed, on = c("row", "n")])
   extra <- extra[has_text[row]]
   if (nrow(extra)) {
@@ -188,13 +219,18 @@
   }
   # A one-letter fix is a typo only if the name as written is not real: 8
   # BURTON STREET is not 8 BARTON STREET when the suburb has a Burton Street.
-  rows <- which(m$action %in% "accept" & !(m$match_basis %in% "address_detail_pid"))
+  # Swapping one real name for another is a different address, so it goes to
+  # review, whatever an earlier check already noted.
+  rows <- which(m$action %in% c("accept", "accept_with_changes") &
+                  !(m$match_basis %in% "address_detail_pid"))
   if (length(rows) && !is.null(con)) {
     why <- .safety_real_spellings(con, m[rows])
     held <- rows[!is.na(why)]
     if (length(held)) {
-      set(m, held, "action", "accept_with_changes")
-      set(m, held, "action_reason", why[!is.na(why)])
+      why <- why[!is.na(why)]
+      set(m, held, "action", "review")
+      set(m, held, "action_reason", ifelse(is.na(m$action_reason[held]), why,
+                                           paste(m$action_reason[held], why)))
     }
   }
   # An address recorded again somewhere else: the input cannot say which.

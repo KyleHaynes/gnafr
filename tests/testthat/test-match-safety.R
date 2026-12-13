@@ -164,7 +164,17 @@ test_that("a one-letter fix to a real street is not accepted unseen", {
   on.exit(gnaf_disconnect(con), add = TRUE)
   out <- safety_match("8 BURTON STREET, HARRISTOWN QLD 4350", con)
   skip_if_not(identical(out$address_detail_pid, "BA8"), "no one-letter candidate came back")
-  expect_false(out$action %in% "accept")
+  expect_identical(out$action, "review")
+  expect_match(out$action_reason, "BURTON, is a real street in HARRISTOWN")
+})
+
+test_that("a real street is held back even after another note (#46)", {
+  con <- safety_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # The misspelt type adds its own note first; the real street must still count.
+  out <- safety_match("8 BURTON STRET, HARRISTOWN QLD 4350", con)
+  skip_if_not(identical(out$address_detail_pid, "BA8"), "no one-letter candidate came back")
+  expect_identical(out$action, "review")
   expect_match(out$action_reason, "BURTON, is a real street in HARRISTOWN")
 })
 

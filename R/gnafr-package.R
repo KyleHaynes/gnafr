@@ -42,5 +42,6 @@ utils::globalVariables(c(
   "address_pid", "alias_type", "i.effective_name", "i.effective_type",
   "in_street_suffix", "lat", "lat2020", "locality_name", "lon", "lon2020",
   "n", "number_distance", "pct", "perfect_matches", "principal_pid",
-  "remainder", "street_name", "table_name", "uq_id"
+  "remainder", "street_name", "table_name", "uq_id",
+  "row", "id", "candidate", "lot", "plan", "known", "verified"
 ))
