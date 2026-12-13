@@ -60,6 +60,7 @@
           shiny::tags$p("gnafr builds these itself. Rebuild them only after changing the tables yourself (outside gnafr), or when told an index is stale."),
           shiny::tags$p("The match cache remembers confident matches. Clear it after loading new addresses or upgrading gnafr, so old answers are not reused.")),
         shiny::uiOutput("upkeep_status"),
+        shiny::uiOutput("cache_session"),
         shiny::div(class = "g-row",
           .app_locked(ctl(shiny::actionButton, "rebuild_exact", "Rebuild exact-label index", class = "btn-sm btn-outline-secondary")),
           .app_locked(ctl(shiny::actionButton, "rebuild_det", "Rebuild one-slip keys", class = "btn-sm btn-outline-secondary")),
@@ -154,6 +155,35 @@
                .app_badge(sprintf("%s remembered matches", format(k$cache %|NA|% 0, big.mark = ",")), "muted"))
   })
   shiny::observe(shiny::updateSelectInput(session, "remove_source", choices = catalogue()$source))
+
+  # Matches remembered since this session started, so a tester who forgot
+  # testing mode can remove only their own answers (issue #47).
+  started <- Sys.time()
+  since <- function(con) {
+    if (!DBI::dbExistsTable(con, "gnaf_match_cache")) return(0)
+    DBI::dbGetQuery(con, sprintf("SELECT count(*) AS n FROM gnaf_match_cache WHERE cached_at >= '%s'",
+                                 .cache_timestamp_string(started, "started")))$n
+  }
+  output$cache_session <- shiny::renderUI({
+    input$nav
+    counts()
+    con <- current_con()
+    if (is.null(con)) return(NULL)
+    n <- tryCatch(as.numeric(since(con)), error = function(e) NA_real_)
+    if (is.na(n)) return(NULL)
+    at <- format(started, "%H:%M")
+    if (n == 0) return(.app_hint(sprintf("Nothing has been added to the match cache since this session started at %s.", at)))
+    shiny::div(class = "g-row", style = "margin-bottom:10px;",
+      .app_hint(style = "margin:0;", sprintf("%s %s added to the match cache since this session started at %s.",
+        format(n, big.mark = ","), if (n == 1) "answer was" else "answers were", at)),
+      .app_locked(.app_input(shiny::actionButton, "cache_session_rollback", "Remove them",
+                             class = "btn-sm btn-outline-danger")))
+  })
+  shiny::observeEvent(input$cache_session_rollback, run(
+    function(con) suppressMessages(gnaf_cache_rollback(con, after = started, ask = FALSE)),
+    "The matches remembered in this session are gone.", "Forget the matches remembered in this session",
+    sprintf("gnaf_cache_rollback(con, after = as.POSIXct(%s, tz = \"UTC\"), ask = FALSE)",
+            .app_r_value(format(started, "%Y-%m-%d %H:%M:%S", tz = "UTC")))))
 
   # `code` is the R that does the same thing: a string, or a function of the
   # connection returning one (called before the change, so it sees the inputs).

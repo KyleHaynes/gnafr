@@ -42,7 +42,7 @@
   end <- start + nrow(rows) - 1L
   args <- c(list(addresses = rows$address, con = con), options)
   if (any(!is.na(rows$pid))) args$address_detail_pid <- rows$pid
-  result <- .gnaf_prepare_app_results(do.call(gnaf_match, args))
+  result <- .gnaf_prepare_app_results(.app_with_lookups(options, do.call(gnaf_match, args)))
   parsed <- address_parse(rows$address, normalize = options$normalize %||% TRUE)
   write_part <- function(x, name) {
     if (start > 1L) x[, input_id := input_id + start - 1L]
