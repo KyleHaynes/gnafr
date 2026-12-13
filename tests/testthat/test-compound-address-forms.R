@@ -157,3 +157,27 @@ test_that("place words the answer's own label has are not a reason to hold it", 
       "UNIT 3 25 SMITH STREET, KEPERRA QLD 4054"))
   expect_identical(is.na(why), c(TRUE, TRUE, FALSE, TRUE, TRUE))
 })
+
+test_that("a suburb alias with an old council area in brackets never wins (#50)", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  rows <- data.table::data.table(
+    address_detail_pid = c("P11", "P11_LA1", "P13"),
+    address_label = c("11 WELLINGTON PLACE, NARANGBA QLD 4504",
+      "11 WELLINGTON PLACE, NARANGBA (LGA CABOOLTURE) QLD 4504", "13 WELLINGTON PLACE, NARANGBA QLD 4504"),
+    number_first = c(11L, 11L, 13L), street_name = "WELLINGTON", street_type = "PLACE",
+    locality_name = c("NARANGBA", "NARANGBA (LGA CABOOLTURE)", "NARANGBA"), state = "QLD", postcode = 4504L,
+    alias_type = c(NA, "LOCALITY:SYN", NA), principal_pid = c(NA, "P11", NA),
+    alias_principal = c("PRINCIPAL", "ALIAS", "PRINCIPAL"), source = "gnaf")
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(rows))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_det_keys(con)
+  x <- c("11 Wellington Pl, Narangba QLD 4504", "11 Wellington Pl, Narangba QLD", "11 Wellington Pl, Narangb QLD 4504",
+    "11 Wellington Pl, QLD 4504", "11 WELLINGTON PLACE, NARANGBA (LGA CABOOLTURE) QLD 4504")
+  out <- gnaf_match(x, con, cache = FALSE, verbose = FALSE)
+  expect_true(all(out$address_detail_pid %in% "P11" | out$principal_pid %in% "P11"))
+  expect_false(any(grepl("(LGA", out$address_label[1:4], fixed = TRUE)))
+  expect_false(any(out$action[1:4] %in% "review"))
+  expect_identical(address_parse(x[5])$in_locality, "NARANGBA (LGA CABOOLTURE)")
+})

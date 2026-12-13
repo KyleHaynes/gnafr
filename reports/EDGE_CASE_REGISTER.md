@@ -50,7 +50,7 @@ that were stopped instead of treating them as passes.
 | EC-012 | A real word before a comma read as a misspelt street type: `15 VIA ROMA, SURFERS PARADISE` became VIA + ROAD | Released in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43). The exclusion list applies only at the comma boundary; applied without a comma it broke suburb splits such as `KINGS LANDINGS NOOSAVILLE`. [Parser tests](../tests/testthat/test-parse.R) keep `SMITH STRET,` as a control. Older databases need `gnaf_rebuild_street_type_index()`; `gnaf_check_lookups()` now reports a stale index |
 | EC-013 | A lot written as a whole old address, and a number taken from inside a word: `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`; `LEASE J SP215795 186 KLINGNER ROAD` read as house 15795 | Released in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43), [parser tests](../tests/testthat/test-parse.R). The old-address pattern needs a unit word or a number straight after the old street: 0 false and 493 true hits in Queensland G-NAF labels. Limit: `LOT 50 FISHERMANS POCKET NO 1 ROAD` still parses oddly (unchanged from 0.0.6) |
 | EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Released in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
-| EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Investigating | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows. Not yet known whether they change results, suburb matching, output labels, speed or the self-test |
+| EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Not harmful; no fix needed | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows; never in the self-test sample (it takes main records only). Removing them changed none of 30,000 results. [Regression test](../tests/testthat/test-compound-address-forms.R) |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -219,6 +219,49 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   leaves `gnaf_match_cache` empty while the same session in real work fills
   it, that the R script carries `cache = FALSE` and any switched-off lookup,
   and that the Database page removes only the answers the session added.
+
+### 2026-12-13 — EC-015 bracketed suburb aliases (issue 50)
+
+- Sample: 3,000 main records from the 104 plain suburbs that have a bracketed
+  alias and 3,000 from other Queensland suburbs (order by hash, fixed), each
+  written five ways (label, no postcode, wrong postcode, suburb typo, no
+  suburb): 30,000 inputs. Cache off, four threads.
+- A/B: two copies of `gnaf_pli.duckdb`, one with the 72,282 bracketed
+  `LOCALITY:SYN` rows removed. Both had the exact-label index and one-slip
+  keys rebuilt by the current code, and the suburb index rebuilt.
+- Result: 0 of 30,000 rows differed in answer, action, confidence, match
+  level or reason; 0 results showed a bracketed label. The right address came
+  back for 98.6% to 99.9% of inputs, the same in both copies. Time for the
+  15,000 inputs in bracketed-alias suburbs, three warmed alternating pairs:
+  38.64 / 38.77 / 38.92 s with them, 38.14 / 38.20 / 38.28 s without (median
+  +1.5%). No fix made; a regression test checks that an alias like this never
+  wins and that a pasted alias label still parses.
+- Those suburbs do go to review more often (house labels 3.7% against 1.3%).
+  That comes from a different pattern: an address in one suburb that G-NAF also
+  lists under a neighbouring suburb's name, after a suburb was split (22 FIONA
+  STREET in Bells Creek and in Nirimba, listed as Bells Creek). See
+  [issue 52](https://github.com/KyleHaynes/gnafr/issues/52).
+- **Earlier measurements on `gnaf_pli.duckdb` are affected.** Its exact-label
+  index (version 1) and one-slip keys (version 3) were built by an older
+  gnafr, so the current code silently skipped both. Every self-test and timing
+  logged above on that database ran without those two fast lookups; comparisons
+  between those runs stay valid, but their absolute times and actions are not
+  what a freshly built database gives. Before rebuilding, the same 15,000
+  inputs took 167 to 171 s; with both lookups current they took 39 s.
+  `gnaf_check_lookups()` reports this; future runs should check it first.
+
+### 2026-12-13 — release candidate 2026.12.13.02, current lookups
+
+- State: PR 51 (EC-005 to EC-011, EC-015 test, app testing mode), cache
+  algorithm version 29. Reference: the copy of `gnaf_pli.duckdb` with the
+  exact-label index and one-slip keys rebuilt by this code. 100,000 labels,
+  seed 20261213, cache off.
+- Came back as themselves: 99,959 of 100,000 (99.959%). By action: accept
+  92,976 itself and 10 same place; accept_with_changes 5,317 itself and 2 same
+  place; review 1,666 itself, 3 same place, 24 different address; no match 2.
+  Accepted as a different address: 0. Matching took 18.4 s.
+- Not comparable with the 99.717% / 40 s runs above, which ran without the two
+  fast lookups (see the EC-015 entry).
 
 ## Existing tools and deeper reports
 
