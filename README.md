@@ -10,6 +10,12 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 
 [Documentation](https://kylehaynes.github.io/gnafr) · [Guides and reports](#guides-and-reports) · [Release notes](NEWS.md)
 
+**New to gnafr?** [Quick start: precision geocoding with the latest version](quick_start.R).
+One short script builds the lookup from
+[G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf) and the
+[Queensland PLI](https://qldspatial.information.qld.gov.au/catalogue/custom/detail.page?fid={F878C43D-3087-4102-8F28-1CFEA49B34F1}),
+geocodes a few addresses and opens the geocoder app.
+
 ## What's new
 
 - The geocoder app writes everything you do as an R script you can run again, and has an Options panel you can save. [#37](https://github.com/KyleHaynes/gnafr/issues/37)

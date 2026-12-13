@@ -15,6 +15,13 @@
 - `gnaf_check_lookups()` also checks the street-type index. After upgrading,
   run `gnaf_rebuild_street_type_index(con)` once on each database. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
 
+## Getting started
+
+- A [quick start script](quick_start.R), linked from the top of the README,
+  shows where to download G-NAF and the Queensland PLI, builds a new database,
+  geocodes a few addresses and opens the app.
+  ([#45](https://github.com/KyleHaynes/gnafr/issues/45))
+
 # gnafr 2026.12.13
 
 ## Geocoder app

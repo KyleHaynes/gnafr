@@ -16,3 +16,4 @@
 ^vscode-R$
 ^\.slide-check$
 ^simple_benchmark\.R$
+^quick_start\.R$
