@@ -33,6 +33,16 @@ The wrong answers that were accepted fell into a few groups.
 | An address is in G-NAF twice | `1 SAINT BEES STREET` and `1 ST BEES STREET` in Isisford are 41 km apart | Both are read as SAINT BEES, and the fast lookup picked one |
 | A label is another address's alias | `87 DROVER CRESCENT, FLAGSTONE` labels one address and is an alternative name for another 10 km away | The exact-label index only holds labels |
 
+A later test, 100,000 Queensland addresses with typos through the app, found
+four more groups ([#42](https://github.com/KyleHaynes/gnafr/issues/42)):
+
+| What happened | Example | Why it looked safe |
+|---|---|---|
+| A street is spelled two ways | `172 AUTON & JOHNSON ROAD` and `172 AUTON AND JOHNSON ROAD` are 2 km apart, as are `MT. OSSA - SEAFORTH` and `MOUNT OSSA-SEAFORTH` | & and AND, and dots and hyphens, were compared as different |
+| Two addresses meet only under another suburb name | `8491 COLLINSVILLE MOUNT DOUGLAS ROAD` (Collinsville) and `8491 COLLINSVILLE MT DOUGLAS ROAD` (Springlands) are 6 km apart, and both are also known as Bowen | Only each address's own record was compared |
+| A lot typo was read as a house number | `LT 48 MAY STREET, WALLUMBILLA` was accepted as `48 MAY STREET`, which is lot 17 | LT was not read as LOT, so 48 looked like the house number |
+| Another building | `STUART CT LOT 8 UIT 8 NICOL WAY` was accepted as `MARSHALL COURT 8 NICOL WAY` | Every number matched |
+
 In the check against Queensland's list, a changed postcode was wrong 34 times
 out of 43 when it was accepted.
 
@@ -51,8 +61,11 @@ recorded twice), and the new `action_reason` column says why in plain words.
 
    A unit must stay a unit, and a level a level.
    > You wrote unit 9; this address is level 9, not a unit.
+
+   A lot must stay a lot, even typed as LT, OLT or LTO.
+   > You wrote LT 48, which looks like a lot number; in this address 48 is not the lot.
 2. **Nothing you supplied was changed.** This covers a postcode, suburb,
-   street type, direction (North, East), unit, level or state that differs from yours. It
+   street type, direction (North, East), unit, level, building name or state that differs from yours. It
    also covers a suburb or street name that only loosely matches.
    > The postcode you wrote, 4694, was changed to 4680.
 3. **The street type was written.** If the type was read from another word
@@ -62,20 +75,23 @@ recorded twice), and the new `action_reason` column says why in plain words.
    the street you wrote exists in that suburb, or the suburb you wrote exists,
    it is a different place.
    > The street you wrote, BURTON, is a real street in HARRISTOWN; this address is on BARTON.
-5. **The address is not recorded twice somewhere else.** G-NAF holds about
-   25,000 Queensland addresses that are written the same way as another
-   address more than 100 m away. Usually one is spelled SAINT or MOUNT and the
-   other ST or MT, or one address's alternative name is another's label. The
-   input cannot say which one is meant, so these go to **review**.
+5. **The address is not recorded twice somewhere else.** About 46,000
+   Queensland addresses are written the same way as another address more than
+   100 m away, in at least one of their suburb names. Usually one is spelled
+   SAINT, MOUNT or & and the other ST, MT or AND, or one address's alternative
+   name (another suburb or street name) is written like another address. The
+   input cannot say which one is meant, so these go to **review**. This only
+   happens when your address is in the suburb where the two clash.
    > G-NAF also has this address 41.3 km away (GAQLD425813169); the input cannot say which one is meant.
 
 These checks only ever make the action more careful. The address returned,
 its confidence and its match codes do not change.
 
 Rule 5 relies on a small table, `gnaf_address_twins`, built with the one-slip
-keys in about 2 seconds. On a database built before this change, gnafr finds
+keys in about 4 seconds. On a database built before this change, gnafr finds
 the twins of each matched address as it goes, which adds about 0.3 seconds to
-a call. Run `gnaf_rebuild_det_keys(con)` once to build the table.
+a call and about 15 seconds to a batch of 100,000. Run
+`gnaf_rebuild_det_keys(con)` once to build the table.
 
 To turn the checks off, set `options(gnafr.accept_checks = FALSE)`.
 
@@ -101,18 +117,26 @@ apart.
 The check uses 137,202 inputs for addresses G-NAF does not have, and 122,573
 for addresses it does, each written several ways (`dev/benchmark_pli.R`).
 
-| | Before | After |
-|---|---:|---:|
-| Addresses G-NAF lacks: wrongly accepted | 237 | 93 |
-| ...of those, answered by a fast lookup | 110 | 46 |
-| Addresses G-NAF has: accepted | 117,233 | 116,816 |
-| Addresses G-NAF has: matched to the right address | 122,133 | 122,133 |
-| Time for all 259,775 inputs | 559 s | 520 s |
+| | Before | After | After #42 |
+|---|---:|---:|---:|
+| Addresses G-NAF lacks: wrongly accepted | 237 | 93 | 93 |
+| ...of those, answered by a fast lookup | 110 | 46 | 46 |
+| Addresses G-NAF has: accepted | 117,233 | 116,816 | 116,638 |
+| Addresses G-NAF has: wrongly accepted | 22 | 17 | 11 |
+| Addresses G-NAF has: matched to the right address | 122,133 | 122,133 | 122,133 |
+| Time for all 259,775 inputs | 559 s | 520 s | 509 s |
 
 For addresses G-NAF has, 0.35% fewer matches are accepted unseen. Each of
 those now gives its reason, and none of the answers changed. For addresses G-NAF
 lacks, wrong accepts fell by 61%. After the change, no accepted match has a
 changed postcode, suburb or street type.
+
+The changes for [#42](https://github.com/KyleHaynes/gnafr/issues/42) hold back
+178 more matches (0.15%). All but one are addresses that another address over
+100 m away can also be written as. They cut the wrong accepts for addresses
+G-NAF has from 17 to 11. In the 100,000-address app test, wrong accepts fell
+from 18 to 3, and those 3 were typos that spelled another real address, such
+as `8 KATE STREET` for `8 KATES STREET`.
 
 The PLI's own data accounts for some of what is still counted as wrong. The
 same unit is sometimes linked to a G-NAF record 2 m away under a different
@@ -133,9 +157,9 @@ chk
 #> v One-slip keys are current (44,951,532 checked)
 #> v Keys naming one address still name it alone (44,580,955 checked)
 #> i Addresses recorded twice in different places
-#> 24,494 address(es) share their written form with another address over
-#> 100 m away (3,185 by another record of the address, 21,850 by another
-#> address's alternative name). Matches to them are sent to review.
+#> 45,713 address(es) share their written form with another address over
+#> 100 m away (5,252 by another record of the address, 45,352 through an
+#> alternative name). Matches to them are sent to review.
 #> v Real addresses come back as themselves (14,951 checked)
 #> v Made-up addresses are never accepted (14,920 checked)
 #> v Nothing found that would be accepted wrongly.

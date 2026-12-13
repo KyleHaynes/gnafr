@@ -139,7 +139,7 @@ gnaf_check_lookups <- function(con, n = 2000L, seed = 1L, verbose = TRUE) {
     add("twins", "Addresses recorded twice in different places", "note",
         count("SELECT count(*) FROM gnaf_addresses WHERE alias_type IS NULL"), pids,
         sprintf(paste0("%s address(es) share their written form with another address over %g m away ",
-                       "(%s by another record of the address, %s by another address's alternative name). ",
+                       "(%s by another record of the address, %s through an alternative name). ",
                        "Matches to them are sent to review.%s"),
                 format(pids, big.mark = ","), .LADDER$same_place_m,
                 format(uniqueN(twins[twin_kind == "record", address_detail_pid]), big.mark = ","),

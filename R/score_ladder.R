@@ -240,13 +240,14 @@
 # the same name written differently. A word may also be a contraction of the
 # other (CRSG, CTR) or one typing slip away from it, at a cost per word.
 
+# AND is dropped, as & is, so AUTON & JOHNSON and AUTON AND JOHNSON compare equal.
 .LADDER_WORD_CLASS <- c(STREET = "ST", SAINT = "ST", MOUNT = "MT", NORTH = "N",
   NTH = "N", SOUTH = "S", STH = "S", EAST = "E", WEST = "W")
 
 .ladder_street_words <- function(x) {
   st <- .get_street_type_map()
   lapply(strsplit(.score_value(x), "[^A-Z0-9]+"), function(w) {
-    w <- w[nzchar(w) & !grepl("^[0-9]+$", w)]
+    w <- w[nzchar(w) & !grepl("^[0-9]+$", w) & w != "AND"]
     hit <- w %in% names(st)
     w[hit] <- unname(st[w[hit]])
     hit <- w %in% names(.LADDER_WORD_CLASS)

@@ -54,6 +54,13 @@
 - `gnaf_check_lookups()` checks a database's fast lookups: that they are up
   to date, that each one leads to a single address, and that made-up addresses
   are never accepted. ([#39](https://github.com/KyleHaynes/gnafr/issues/39))
+- More wrong matches are held back for a check: a street G-NAF spells two
+  ways (AUTON & JOHNSON and AUTON AND JOHNSON), a lot typed as LT 48 that was
+  read as house number 48, and a building other than the one you wrote. In a
+  100,000-address test, wrong matches accepted unseen fell from 18 to 3, and
+  those 3 were typos that spelled another real address. Run
+  `gnaf_rebuild_det_keys(con)` once so this check stays fast.
+  ([#42](https://github.com/KyleHaynes/gnafr/issues/42))
 - **New scoring.** Each match now has a `confidence` from 0 to 100, a
   `match_level` saying how far down the address it matched, a `status`
   (matched, tied or ambiguous) and a suggested `action` (accept, accept with

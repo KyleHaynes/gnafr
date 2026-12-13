@@ -2,7 +2,7 @@ library(data.table)
 
 # Addresses built to show each way a confident answer can be wrong.
 safety_rows <- function() {
-  data.table(
+  base <- data.table(
     address_detail_pid = c("P1", "B6", "F72", "SB1", "SB2", "D1", "D2", "D2A",
                            "BU4", "BA8", "H1", "H2"),
     address_label = c(
@@ -41,6 +41,38 @@ safety_rows <- function() {
     principal_pid = c(NA, NA, NA, NA, NA, NA, NA, "D2", NA, NA, NA, NA),
     source = "gnaf"
   )
+  more <- data.table(
+    address_detail_pid = c("AJ1", "AJ2", "MD1", "MD1B", "MD2", "MD2B", "LM1", "LM2"),
+    address_label = c(
+      # One address written with & and with AND, 2 km apart.
+      "172 AUTON & JOHNSON ROAD, THE CAVES QLD 4702",
+      "172 AUTON AND JOHNSON ROAD, THE CAVES QLD 4702",
+      # Two addresses in different suburbs, written alike only in BOWEN, their
+      # shared alternative suburb: MOUNT and MT, 6 km apart.
+      "8491 COLLINSVILLE MOUNT DOUGLAS ROAD, COLLINSVILLE QLD 4804",
+      "8491 COLLINSVILLE MOUNT DOUGLAS ROAD, BOWEN QLD 4804",
+      "8491 COLLINSVILLE MT DOUGLAS ROAD, SPRINGLANDS QLD 4804",
+      "8491 COLLINSVILLE MT DOUGLAS ROAD, BOWEN QLD 4804",
+      # Lot 48 has no street number; number 48 is lot 17.
+      "LOT 48 MAY STREET, WALLUMBILLA QLD 4428",
+      "48 MAY STREET, WALLUMBILLA QLD 4428"),
+    number_first = c(172L, 172L, 8491L, 8491L, 8491L, 8491L, NA, 48L),
+    lot_number = c(NA, NA, NA, NA, "19", "19", "48", "17"),
+    street_name = c("AUTON & JOHNSON", "AUTON AND JOHNSON", "COLLINSVILLE MOUNT DOUGLAS",
+                    "COLLINSVILLE MOUNT DOUGLAS", "COLLINSVILLE MT DOUGLAS",
+                    "COLLINSVILLE MT DOUGLAS", "MAY", "MAY"),
+    street_type = c("ROAD", "ROAD", "ROAD", "ROAD", "ROAD", "ROAD", "STREET", "STREET"),
+    locality_name = c("THE CAVES", "THE CAVES", "COLLINSVILLE", "BOWEN", "SPRINGLANDS", "BOWEN",
+                      "WALLUMBILLA", "WALLUMBILLA"),
+    state = "QLD",
+    postcode = c(4702L, 4702L, 4804L, 4804L, 4804L, 4804L, 4428L, 4428L),
+    longitude = c(150.464, 150.449, 147.826, 147.826, 147.768, 147.768, 149.1915, 149.1830),
+    latitude = c(-23.176, -23.186, -20.552, -20.552, -20.561, -20.561, -26.5880, -26.5901),
+    alias_type = c(NA, NA, NA, "LOCALITY:SYN", NA, "LOCALITY:SYN", NA, NA),
+    principal_pid = c(NA, NA, NA, "MD1", NA, "MD2", NA, NA),
+    source = "gnaf"
+  )
+  rbindlist(list(base, more), fill = TRUE)
 }
 
 safety_connection <- function(rows = safety_rows()) {
@@ -141,19 +173,88 @@ test_that("an address recorded twice far apart goes to review", {
   on.exit(gnaf_disconnect(con), add = TRUE)
   expect_true(gnafr:::.twins_usable(con))
   twins <- setDT(DBI::dbGetQuery(con, "SELECT * FROM gnaf_address_twins"))
-  expect_setequal(twins[twin_kind == "record", address_detail_pid], c("SB1", "SB2", "H1", "H2"))
-  expect_identical(twins[twin_kind == "alias", address_detail_pid], "D1")
+  expect_setequal(twins[twin_kind == "record", address_detail_pid],
+                  c("SB1", "SB2", "H1", "H2", "AJ1", "AJ2"))
+  expect_setequal(twins[twin_kind == "alias", address_detail_pid], c("D1", "D2", "MD1", "MD2"))
+  # Written alike only in the alternative suburbs.
+  expect_identical(unique(twins[address_detail_pid %in% c("D1", "D2"), locality_name]), "FLAGSTONE")
+  expect_identical(unique(twins[address_detail_pid %in% c("MD1", "MD2"), locality_name]), "BOWEN")
 
   out <- safety_match(c("1 ST BEES STREET, ISISFORD QLD 4731",
                         "87 DROVER CRESCENT, FLAGSTONE QLD 4280",
                         "52 HINRICHSON ROAD, CLIFTON QLD 4361"), con)
   expect_identical(out$action, rep("review", 3L))
   expect_match(out$action_reason[1], "G-NAF also has this address [0-9.]+ km away")
-  expect_match(out$action_reason[2], "also known by this label")
+  expect_match(out$action_reason[2], "also written this way")
+  # In its own suburb the address is not in doubt.
+  expect_identical(safety_match("87 DROVER CRESCENT, YARRABILBA QLD 4207", con)$action, "accept")
   # Without the table the same answer is worked out for these addresses alone.
   DBI::dbExecute(con, "DROP TABLE gnaf_address_twins_meta")
   expect_false(gnafr:::.twins_usable(con))
   expect_identical(safety_match("1 ST BEES STREET, ISISFORD QLD 4731", con)$action, "review")
+})
+
+test_that("& and AND, MOUNT and MT in another suburb, are one address written twice", {
+  con <- safety_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  out <- safety_match(c("172 Auton & Johnson Road, The Caves Qld 4702",
+                        "172 AUTON AND JOHNSON RD, THE CAVES QLD 4702",
+                        "8491 COLLINSVILLE MT DOUGLAS ROAD, BOWEN 4804 QLD",
+                        "8491 COLLINSVILLE MOUNT DOUGLAS ROAD, BOWEN QLD 4804",
+                        "8491 COLLINSVILLE MOUNT DOUGLAS ROAD, COLLINSVILLE QLD 4804"), con)
+  expect_identical(out$action[1:4], rep("review", 4L))
+  expect_match(out$action_reason[1:2], "G-NAF also has this address [0-9.]+ km away")
+  expect_match(out$action_reason[3:4], "also written this way")
+  # Only BOWEN is shared: in COLLINSVILLE there is one such address.
+  expect_identical(out$address_detail_pid[5], "MD1")
+  expect_identical(out$action[5], "accept")
+  # Without the table the same answer is worked out for these addresses alone.
+  DBI::dbExecute(con, "DROP TABLE gnaf_address_twins_meta")
+  again <- safety_match(c("172 AUTON AND JOHNSON ROAD, THE CAVES QLD 4702",
+                          "8491 COLLINSVILLE MT DOUGLAS ROAD, BOWEN QLD 4804",
+                          "8491 COLLINSVILLE MT DOUGLAS ROAD, SPRINGLANDS QLD 4804"), con)
+  expect_identical(again$action, c("review", "review", "accept"))
+})
+
+test_that("street names are compared without punctuation, & or long forms", {
+  con <- DBI::dbConnect(duckdb::duckdb())
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE), add = TRUE)
+  x <- DBI::dbGetQuery(con, sprintf(
+    "SELECT %s AS x FROM (VALUES ('MT. OSSA - SEAFORTH'), ('Mount Ossa-Seaforth'), ('AUTON&JOHNSON'),
+       ('AUTON AND JOHNSON'), ('SAINT BEES'), ('O''REILLY'), ('MOUNTAIN')) t(n)",
+    gnafr:::.twins_name_sql("n")))$x
+  expect_identical(x, c("MT OSSA SEAFORTH", "MT OSSA SEAFORTH", "AUTON AND JOHNSON",
+                        "AUTON AND JOHNSON", "ST BEES", "OREILLY", "MOUNTAIN"))
+})
+
+test_that("another building than the one written is not accepted unseen", {
+  x <- data.table(input_raw = c("STUART CT 8 NICOL WAY", "MARSHALL COURT 8 NICOL WAY"),
+                  number_first = 8L, in_building_name = c("STUART CT", "MARSHALL COURT"),
+                  building_name = "MARSHALL COURT", code_building = c("conflict", "exact"))
+  why <- gnafr:::.accept_safety_reasons(x)
+  expect_match(why[1], "building name you wrote, STUART CT, was changed to MARSHALL COURT")
+  expect_true(is.na(why[2]))
+})
+
+test_that("a lot read as a street number is not accepted unseen", {
+  con <- safety_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  out <- safety_match(c("Lt 48 may Street, Wallumbilla Qld 4428",
+                        "OLT 48 MAY ST, WALLUMBILLA QLD 4428",
+                        "48 MAY STREET, WALLUMBILLA QLD 4428"), con)
+  wrong <- out[address_detail_pid %in% "LM2" & input_id %in% 1:2]
+  expect_false(any(wrong$action %in% "accept"))
+  expect_match(wrong$action_reason, "looks like a lot number; in this address 48 is not the lot")
+  expect_identical(out$address_detail_pid[3], "LM2")
+  expect_identical(out$action[3], "accept")
+
+  x <- data.table(input_raw = c("LTO 19 FIR ST", "LOT 19 FIR ST", "LOT 5 19 FIR ST", "19 FIR ST"),
+                  number_first = 19L, lot_number = c(NA, "19", "5", NA))
+  why <- gnafr:::.accept_safety_reasons(x)
+  expect_match(why[1], "You wrote LTO 19")
+  expect_true(is.na(why[2]))
+  expect_false(grepl("lot number", why[3]))
+  expect_true(is.na(why[4]))
 })
 
 test_that("every match row has an action_reason column", {
@@ -174,7 +275,7 @@ test_that("the lookup check passes on a sound database", {
   expect_setequal(chk$summary$id, c("exact_current", "exact_one_address", "exact_known_address",
                                     "exact_own_label", "exact_labels_unchanged", "det_current",
                                     "det_unique_now", "twins", "round_trip", "made_up"))
-  expect_identical(chk$summary[id == "twins", problems], 5)
+  expect_identical(chk$summary[id == "twins", problems], 10)
   expect_gt(chk$summary[id == "made_up", tested], 0)
   expect_message(print(chk), "Nothing found that would be accepted wrongly")
 })

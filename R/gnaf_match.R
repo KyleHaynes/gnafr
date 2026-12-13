@@ -271,7 +271,9 @@
 #'       lacks; a postcode, suburb, street type, direction or state that was
 #'       supplied may not have been changed, or a suburb or street name only
 #'       loosely matched; the street type must have been written, not
-#'       read from another word; and a one-letter fix may not
+#'       read from another word; a written lot may not have become the
+#'       house number, nor a written building name another building; and
+#'       a one-letter fix may not
 #'       turn a real street or suburb name into another. A match whose
 #'       address G-NAF also records more than 100 m away goes to
 #'       \code{review} instead, with the reason saying where.

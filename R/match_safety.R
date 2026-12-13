@@ -19,6 +19,9 @@
 #   * a unit or level number was changed, or a unit was read as a level
 #     ("UNIT 9 71-89 ADELAIDE STREET" answered as LEVEL 9 when the building
 #     has no unit 9);
+#   * a building name was written and the answer is another building;
+#   * a lot was read as a street or unit number ("LT 48 MAY STREET"
+#     answered as 48 MAY STREET, which is lot 17);
 #   * the street type was never written: the parser respelled another word as
 #     one ("72 FIG TREE" read as 72 FIG STREET, 5 km away).
 #
@@ -40,6 +43,9 @@
   u <- unique(stats::na.omit(types))
   data.table(type = c(u, unname(st[st %in% u])), word = c(u, names(st)[st %in% u]))
 }
+
+# Ways a lot is written, typos included, before its number.
+.SAFETY_LOT_WORDS <- c("LOT", "LT", "LTO", "OLT", "L0T", "LOTT", "LOOT", "LLOT")
 
 .safety_list <- function(x, n = 3L) {
   x <- unique(x)
@@ -117,12 +123,35 @@
   loose("code_street_name", "in_street_name", "street_name", "street name")
   changed("code_unit", "conflict", "in_flat_number", "flat_number", "unit")
   changed("code_level", "conflict", "in_level_number", "level_number", "level")
+  # "STUART CT LOT 8 8 NICOL WAY" answered by MARSHALL COURT 8 NICOL WAY.
+  changed("code_building", "conflict", "in_building_name", "building_name", "building name")
   # A unit read as a level: UNIT 9 answered by LEVEL 9 when the building has
   # no unit 9.
   as_level <- which(code("code_unit") %in% "as_level")
   if (length(as_level)) note(as_level, sprintf(
     "You wrote unit %s; this address is level %s, not a unit.",
     v("in_flat_number")[as_level], v("level_number")[as_level]))
+
+  # A lot read as a street or unit number: "LT 48 MAY STREET" (or OLT, LTO)
+  # answered as 48 MAY STREET, which is lot 17.
+  lots <- stringi::stri_match_all_regex(toupper(raw), paste0(
+    "(?<![A-Z0-9])(", paste(.SAFETY_LOT_WORDS, collapse = "|"),
+    ")\\s*(?:NO\\.?\\s*|#\\s*)?0*([0-9]+)(?![0-9])"), omit_no_match = TRUE)
+  lots <- data.table(row = rep(seq_len(n), vapply(lots, nrow, 1L)),
+                     word = unlist(lapply(lots, function(x) x[, 2L]), use.names = FALSE),
+                     n = unlist(lapply(lots, function(x) x[, 3L]), use.names = FALSE))
+  if (nrow(lots)) {
+    used <- rbindlist(list(.safety_numbers(as.character(first)),
+                           .safety_numbers(as.character(col("number_last"))),
+                           .safety_numbers(v("flat_number"))))
+    lot_of <- .safety_numbers(v("lot_number"))
+    bad <- unique(lots[used, on = c("row", "n"), nomatch = 0L][!lot_of, on = c("row", "n")],
+                  by = c("row", "n"))
+    bad <- bad[has_text[row]]
+    if (nrow(bad)) note(bad$row, sprintf(
+      "You wrote %s %s, which looks like a lot number; in this address %s is not the lot.",
+      bad$word, bad$n, bad$n))
+  }
 
   # A street type the parser reports but nobody typed.
   in_type <- v("in_street_type")
@@ -178,15 +207,13 @@
         nzchar(m$principal_pid[rows])
       key[alias] <- m$principal_pid[rows][alias]
     }
-    tw <- .address_twins(con, key)
-    at <- match(key, tw$pid)
-    hit <- which(!is.na(at))
-    if (length(hit)) {
-      r <- rows[hit]
-      text <- sprintf(ifelse(tw$twin_kind[at[hit]] %in% "alias",
-        "Another address, %s away (%s), is also known by this label; the input cannot say which one is meant.",
+    tw <- .safety_twins(con, m[rows], key)
+    if (nrow(tw)) {
+      r <- rows[tw$row]
+      text <- sprintf(ifelse(tw$twin_kind %in% "alias",
+        "Another address, %s away (%s), is also written this way; the input cannot say which one is meant.",
         "G-NAF also has this address %s away (%s); the input cannot say which one is meant."),
-                      .safety_distance(tw$distance_m[at[hit]]), tw$twin_pid[at[hit]])
+                      .safety_distance(tw$distance_m), tw$twin_pid)
       set(m, r, "action", "review")
       set(m, r, "action_reason", ifelse(is.na(m$action_reason[r]), text,
                                         paste(m$action_reason[r], text)))
@@ -277,66 +304,67 @@
 # ---- Addresses G-NAF records twice, in different places ---------------------
 # The same street address can appear twice in one locality and postcode, once
 # as SAINT BEES STREET and once as ST BEES STREET (41 km apart in ISISFORD),
-# or with one label twice. The parser writes both the same way, so an input
-# cannot say which it means, and a fast lookup that answers it without
-# fetching candidates never sees the other. gnaf_address_twins lists every
-# principal address with such a twin further away than .LADDER$same_place_m,
-# and a match to one is never accepted unseen.
+# as AUTON & JOHNSON ROAD and AUTON AND JOHNSON ROAD (2 km apart), or with one
+# address's alternative name (another suburb, another street name) written
+# exactly as a second address. The parser writes both the same way, so an
+# input cannot say which it means, and a fast lookup that answers it without
+# fetching candidates never sees the other. gnaf_address_twins lists, for
+# every principal address, each suburb in which another address further away
+# than .LADDER$same_place_m is written the same way; a match to one, with the
+# input in that suburb, is never accepted unseen.
 
-.TWINS_VERSION <- 1L
+.TWINS_VERSION <- 2L
 
-# SQL selecting (address_detail_pid, twin_pid, distance_m); restricted to the
-# principal addresses in `only` (a table with column pid) when given.
+# A street name as it is compared here: full stops and apostrophes go, a
+# hyphen is a space, & is AND, SAINT is ST, MOUNT is MT ("MT. OSSA - SEAFORTH"
+# and "MOUNT OSSA-SEAFORTH" are both MT OSSA SEAFORTH).
+.twins_name_sql <- function(x) {
+  s <- sprintf("regexp_replace(UPPER(TRIM(%s)), '[.'']', '', 'g')", x)
+  s <- sprintf("regexp_replace(%s, '[-/]', ' ', 'g')", s)
+  s <- sprintf("regexp_replace(%s, '[[:space:]]*&[[:space:]]*', ' AND ', 'g')", s)
+  s <- sprintf("regexp_replace(%s, '\\bSAINT\\b', 'ST', 'g')", s)
+  s <- sprintf("regexp_replace(%s, '\\bMOUNT\\b', 'MT', 'g')", s)
+  sprintf("TRIM(regexp_replace(%s, '[[:space:]]+', ' ', 'g'))", s)
+}
+
+# SQL selecting (address_detail_pid, locality_name, twin_pid, distance_m,
+# twin_kind): principal address_detail_pid is written, in locality_name, the
+# same way as principal twin_pid. twin_kind is "record" when both are the
+# addresses' own records and "alias" when either is an alternative name.
+# Restricted to the principal addresses in `only` (a table with column pid)
+# when given.
 .twins_sql <- function(only = NULL) {
   f <- .det_candidate_fields("a")
-  name <- "regexp_replace(regexp_replace(a.street_name, '\\bSAINT\\b', 'ST', 'g'), '\\bMOUNT\\b', 'MT', 'g')"
-  p <- function(where) sprintf("
-    SELECT a.address_detail_pid AS pid, a.address_label, a.locality_name, a.postcode, %s AS nm,
-           a.street_type, a.street_suffix, a.number_first, a.number_last,
+  rec <- function(where) sprintf("
+    SELECT CASE WHEN a.alias_type IS NOT NULL AND NULLIF(TRIM(a.principal_pid), '') IS NOT NULL
+                THEN a.principal_pid ELSE a.address_detail_pid END AS pid,
+           a.alias_type IS NULL AS own, UPPER(TRIM(a.locality_name)) AS loc,
+           COALESCE(CAST(a.postcode AS VARCHAR), '') AS pc, %s AS nm,
+           COALESCE(a.street_type, '') AS stype, COALESCE(a.street_suffix, '') AS ssuf,
+           a.number_first AS n1, COALESCE(CAST(a.number_last AS VARCHAR), '') AS n2,
            %s AS nsuf, %s AS flat, %s AS lvl, a.longitude AS lon, a.latitude AS lat
     FROM gnaf_addresses a
-    WHERE a.alias_type IS NULL AND a.street_name IS NOT NULL AND a.number_first IS NOT NULL
+    WHERE COALESCE(a.alias_type, '') <> 'street_only' AND a.street_name IS NOT NULL
+      AND a.number_first IS NOT NULL AND a.locality_name IS NOT NULL
       AND a.longitude IS NOT NULL AND a.latitude IS NOT NULL%s",
-    name, f$nsuf, f$flat, f$level, where)
-  left <- if (is.null(only)) p("") else
-    p(sprintf(" AND a.address_detail_pid IN (SELECT pid FROM %s)", only))
-  # The other side only needs the streets the left side is on.
+    .twins_name_sql("a.street_name"), f$nsuf, f$flat, f$level, where)
+  left <- if (is.null(only)) rec("") else
+    sprintf("SELECT * FROM (%s) WHERE pid IN (SELECT pid FROM %s)", rec(""), only)
+  # The other side only needs the numbers and suburbs the left side has.
   right <- if (is.null(only)) "SELECT * FROM l" else
-    sprintf("SELECT * FROM (%s) WHERE number_first IN (SELECT number_first FROM l)
-             AND locality_name IN (SELECT locality_name FROM l)", p(""))
-  metres <- function(a, b) sprintf(
-    "sqrt(power((%2$s.lon - %1$s.lon) * 111320 * cos(radians(%1$s.lat)), 2) + power((%2$s.lat - %1$s.lat) * 110574, 2))",
-    a, b)
-  # Another principal with the same street address, or another address's
-  # alternative (alias) record written with exactly this label.
+    sprintf("SELECT * FROM (%s) WHERE n1 IN (SELECT n1 FROM l) AND loc IN (SELECT loc FROM l)", rec(""))
+  metres <- "sqrt(power((r.lon - l.lon) * 111320 * cos(radians(l.lat)), 2) + power((r.lat - l.lat) * 110574, 2))"
   sprintf("
-    WITH l AS (%1$s), r AS (%2$s),
-    alias AS (
-      SELECT COALESCE(NULLIF(a.principal_pid, ''), a.address_detail_pid) AS pid,
-             a.address_label, a.locality_name, a.number_first,
-             a.longitude AS lon, a.latitude AS lat
-      FROM gnaf_addresses a
-      WHERE a.alias_type IS NOT NULL AND a.alias_type <> 'street_only'
-        AND a.address_label IS NOT NULL AND a.longitude IS NOT NULL AND a.latitude IS NOT NULL
-        AND a.number_first IN (SELECT number_first FROM l)
-        AND a.locality_name IN (SELECT locality_name FROM l)
-    )
-    SELECT l.pid AS address_detail_pid, r.pid AS twin_pid, %3$s AS distance_m, 'record' AS twin_kind
-    FROM l JOIN r ON r.locality_name = l.locality_name AND r.nm = l.nm
-     AND r.number_first = l.number_first AND r.pid <> l.pid
-     AND r.postcode IS NOT DISTINCT FROM l.postcode
-     AND r.street_type IS NOT DISTINCT FROM l.street_type
-     AND r.street_suffix IS NOT DISTINCT FROM l.street_suffix
-     AND r.number_last IS NOT DISTINCT FROM l.number_last
-     AND r.nsuf = l.nsuf AND r.flat = l.flat AND r.lvl = l.lvl
-    WHERE %3$s > %5$g
-    UNION ALL
-    SELECT l.pid, min(x.pid), min(%4$s), 'alias'
-    FROM l JOIN alias x ON x.address_label = l.address_label AND x.locality_name = l.locality_name
-     AND x.number_first = l.number_first AND x.pid <> l.pid
-    WHERE %4$s > %5$g
-    GROUP BY l.pid, x.pid",
-    left, right, metres("l", "r"), metres("l", "x"), .LADDER$same_place_m)
+    WITH l AS (%s), r AS (%s)
+    SELECT l.pid AS address_detail_pid, l.loc AS locality_name, r.pid AS twin_pid,
+           min(%s) AS distance_m,
+           CASE WHEN bool_or(l.own AND r.own) THEN 'record' ELSE 'alias' END AS twin_kind
+    FROM l JOIN r ON r.loc = l.loc AND r.nm = l.nm AND r.n1 = l.n1 AND r.n2 = l.n2
+     AND r.pc = l.pc AND r.stype = l.stype AND r.ssuf = l.ssuf
+     AND r.nsuf = l.nsuf AND r.flat = l.flat AND r.lvl = l.lvl AND r.pid <> l.pid
+    WHERE %s > %g
+    GROUP BY l.pid, l.loc, r.pid",
+    left, right, metres, metres, .LADDER$same_place_m)
 }
 
 # Built with the deterministic keys (see .rebuild_det_keys()).
@@ -362,23 +390,37 @@
   identical(as.numeric(n), as.numeric(meta$n_principal))
 }
 
-# For principal PIDs `pid`, the nearest far twin: data.table(pid, twin_pid,
-# distance_m). Reads gnaf_address_twins when it is current, otherwise works
-# them out for these addresses only.
+# For principal PIDs `pid`, their twins: data.table(pid, locality_name,
+# twin_pid, distance_m, twin_kind), the nearest twin in each suburb. Reads
+# gnaf_address_twins when it is current, otherwise works them out for these
+# addresses only.
 .address_twins <- function(con, pid) {
   pid <- unique(stats::na.omit(pid))
-  empty <- data.table(pid = character(), twin_pid = character(), distance_m = numeric(),
-                      twin_kind = character())
+  empty <- data.table(pid = character(), locality_name = character(), twin_pid = character(),
+                      distance_m = numeric(), twin_kind = character())
   if (is.null(con) || !length(pid) || !DBI::dbExistsTable(con, "gnaf_addresses")) return(empty)
   duckdb::duckdb_register(con, "__gnafr_twin_q__", data.table(pid = pid), overwrite = TRUE)
   on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_twin_q__"), silent = TRUE), add = TRUE)
   sql <- if (.twins_usable(con))
     "SELECT * FROM gnaf_address_twins WHERE address_detail_pid IN (SELECT pid FROM __gnafr_twin_q__)" else
     .twins_sql("__gnafr_twin_q__")
-  x <- tryCatch(setDT(DBI::dbGetQuery(con, sprintf(
-    "SELECT address_detail_pid AS pid, arg_min(twin_pid, distance_m) AS twin_pid,
+  tryCatch(setDT(DBI::dbGetQuery(con, sprintf(
+    "SELECT address_detail_pid AS pid, locality_name, arg_min(twin_pid, distance_m) AS twin_pid,
             min(distance_m) AS distance_m, arg_min(twin_kind, distance_m) AS twin_kind
-     FROM (%s) GROUP BY 1", sql))),
+     FROM (%s) GROUP BY 1, 2", sql))),
     error = function(e) empty)
-  x
+}
+
+# For each row of `m` whose principal is `key`, the nearest twin in a suburb
+# the input names (its own suburb, or the answer's), or in any suburb when the
+# input names none: data.table(row, twin_pid, distance_m, twin_kind).
+.safety_twins <- function(con, m, key) {
+  tw <- .address_twins(con, key)
+  if (!nrow(tw)) return(tw[0L, .(row = integer(), twin_pid, distance_m, twin_kind)])
+  up <- function(x) if (x %in% names(m)) toupper(trimws(as.character(m[[x]]))) else rep(NA_character_, nrow(m))
+  q <- data.table(row = seq_len(nrow(m)), pid = key, in_loc = up("in_locality"), out_loc = up("locality_name"))
+  x <- tw[q, on = "pid", nomatch = 0L, allow.cartesian = TRUE]
+  x <- x[is.na(in_loc) | (locality_name == in_loc) %in% TRUE |
+           (locality_name == out_loc) %in% TRUE]
+  x[order(row, distance_m)][!duplicated(row), .(row, twin_pid, distance_m, twin_kind)]
 }
