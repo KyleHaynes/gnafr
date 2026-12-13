@@ -58,7 +58,9 @@
 # v27: units that start with a letter (B407), a lot inside a building name and
 #      words such as ROMA no longer read as a street type change parsed parts.
 # v28: multi-letter slash units and independently checked unit/parcel evidence.
-.CACHE_ALGORITHM_VERSION <- 28L
+# v29: brackets, copied HTML, country names, compact levels, plans after a lot
+#      and corners or several addresses change parsed parts and actions.
+.CACHE_ALGORITHM_VERSION <- 29L
 
 #' Show the current state of the match cache
 #'
