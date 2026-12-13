@@ -1,4 +1,4 @@
-# gnafr (unreleased)
+# gnafr 2026.12.13.02
 
 ## Geocoder app
 
