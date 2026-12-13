@@ -9,10 +9,13 @@
   words <- words[order(-nchar(words))]
   pattern <- paste0("(?<![A-Z0-9])(?:", paste(words, collapse = "|"), ")",
     "(?:\\s+|(?=[:#0-9])|(?=[A-Z]{1,2}[0-9]))(?:NO\\.?\\s*|NUMBER\\s*|[:#]\\s*)?",
-    "([A-Z]*[0-9]+[A-Z]*(?:-[A-Z]*[0-9]+[A-Z]*)?)(?![A-Z0-9])")
+    "([A-Z]*[0-9]+[A-Z]*(?:-[A-Z]*[0-9]+[A-Z]*)?)",
+    # UNIT 3 A, 25 SMITH ST: a lone letter before the house number is part of it.
+    "(?: ([A-Z])(?=[ ,]+[0-9]+[A-Z]?(?:-[0-9]+[A-Z]?)? +[A-Z]))?(?![A-Z0-9])")
   hits <- stringi::stri_match_all_regex(toupper(raw), pattern, omit_no_match = TRUE)
   data.table(row = rep(seq_along(raw), vapply(hits, nrow, 1L)),
-    id = unlist(lapply(hits, function(x) x[, 2L]), use.names = FALSE))
+    id = unlist(lapply(hits, function(x) paste0(x[, 2L],
+      ifelse(is.na(x[, 3L]), "", x[, 3L]))), use.names = FALSE))
 }
 
 # Explicit lot-on-plan references. Keep the alphabetic plan prefix: RP25 and

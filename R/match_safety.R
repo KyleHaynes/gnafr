@@ -233,6 +233,21 @@
                                            paste(m$action_reason[held], why)))
     }
   }
+  # A corner, two addresses, or the back of or near a place: the text does
+  # not name one address, so a match is a suggestion to check.
+  rows <- which(m$action %in% c("accept", "accept_with_changes") &
+                  !(m$match_basis %in% "address_detail_pid"))
+  if (length(rows) && "input_raw" %in% names(m)) {
+    label <- if ("address_label" %in% names(m)) m$address_label[rows] else NA_character_
+    why <- .safety_place_notes(.repair_address_encoding(as.character(m$input_raw[rows])), label)
+    held <- rows[!is.na(why)]
+    if (length(held)) {
+      why <- why[!is.na(why)]
+      set(m, held, "action", "review")
+      set(m, held, "action_reason", ifelse(is.na(m$action_reason[held]), why,
+                                           paste(m$action_reason[held], why)))
+    }
+  }
   # An address recorded again somewhere else: the input cannot say which.
   rows <- which(m$action %in% c("accept", "accept_with_changes") &
                   !(m$match_basis %in% "address_detail_pid"))
@@ -260,6 +275,45 @@
 
 # For matched rows whose street or suburb needed a one-letter fix, a reason
 # when the name as written is itself real (NA otherwise).
+# Words that place the input at a corner, at more than one address, or near
+# (behind, opposite) an address. A word the answer's own label also has is
+# part of the address (REAR 1 12 JOHNSTON STREET, STONES CORNER, NEAR A NUFF),
+# so it is not a reason to hold the answer back.
+.safety_place_notes <- function(raw, label) {
+  out <- rep(NA_character_, length(raw))
+  text <- stringi::stri_replace_all_regex(toupper(raw), "\\s+", " ")
+  rows <- which(!is.na(text) & stringi::stri_detect_regex(text, paste0(
+    "[&/]|\\b(?:AND|REAR|BACK OF|BEHIND|OPPOSITE|OPP|NEAR|ADJACENT|ADJ|NEXT TO|",
+    "CNR|CRN|CORNER OF|INTERSECTION)\\b")))
+  if (!length(rows)) return(out)
+  label <- rep_len(toupper(as.character(label)), length(raw))
+  type <- paste0("(?:", .get_parser_resources()$st_alt, ")")
+  checks <- list(
+    c(paste0("(?<![A-Z])(?:REAR(?: OF)?|BACK OF|BEHIND|OPPOSITE|OPP|NEAR|",
+             "ADJACENT(?: TO)?|ADJ|NEXT TO)(?![A-Z])"),
+      "You wrote %s, which describes a place near an address, not the address itself."),
+    c("(?<![A-Z])(?:CNR|CRN|CORNER OF|INTERSECTION OF)(?![A-Z])",
+      "You wrote %s, which names a corner, not one address."),
+    c(paste0("(?<![A-Z])[A-Z][A-Z']* +", type, "\\.?(?: +(?:NORTH|SOUTH|EAST|WEST|N|S|E|W))?",
+             " *(?:&|\\bAND\\b|/) *(?:[0-9]+[A-Z]? +)?[A-Z][A-Z']*(?: [A-Z][A-Z']*){0,2}? +",
+             type, "(?![A-Z])"),
+      "You wrote %s, which names more than one street, not one address."),
+    c("(?<![A-Z0-9/-])[0-9]+[A-Z]? *(?:&|\\bAND\\b) *[0-9]+[A-Z]?(?= +[A-Z])",
+      "You wrote %s, which names more than one address."))
+  for (check in checks) {
+    hit <- stringi::stri_extract_first_regex(text[rows], check[1L])
+    own <- !is.na(hit) & !is.na(label[rows]) & stringi::stri_detect_regex(label[rows],
+      paste0("(?<![A-Z0-9])\\Q", hit, "\\E(?![A-Z0-9])"))
+    take <- which(!is.na(hit) & !own)
+    if (length(take)) {
+      r <- rows[take]
+      note <- sprintf(check[2L], hit[take])
+      out[r] <- ifelse(is.na(out[r]), note, paste(out[r], note))
+    }
+  }
+  out
+}
+
 .safety_real_spellings <- function(con, m) {
   out <- rep(NA_character_, nrow(m))
   code <- function(x) if (x %in% names(m)) as.character(m[[x]]) else rep(NA_character_, nrow(m))

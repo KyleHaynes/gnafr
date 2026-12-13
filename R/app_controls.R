@@ -109,7 +109,18 @@
   rebuild_locality = list(tip = "Rebuild the suburb index used when a postcode is wrong."),
   clear_cache = list(tip = "Forget every remembered match. Do this after changing the lookup or upgrading gnafr."),
   confirm_clear_cache = list(tip = "Empty the match cache."),
-  cancel_clear_cache = list(tip = "Keep the match cache.")
+  cancel_clear_cache = list(tip = "Keep the match cache."),
+  cache_session_rollback = list(tip = "Forget only the matches remembered since this app session started. Older ones are kept."),
+  mode_work = list(tip = "The usual settings, with the match cache on."),
+  mode_test = list(tip = "No match cache, nothing kept: every address is worked out by today's code."),
+  app_mode = list(tip = "Real work uses the usual settings. Testing switches off the match cache and keeps nothing.",
+    more = c("Testing never reads or writes the match cache. A cached answer shows what an older version decided, not what the code does now, and a test address stored there would be answered from the cache in later real work.",
+             "The checks before an accept stay on in testing, because they catch the wrong accepts testing is meant to find.",
+             "Testing choices are not saved as your defaults, so the next session starts in real work unless you choose testing again.")),
+  test_exact_index = list(tip = "On: an input that is exactly a G-NAF label is answered from the exact-label index without parsing. Off: the parser and scoring answer it too.",
+    more = c("The index is part of what gnafr ships, so it is on by default. Switch it off to test parsing and scoring on clean labels.")),
+  test_det_keys = list(tip = "On: an input that names exactly one address after a single fix (postcode, suburb or street type) is answered from the one-slip keys. Off: scoring answers it.",
+    more = c("The keys are part of what gnafr ships, so they are on by default. Switch them off to test scoring on these inputs."))
 )
 
 .app_help_tip <- function(id) {
@@ -340,6 +351,7 @@
   args <- c(args, .app_match_args(opts))
   paste0("library(gnafr)\n",
          "con <- gnaf_connect(", .app_r_value(db_path %||% "path/to/lookup.duckdb"), ")\n",
+         paste0(.app_r_lookups(opts), if (length(.app_r_lookups(opts))) "\n"),
          .app_r_call("gnaf_match", args, "result"), "\n",
          "gnaf_match_diagnostics(result)   # checks and warnings\n",
          "gnaf_join_sources(result, con)   # every source's point")
@@ -361,6 +373,7 @@
   if (opts$street_only_fallback) bits <- c(bits, list(.app_badge("Street-level last resort", "warn",
                                                                  "Unmatched addresses get a rough street point.")))
   if (!opts$include_aliases) bits <- c(bits, list(.app_badge("No alternative names", "warn", "Alternative names are not searched.")))
+  if (.app_testing(opts)) bits <- c(list(.app_badge("Testing mode", "warn", .APP_MODES$test$about)), bits)
   if (!opts$cache) bits <- c(bits, list(.app_badge("Cache off", "muted", "Matches are not remembered.")))
   shiny::div(class = "g-row", style = "font-size:12px;", shiny::tags$span(class = "g-hint", style = "margin:0;", "Matching with:"),
              bits, .app_nav_link("Change", "settings"))

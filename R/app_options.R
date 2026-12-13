@@ -115,7 +115,7 @@
   shiny::tags$div(class = "gnafr-control", `data-gnafr-tip` = o$tip, widget(id, label, ...))
 }
 
-.app_options_ui <- function() {
+.app_options_ui <- function(mode = "work") {
   d <- .app_option_defaults()
   cols <- names(.APP_COLUMNS)
   col_choices <- .app_batch_col_choices(d$batch_cols)
@@ -123,6 +123,7 @@
   content <- shiny::tagList(
     shiny::p(class = "g-hint", "How the app looks and behaves. How addresses are matched is under ",
              .app_nav_link("Settings", "settings"), ". Changes apply straight away."),
+    .app_mode_ui(mode),
     section("Tables",
       .app_opt(shiny::radioButtons, "density", "Row spacing", c("Compact" = "compact", "Comfortable" = "comfortable"),
                selected = d$density, inline = TRUE),

@@ -36,22 +36,23 @@ that were stopped instead of treating them as passes.
 
 | ID | Failure family and example | Status | Evidence / checks |
 |---|---|---|---|
-| EC-001 | Explicit unit position: `25 Smith St, Unit 3` or a unit after the postcode; `Unit 3 at/of/@ 25` | Verified in working tree; unreleased | [Written-format report](WRITTEN_ADDRESS_FORMS.md), [regressions](../tests/testthat/test-written-address-forms.R), [corpus](../dev/address_format_corpus.csv) |
-| EC-002 | Floors and decorated lot labels: `Second Floor`, `Ground Floor`, `Lot No. 7` | Verified in working tree; unreleased | Same report/tests; preserve floor, unit, lot and house as separate fields |
-| EC-003 | Letter-prefixed units: `A12`, `B407`, `UNIT LG02/25` can lose letters and select numeric units | Verified in working tree; unreleased | Earlier single-letter work relates to [issue 43](https://github.com/KyleHaynes/gnafr/issues/43). Two-letter slash identifiers now survive both parser paths; explicit `UNIT U3/25` retains U3. [Competing-record and independent raw-evidence tests](../tests/testthat/test-systematic-identifiers.R) prevent loss of letters or a unit number hidden by the same house digits |
-| EC-004 | Plan code/number evidence: `Lot 7 on RP25, 25 Smith St` against parcel `7/SP25` | Verified in working tree; unreleased | [Regression tests](../tests/testthat/test-systematic-identifiers.R): full prefix, plan number and lot must agree with recognised stored parcel metadata; conflicting or unavailable evidence is held back. This is an acceptance check, not a new lot/plan search API |
-| EC-005 | Parenthesised subaddresses: `25 Smith St (Unit 3)` or `Unit 3 (25 Smith St)` | Confirmed; open | Street/house fields lost; current synthetic matching examples unmatched. Preserve genuine building/property names when repairing |
-| EC-006 | Spaced unit suffix: `Unit 3 A, 25 Smith St` | Confirmed; open | Parsed unit 3, missing house, `A 25 SMITH` as street; requires guarded identifier handling, not blind letter removal |
-| EC-007 | Building section between unit and street: `Suite 3, Building A, 25 Smith St` | Confirmed; open | Building text consumed as street; retain both building and unit evidence |
-| EC-008 | Copied HTML/country tails: `<br>`, `(Australia)`, trailing `AU` | Confirmed; open | Missing geography and contaminated street text in format probes; foreign-country and legitimate-name controls required |
-| EC-009 | Multiple addresses, intersections and rear qualifiers | Investigating; no wrong acceptance reproduced in the current small fixture | Clear multiple-address examples were unmatched; rear example went to review. Do not infer a unique physical address from ambiguous text |
-| EC-010 | Compact levels: `L2 U3 25 Smith St` | Confirmed; open | Compact level lost in first format corpus; distinguish level identifiers from building names |
-| EC-011 | Lot/plan strings parsed as address components: `Lot 7 RP12345 Smith St` | Confirmed; open | Plan contaminates street/number parsing. Keep separate from EC-004, which concerns acceptance of supplied parcel evidence |
-| EC-012 | A real word before a comma read as a misspelt street type: `15 VIA ROMA, SURFERS PARADISE` became VIA + ROAD | Verified; ships in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43). The exclusion list applies only at the comma boundary; applied without a comma it broke suburb splits such as `KINGS LANDINGS NOOSAVILLE`. [Parser tests](../tests/testthat/test-parse.R) keep `SMITH STRET,` as a control. Older databases need `gnaf_rebuild_street_type_index()`; `gnaf_check_lookups()` now reports a stale index |
-| EC-013 | A lot written as a whole old address, and a number taken from inside a word: `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`; `LEASE J SP215795 186 KLINGNER ROAD` read as house 15795 | Verified; ships in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43), [parser tests](../tests/testthat/test-parse.R). The old-address pattern needs a unit word or a number straight after the old street: 0 false and 493 true hits in Queensland G-NAF labels. Limit: `LOT 50 FISHERMANS POCKET NO 1 ROAD` still parses oddly (unchanged from 0.0.6) |
-| EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Verified; ships in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
+| EC-001 | Explicit unit position: `25 Smith St, Unit 3` or a unit after the postcode; `Unit 3 at/of/@ 25` | Released in 2026.12.13.01 | [Written-format report](WRITTEN_ADDRESS_FORMS.md), [regressions](../tests/testthat/test-written-address-forms.R), [corpus](../dev/address_format_corpus.csv) |
+| EC-002 | Floors and decorated lot labels: `Second Floor`, `Ground Floor`, `Lot No. 7` | Released in 2026.12.13.01 | Same report/tests; preserve floor, unit, lot and house as separate fields |
+| EC-003 | Letter-prefixed units: `A12`, `B407`, `UNIT LG02/25` can lose letters and select numeric units | Released in 2026.12.13.01 | Earlier single-letter work relates to [issue 43](https://github.com/KyleHaynes/gnafr/issues/43). Two-letter slash identifiers now survive both parser paths; explicit `UNIT U3/25` retains U3. [Competing-record and independent raw-evidence tests](../tests/testthat/test-systematic-identifiers.R) prevent loss of letters or a unit number hidden by the same house digits |
+| EC-004 | Plan code/number evidence: `Lot 7 on RP25, 25 Smith St` against parcel `7/SP25` | Released in 2026.12.13.01 | [Regression tests](../tests/testthat/test-systematic-identifiers.R): full prefix, plan number and lot must agree with recognised stored parcel metadata; conflicting or unavailable evidence is held back. This is an acceptance check, not a new lot/plan search API |
+| EC-005 | Parenthesised subaddresses: `25 Smith St (Unit 3)` or `Unit 3 (25 Smith St)` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). A bracketed unit moves in front of the house number; a bracketed street after a unit loses its brackets; a bracketed name after the street becomes the building name. Locality notes such as `(LGA KINGAROY)` (72,282 Queensland labels) are left alone |
+| EC-006 | Spaced unit suffix: `Unit 3 A, 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). Only a lone letter between a unit number and the house number joins the unit; the written-unit check reads it the same way, so unit 3 is not accepted for 3A |
+| EC-007 | Building section between unit and street: `Suite 3, Building A, 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). The building section is moved in front of the unit, where building names are read; both stay as evidence |
+| EC-008 | Copied HTML/country tails: `<br>`, `(Australia)`, trailing `AU` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). Line-break tags become commas and other tags go; `Australia`/`AU` is removed only in brackets, after the postcode, or between the state and the postcode. Other countries stay, so `(New Zealand)` does not read as Australian |
+| EC-009 | Multiple addresses, intersections and rear qualifiers | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). The parser reads the first address; a new check sends corners, two streets, two numbers and rear/behind/opposite/near to review, unless the answer's own label has the same words (`REAR 1 12 JOHNSTON STREET`, `STONES CORNER`). Second streets are only cut where they end the street line, so building names such as `VORES ROAD/WHITESIDE ROAD LINK` are unchanged |
+| EC-010 | Compact levels: `L2 U3 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). Only with a compact unit beside it (`L2 U3`, `U3 L2`): a lone `L2` can be a unit identifier (EC-003) and is left alone |
+| EC-011 | Lot/plan strings parsed as address components: `Lot 7 RP12345 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-compound-address-forms.R). A plan after a lot (with or without `on`, three or more digits) is removed from the parsed text; the EC-004 check still compares it with the answer's parcel |
+| EC-012 | A real word before a comma read as a misspelt street type: `15 VIA ROMA, SURFERS PARADISE` became VIA + ROAD | Released in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43). The exclusion list applies only at the comma boundary; applied without a comma it broke suburb splits such as `KINGS LANDINGS NOOSAVILLE`. [Parser tests](../tests/testthat/test-parse.R) keep `SMITH STRET,` as a control. Older databases need `gnaf_rebuild_street_type_index()`; `gnaf_check_lookups()` now reports a stale index |
+| EC-013 | A lot written as a whole old address, and a number taken from inside a word: `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`; `LEASE J SP215795 186 KLINGNER ROAD` read as house 15795 | Released in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43), [parser tests](../tests/testthat/test-parse.R). The old-address pattern needs a unit word or a number straight after the old street: 0 false and 493 true hits in Queensland G-NAF labels. Limit: `LOT 50 FISHERMANS POCKET NO 1 ROAD` still parses oddly (unchanged from 0.0.6) |
+| EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Released in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
+| EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Not harmful; no fix needed | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows; never in the self-test sample (it takes main records only). Removing them changed none of 30,000 results. [Regression test](../tests/testthat/test-compound-address-forms.R) |
 
-Open formats EC-005 to EC-011 are tracked together in
+EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
 
 ## Measurement and investigation log
@@ -176,6 +177,91 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   0 failures, 0 errors, 0 skipped. The only warnings are the existing ones
   explaining that legacy weights do not set ladder confidence.
 - Failure rows kept locally only (`C:/temp/claude_pli/selftest_100k_final`).
+
+### 2026-12-13 — EC-005 to EC-011 compound forms (issue 49)
+
+- State: working tree after release 2026.12.13.01, unreleased. Baseline: the
+  released tree (commit c6b6613), same machine, data and settings.
+- Format probes: every EC-005 to EC-011 example in
+  [the corpus](../dev/address_format_corpus.csv) now parses to the intended
+  parts (10 rows marked `repaired_compound_form`), and the four corner, rear
+  and two-street rows are marked `held_for_review`. Against competing local
+  fixtures (units 3, 3A and 4 at one house; levels 2 and 3; lots 7 and 8 on one
+  plan; an official `REAR 1` unit), every repaired form returns the right
+  record as `accept`, and corners, two numbers, two streets, rear and behind go
+  to review. [Tests](../tests/testthat/test-compound-address-forms.R).
+- Unchanged ordinary inputs: re-parsing 300,000 official labels and 150,000
+  messy inputs changed 0 rows. A first version cut second streets and numbers
+  from 6 official building names (`VORES ROAD/WHITESIDE ROAD LINK`,
+  `BERTH 4, 5, 6 & 7`, `CNR FLORENCE STREET & LOT 872`) and 1 messy input;
+  cuts were then limited to the end of the street line, and those names are now
+  regression tests.
+- Self-test, 100,000 labels, seed 20261213, `gnaf_pli.duckdb`, cache off:
+  identical to the release (99,717 came back, 0 accepted as a different
+  address, same action counts); 40.0 s. This and the matching timing below ran
+  before the parse scan was made cheaper; the parsed output is the same.
+- Matching timing, 20,000 messy inputs, 4 threads, cache off, warmed, three
+  alternating pairs: release 57.11 / 55.50 / 53.97 s, changed 56.71 / 54.79 /
+  54.05 s (medians 55.50 and 54.79). Matched, accepted and review counts
+  identical (19,939 / 16,024 / 830). Peak memory not measured.
+- Parse timing, warmed, three alternating pairs. The first version added a
+  10.8% median on labels (20.65 to 22.89 s) and 7.9% on messy inputs, above
+  the 10% threshold. Its broad pattern scan over every row was replaced with
+  plain text searches and patterns run only on the rows they flag (2.0 s to
+  0.56 s for the repair on 300,000 labels). Final: labels 20.51 / 20.31 /
+  20.43 s against 20.60 / 20.64 / 20.56 s (median +0.8%); messy 9.63 / 9.83 /
+  9.64 s against 9.88 / 10.11 / 9.89 s (median +2.6%).
+- Cache algorithm version 29.
+
+### 2026-12-13 — app testing mode (issue 47)
+
+- Not a parser or matching change. App tests check that a testing session
+  leaves `gnaf_match_cache` empty while the same session in real work fills
+  it, that the R script carries `cache = FALSE` and any switched-off lookup,
+  and that the Database page removes only the answers the session added.
+
+### 2026-12-13 — EC-015 bracketed suburb aliases (issue 50)
+
+- Sample: 3,000 main records from the 104 plain suburbs that have a bracketed
+  alias and 3,000 from other Queensland suburbs (order by hash, fixed), each
+  written five ways (label, no postcode, wrong postcode, suburb typo, no
+  suburb): 30,000 inputs. Cache off, four threads.
+- A/B: two copies of `gnaf_pli.duckdb`, one with the 72,282 bracketed
+  `LOCALITY:SYN` rows removed. Both had the exact-label index and one-slip
+  keys rebuilt by the current code, and the suburb index rebuilt.
+- Result: 0 of 30,000 rows differed in answer, action, confidence, match
+  level or reason; 0 results showed a bracketed label. The right address came
+  back for 98.6% to 99.9% of inputs, the same in both copies. Time for the
+  15,000 inputs in bracketed-alias suburbs, three warmed alternating pairs:
+  38.64 / 38.77 / 38.92 s with them, 38.14 / 38.20 / 38.28 s without (median
+  +1.5%). No fix made; a regression test checks that an alias like this never
+  wins and that a pasted alias label still parses.
+- Those suburbs do go to review more often (house labels 3.7% against 1.3%).
+  That comes from a different pattern: an address in one suburb that G-NAF also
+  lists under a neighbouring suburb's name, after a suburb was split (22 FIONA
+  STREET in Bells Creek and in Nirimba, listed as Bells Creek). See
+  [issue 52](https://github.com/KyleHaynes/gnafr/issues/52).
+- **Earlier measurements on `gnaf_pli.duckdb` are affected.** Its exact-label
+  index (version 1) and one-slip keys (version 3) were built by an older
+  gnafr, so the current code silently skipped both. Every self-test and timing
+  logged above on that database ran without those two fast lookups; comparisons
+  between those runs stay valid, but their absolute times and actions are not
+  what a freshly built database gives. Before rebuilding, the same 15,000
+  inputs took 167 to 171 s; with both lookups current they took 39 s.
+  `gnaf_check_lookups()` reports this; future runs should check it first.
+
+### 2026-12-13 — release candidate 2026.12.13.02, current lookups
+
+- State: PR 51 (EC-005 to EC-011, EC-015 test, app testing mode), cache
+  algorithm version 29. Reference: the copy of `gnaf_pli.duckdb` with the
+  exact-label index and one-slip keys rebuilt by this code. 100,000 labels,
+  seed 20261213, cache off.
+- Came back as themselves: 99,959 of 100,000 (99.959%). By action: accept
+  92,976 itself and 10 same place; accept_with_changes 5,317 itself and 2 same
+  place; review 1,666 itself, 3 same place, 24 different address; no match 2.
+  Accepted as a different address: 0. Matching took 18.4 s.
+- Not comparable with the 99.717% / 40 s runs above, which ran without the two
+  fast lookups (see the EC-015 entry).
 
 ## Existing tools and deeper reports
 

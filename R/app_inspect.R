@@ -222,8 +222,8 @@
       opts <- match_options()
       n <- suppressWarnings(as.integer(input$inspect_n))
       opts$max_results <- if (length(n) == 1L && !is.na(n) && n >= 1L) min(n, 25L) else 5L
-      x <- do.call(gnaf_match, c(list(con = con, addresses = if (nzchar(address)) address,
-                                     address_detail_pid = if (nzchar(pid)) pid), opts))
+      x <- .app_with_lookups(opts, do.call(gnaf_match, c(list(con = con, addresses = if (nzchar(address)) address,
+                                     address_detail_pid = if (nzchar(pid)) pid), opts)))
       pts <- tryCatch(gnaf_join_sources(x, con), error = function(e) data.table())
       # A linked return can swap a candidate for its parent: show both.
       if ("matched_address_detail_pid" %in% names(x) && nrow(pts)) {

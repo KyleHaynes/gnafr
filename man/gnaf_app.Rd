@@ -7,6 +7,7 @@
 gnaf_app(
   con = NULL,
   db_path = NULL,
+  mode = c("ask", "work", "test"),
   launch.browser = interactive(),
   run = TRUE
 )
@@ -17,6 +18,15 @@ uses it and leaves it open when the session ends.}
 
 \item{db_path}{Optional DuckDB path to pre-fill in the app and open on
 launch when `con` is `NULL`.}
+
+\item{mode}{What the session is for. `"ask"` (default) asks when the app
+opens. `"work"` uses the usual settings. `"test"` is for testing the
+geocoder: the match cache is neither read nor written, so every address
+is worked out by the current code and no test address is left behind,
+and Options can also switch off the exact-label index and the one-slip
+keys. The checks before an accept stay on. Testing choices are not saved
+as defaults, and the Database page can remove the matches a session
+added to the cache.}
 
 \item{launch.browser}{Passed to [shiny::runApp()] when `run = TRUE`.}
 

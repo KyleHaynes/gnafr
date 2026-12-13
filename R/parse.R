@@ -311,10 +311,11 @@ address_parse <- function(addresses, normalize = TRUE) {
 
 # Handle punctuation from pasted address fields before full stops are lost.
 .repair_address_layout <- function(x) {
+  x <- .repair_compound_address_forms(x)
   x <- .repair_written_address_forms(x)
   x <- stringi::stri_replace_all_fixed(x, ";", ",")
   dotted <- paste0("(?<![A-Z.])([A-Z](?:\\.[A-Z]){1,2})\\.?",
-                   "(?=[ ,]*(?:[0-9]{4})?(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)")
+                   "(?=[ ,]*(?:[0-9]{4})?(?:[ ,]+(?:AUSTRALIA|AUS|AU))?[ ,]*$)")
   state <- stringi::stri_replace_all_fixed(
     stringi::stri_match_first_regex(x, dotted)[, 2L], ".", "")
   rows <- which(state %in% .STATE_CODES)
@@ -325,7 +326,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # Separate a state code joined to a trailing postcode. Require a whole
   # state code so that a locality ending in the same letters is preserved.
   codes <- .state_alternation(.STATE_CODES)
-  end <- "(?=(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)"
+  end <- "(?=(?:[ ,]+(?:AUSTRALIA|AUS|AU))?[ ,]*$)"
   x <- stringi::stri_replace_first_regex(x, paste0(
     "(?<![A-Z0-9])(", codes, ")([0-9]{4})", end), "$1 $2")
   x <- stringi::stri_replace_first_regex(x, paste0(
@@ -335,7 +336,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # after it). This leaves ordinary text such as SOUTH AUSTRALIA intact.
   states <- .state_alternation(c(.STATE_CODES, names(.STATE_FULL_NAMES), names(.STATE_LETTERS)))
   stringi::stri_replace_first_regex(x, paste0(
-    "((?<![A-Z0-9])[0-9]{4}(?:[ ,]+", states, ")?)[ ,]+(?:AUSTRALIA|AUS)[ ,]*$"), "$1")
+    "((?<![A-Z0-9])[0-9]{4}(?:[ ,]+", states, ")?)[ ,]+(?:AUSTRALIA|AUS|AU)[ ,]*$"), "$1")
 }
 
 # Extract geographic fields at section edges, retaining internal commas.

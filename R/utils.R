@@ -157,6 +157,7 @@
       st_regex = paste0("\\b(", paste(regex_escape(st_keys), collapse = "|"), ")\\b"),
       ft_map = ft_map,
       ft_alt = ft_alt,
+      st_alt = paste(regex_escape(st_keys), collapse = "|"),
       ft_re = paste0("^(", ft_alt, ")\\s+([A-Z]{0,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+"),
       # A lot written as a whole old address and used as a building name
       # ("LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE"): a lot, one to three words

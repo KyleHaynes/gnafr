@@ -1,3 +1,25 @@
+# gnafr 2026.12.13.02
+
+## Geocoder app
+
+- The app now asks when it opens whether you are doing real work or testing
+  the geocoder. Testing never uses or fills the match cache, so every address
+  is worked out from scratch and test addresses are not left behind for real
+  work. The Database page can also remove only the matches remembered since
+  the app was opened. ([#47](https://github.com/KyleHaynes/gnafr/issues/47))
+
+## Reading addresses
+
+- A unit in brackets (`25 Smith St (Unit 3)`), a spaced unit letter
+  (`Unit 3 A`), a building between the unit and the street (`Suite 3,
+  Building A, 25 Smith St`) and compact levels (`L2 U3 25 Smith St`) are read
+  correctly. ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+- Addresses copied from web pages (`<br>`), with `Australia` or `AU` added,
+  or with a plan number after the lot (`Lot 7 RP12345 Smith Rd`) are read
+  correctly. ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+- A corner, two addresses (`25 & 27 Smith St`) or the rear of a property now
+  go to review instead of being accepted as one address. ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+
 # gnafr 2026.12.13.01
 
 ## Reading addresses

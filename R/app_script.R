@@ -24,7 +24,7 @@
 .app_script_search <- function(name, address, pid, opts, extras = TRUE) {
   args <- c(if (nzchar(address)) .app_r_value(address) else "NULL", "con",
             if (nzchar(pid)) paste("address_detail_pid =", .app_r_value(pid)), .app_match_args(opts))
-  paste(c(.app_r_call("gnaf_match", args, name),
+  paste(c(.app_r_lookups(opts), .app_r_call("gnaf_match", args, name),
           if (extras) c(sprintf("gnaf_match_diagnostics(%s)   # checks and warnings", name),
                         sprintf("gnaf_join_sources(%s, con)   # every source's point", name)),
           if (!extras) name), collapse = "\n")
@@ -50,7 +50,7 @@
   first <- if (have_address) paste0(data, "$address") else sprintf("rep(NA_character_, nrow(%s))", data)
   args <- c(first, "con", if (have_pid) sprintf("address_detail_pid = %s$address_detail_pid", data), .app_match_args(opts))
   ladder <- !identical(opts$scoring, "legacy")
-  paste(c(read,
+  paste(c(read, .app_r_lookups(opts),
           .app_r_call("gnaf_match", args, name),
           sprintf("%s <- gnaf_text_scores(%s)   # the text-likeness columns the app shows", name, name),
           if (extras && ladder) c(

@@ -41,6 +41,14 @@
 #'   uses it and leaves it open when the session ends.
 #' @param db_path Optional DuckDB path to pre-fill in the app and open on
 #'   launch when `con` is `NULL`.
+#' @param mode What the session is for. `"ask"` (default) asks when the app
+#'   opens. `"work"` uses the usual settings. `"test"` is for testing the
+#'   geocoder: the match cache is neither read nor written, so every address
+#'   is worked out by the current code and no test address is left behind,
+#'   and Options can also switch off the exact-label index and the one-slip
+#'   keys. The checks before an accept stay on. Testing choices are not saved
+#'   as defaults, and the Database page can remove the matches a session
+#'   added to the cache.
 #' @param launch.browser Passed to [shiny::runApp()] when `run = TRUE`.
 #' @param run If `TRUE` (default), launches the app immediately. If `FALSE`,
 #'   returns the [shiny::shiny.appobj()] for embedding or testing.
@@ -51,9 +59,10 @@
 #' gnaf_app(db_path = "C:/data/gnaf_qld.duckdb")
 #' }
 #' @export
-gnaf_app <- function(con = NULL, db_path = NULL,
+gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test"),
                      launch.browser = interactive(), run = TRUE) {
   .gnaf_require_app_packages()
+  mode <- match.arg(mode)
 
   if (!is.null(con) && !inherits(con, "DBIConnection")) {
     stop("'con' must be a DBI connection returned by gnaf_connect()")
@@ -71,7 +80,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     theme = .app_theme(),
     navbar_options = bslib::navbar_options(theme = "dark"),
     fillable = FALSE,
-    header = shiny::tagList(.app_assets(), if (.app_has("offcanvas")) .app_options_ui()),
+    header = shiny::tagList(.app_assets(), if (.app_has("offcanvas")) .app_options_ui(mode)),
     bslib::nav_panel("Home", value = "home", icon = shiny::icon("house"), .app_home_ui(db_path)),
     bslib::nav_panel("Single search", value = "search", icon = shiny::icon("magnifying-glass"), .app_inspect_ui()),
     bslib::nav_panel("Batch", value = "batch", icon = shiny::icon("table-list"), .app_batch_ui()),
@@ -79,7 +88,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
     bslib::nav_panel("Settings", value = "settings", icon = shiny::icon("sliders"), .app_settings_ui()),
     bslib::nav_panel("R script", value = "script", icon = shiny::icon("code"), .app_script_ui()),
     if (!.app_has("offcanvas")) bslib::nav_panel("Options", value = "options", icon = shiny::icon("gear"),
-      shiny::div(class = "g-page", bslib::card(bslib::card_body(.app_options_ui())))),
+      shiny::div(class = "g-page", bslib::card(bslib::card_body(.app_options_ui(mode))))),
     bslib::nav_panel("Help", value = "help", icon = shiny::icon("circle-question"),
       shiny::div(class = "g-page",
         shiny::div(class = "g-page-head", shiny::div(shiny::h2("What everything means"),
@@ -87,6 +96,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
         bslib::card(bslib::card_body(.app_glossary_ui())))),
     bslib::nav_spacer(),
     bslib::nav_item(shiny::div(class = "g-head-tools",
+      shiny::uiOutput("mode_pill", inline = TRUE),
       shiny::uiOutput("script_pill", inline = TRUE),
       shiny::uiOutput("conn_pill", inline = TRUE),
       shiny::tags$div(class = "form-check form-switch", `data-gnafr-tip` = "Show or hide these explanations when you hover over things. Your choice is remembered.",
@@ -100,6 +110,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
 
   server <- function(input, output, session) {
     prefs <- .app_options_server(input, output, session)
+    app_mode <- .app_mode_server(input, output, session, mode)
     script <- .app_script_server(input, output, session, prefs)
     record <- script$record
     record_connect <- function(path, read_only) record("Open the lookup", "Home",
@@ -161,7 +172,7 @@ gnaf_app <- function(con = NULL, db_path = NULL,
       opts <- .app_match_options(input)
       # A read-only database cannot store matches in its cache.
       if (isTRUE(connection_info()$read_only)) opts$cache <- FALSE
-      opts
+      .app_mode_options(opts, app_mode(), input$test_exact_index %||% TRUE, input$test_det_keys %||% TRUE)
     })
     safe_options <- shiny::reactive(tryCatch(match_options(), error = function(e) e))
     db_path_now <- shiny::reactive(connection_info()$path)

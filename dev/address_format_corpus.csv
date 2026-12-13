@@ -20,7 +20,7 @@ case_id,input,focus
 19,"25a Smith St, Keperra QLD 4054",baseline_or_follow_up
 20,"25 A Smith St, Keperra QLD 4054",baseline_or_follow_up
 21,"Unit 3A, 25B Smith St, Keperra QLD 4054",baseline_or_follow_up
-22,"Unit 3 A, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
+22,"Unit 3 A, 25 Smith St, Keperra QLD 4054",repaired_compound_form
 23,"Unit A3, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 24,"A3/25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 25,"LG02/25 Smith St, Keperra QLD 4054",baseline_or_follow_up
@@ -32,7 +32,7 @@ case_id,input,focus
 31,"Unit 3, 2nd Floor, 25 Smith St, Keperra QLD 4054",repaired_explicit_form
 32,"Ground Floor, Unit 3, 25 Smith St, Keperra QLD 4054",repaired_explicit_form
 33,"Lower Ground, Unit 3, 25 Smith St, Keperra QLD 4054",repaired_explicit_form
-34,"L2 U3 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
+34,"L2 U3 25 Smith St, Keperra QLD 4054",repaired_compound_form
 35,"Unit 3, Level 2, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 36,"C/O Jane Smith, Unit 3, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 37,"Care of Jane Smith
@@ -40,25 +40,25 @@ Unit 3
 25 Smith St
 Keperra QLD 4054",baseline_or_follow_up
 38,"ATTN: Jane Smith, Unit 3, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
-39,"25 Smith Street (Unit 3), Keperra QLD 4054",baseline_or_follow_up
-40,"Unit 3 (25 Smith Street), Keperra QLD 4054",baseline_or_follow_up
+39,"25 Smith Street (Unit 3), Keperra QLD 4054",repaired_compound_form
+40,"Unit 3 (25 Smith Street), Keperra QLD 4054",repaired_compound_form
 41,"Lot No. 7 Smith Rd, Keperra QLD 4054",repaired_explicit_form
 42,"Lot: 7 Smith Rd, Keperra QLD 4054",repaired_explicit_form
 43,"Lot 7 on RP12345, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
-44,"Lot 7 RP12345 Smith Rd, Keperra QLD 4054",baseline_or_follow_up
-45,"25 Smith St, Keperra QLD 4054 (Australia)",baseline_or_follow_up
-46,"25 Smith St, Keperra Qld. 4054 AU",baseline_or_follow_up
-47,"25 Smith St, Keperra, Queensland, Australia, 4054",baseline_or_follow_up
+44,"Lot 7 RP12345 Smith Rd, Keperra QLD 4054",repaired_compound_form
+45,"25 Smith St, Keperra QLD 4054 (Australia)",repaired_compound_form
+46,"25 Smith St, Keperra Qld. 4054 AU",repaired_compound_form
+47,"25 Smith St, Keperra, Queensland, Australia, 4054",repaired_compound_form
 48,"25 O’Connell St, Keperra QLD 4054",baseline_or_follow_up
 49,"25 O'Connell St, Keperra QLD 4054",baseline_or_follow_up
 50,"25 Smith St
 Keperra QLD 4054",baseline_or_follow_up
-51,25 Smith St<br>Keperra QLD 4054,baseline_or_follow_up
+51,25 Smith St<br>Keperra QLD 4054,repaired_compound_form
 52,"Unit 3 of 25 Smith St, Keperra QLD 4054",repaired_explicit_form
-53,"Suite 3, Building A, 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
-54,"Rear 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
-55,"25 Smith St (rear), Keperra QLD 4054",baseline_or_follow_up
-56,"25 Smith St & Jones Rd, Keperra QLD 4054",baseline_or_follow_up
-57,"Cnr Smith St and Jones Rd, Keperra QLD 4054",baseline_or_follow_up
+53,"Suite 3, Building A, 25 Smith St, Keperra QLD 4054",repaired_compound_form
+54,"Rear 25 Smith St, Keperra QLD 4054",held_for_review
+55,"25 Smith St (rear), Keperra QLD 4054",held_for_review
+56,"25 Smith St & Jones Rd, Keperra QLD 4054",held_for_review
+57,"Cnr Smith St and Jones Rd, Keperra QLD 4054",held_for_review
 58,"PO Box 25, Keperra QLD 4054",baseline_or_follow_up
 59,"RMB 25 Smith Rd, Keperra QLD 4054",baseline_or_follow_up

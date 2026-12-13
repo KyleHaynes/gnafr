@@ -39,6 +39,8 @@ confirmed fixes, unresolved issues, and quality/performance measurements over ti
 - Unit numbers that start with a letter, such as `B407` or `LG02`, keep their letters, and a unit or lot-on-plan must agree in full before a match is accepted. [#43](https://github.com/KyleHaynes/gnafr/issues/43)
 - Units written after the street, `Unit 3 at 25`, and floors such as `2nd Floor` are read correctly. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
 - A real street is no longer swapped for a similar one without a check (Mary Street stays Mary Street). [#46](https://github.com/KyleHaynes/gnafr/issues/46)
+- The geocoder app asks whether you are doing real work or testing; testing never uses or fills the match cache. [#47](https://github.com/KyleHaynes/gnafr/issues/47)
+- Units in brackets, `L2 U3`, `Unit 3 A`, copied web text and `Lot 7 RP12345` are read correctly, and corners or two addresses go to review. [#49](https://github.com/KyleHaynes/gnafr/issues/49)
 
 ---
 
