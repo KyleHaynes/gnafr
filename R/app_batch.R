@@ -1,6 +1,13 @@
-# Batch matching. A batch writes one pair of Parquet files per chunk; only a
-# finished job's directory is read by the tables, the summary, the map and the
-# downloads, so browsing the last batch is safe while the next one runs.
+# Batch matching. A batch on the app's own R process matches every input in one
+# call. A background batch matches .APP_BATCH_CHUNK inputs at a time, so it can
+# show progress, be cancelled between pieces, and keep memory in bounds. Each
+# call writes one pair of Parquet files; only a finished job's directory is read
+# by the tables, summary, map and downloads, so browsing the last batch is safe
+# while the next one runs.
+
+# Inputs per background piece. Each call has a fixed cost of a few seconds, so
+# pieces are large.
+.APP_BATCH_CHUNK <- 100000L
 
 .app_batch_input <- function(mode, addresses, pids, path = NULL) {
   csv <- NULL
@@ -31,14 +38,14 @@
   rows
 }
 
-.app_match_chunk <- function(con, writer, rows, options, start, end, directory) {
-  block <- rows[start:end]
-  args <- c(list(addresses = block$address, con = con), options)
-  if (any(!is.na(block$pid))) args$address_detail_pid <- block$pid
+.app_match_batch <- function(con, writer, rows, options, directory, start = 1L) {
+  end <- start + nrow(rows) - 1L
+  args <- c(list(addresses = rows$address, con = con), options)
+  if (any(!is.na(rows$pid))) args$address_detail_pid <- rows$pid
   result <- .gnaf_prepare_app_results(do.call(gnaf_match, args))
-  parsed <- address_parse(block$address, normalize = options$normalize %||% TRUE)
+  parsed <- address_parse(rows$address, normalize = options$normalize %||% TRUE)
   write_part <- function(x, name) {
-    x[, input_id := input_id + start - 1L]
+    if (start > 1L) x[, input_id := input_id + start - 1L]
     file <- file.path(directory, sprintf("%s-%09d.parquet", name, end))
     # A private connection, so a borrowed read-only lookup works too.
     duckdb::duckdb_register(writer, "part", as.data.frame(x), overwrite = TRUE)
@@ -50,15 +57,17 @@
   sum(result$matched %in% TRUE & result$match_rank %in% 1L)
 }
 
-.app_batch_worker <- function(path, rows, options, directory, chunk_size, read_only = FALSE) {
+.app_batch_worker <- function(path, rows, options, directory, read_only = FALSE,
+                              chunk = .APP_BATCH_CHUNK) {
   con <- gnaf_connect(path, read_only = read_only)
   on.exit(gnaf_disconnect(con))
   writer <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(writer, shutdown = FALSE), add = TRUE)
   matched <- 0L
-  for (start in seq.int(1L, nrow(rows), by = chunk_size)) {
-    end <- min(start + chunk_size - 1L, nrow(rows))
-    matched <- matched + .app_match_chunk(con, writer, rows, options, start, end, directory)
+  for (start in seq.int(1L, nrow(rows), by = chunk)) {
+    end <- min(start + chunk - 1L, nrow(rows))
+    matched <- matched + .app_match_batch(con, writer, rows[start:end], options, directory, start)
+    # The app reads these marks for its progress bar.
     file.create(file.path(directory, sprintf("done-%09d", end)))
   }
   matched
@@ -71,19 +80,19 @@
            error = function(e) FALSE)
 }
 
-.app_start_worker <- function(path, rows, options, directory, chunk_size, read_only = FALSE) {
+.app_start_worker <- function(path, rows, options, directory, read_only = FALSE) {
   # callr starts a clean R session. Resolve the same installed package (or
   # source checkout when launched through load_all) used by this Shiny app.
   pkg <- getNamespaceInfo(asNamespace("gnafr"), "path")
-  callr::r_bg(function(pkg, path, rows, options, directory, chunk_size, read_only) {
+  callr::r_bg(function(pkg, path, rows, options, directory, read_only) {
     if (file.exists(file.path(pkg, "Meta", "package.rds"))) {
       loadNamespace("gnafr", lib.loc = dirname(pkg))
     } else {
       pkgload::load_all(pkg, quiet = TRUE)
     }
     worker <- utils::getFromNamespace(".app_batch_worker", "gnafr")
-    worker(path, rows, options, directory, chunk_size, read_only)
-  }, args = list(pkg, path, rows, options, directory, chunk_size, read_only),
+    worker(path, rows, options, directory, read_only)
+  }, args = list(pkg, path, rows, options, directory, read_only),
   supervise = TRUE, stdout = if (isTRUE(options$verbose)) "" else NULL,
   stderr = if (isTRUE(options$verbose)) "" else NULL)
 }
@@ -173,8 +182,7 @@
           shiny::div(class = "g-row", style = "margin-top:6px;",
             .app_locked(ctl(shiny::actionButton, "run_match", "Match addresses", icon = shiny::icon("play"),
                             class = "btn-primary g-btn-go")),
-            ctl(shiny::actionButton, "cancel_match", "Cancel", icon = shiny::icon("stop"),
-                class = "btn-outline-danger")),
+            shiny::uiOutput("batch_cancel", inline = TRUE)),
           shiny::uiOutput("batch_progress"),
           shiny::div(class = "g-hint", shiny::textOutput("batch_status")),
           shiny::uiOutput("batch_notes"),
@@ -280,20 +288,28 @@
   completed <- shiny::reactiveVal(NULL)
   notes <- shiny::reactiveVal(NULL)
   output$batch_notes <- shiny::renderUI(.app_batch_notes_ui(notes()))
-  progress <- shiny::reactiveVal("")
-  counter <- shiny::reactiveVal(list())
+  status <- shiny::reactiveVal("")
   cancelled <- new.env(parent = emptyenv())
   reader <- gnaf_connect(":memory:")
   root <- tempfile("gnafr-batches-")
   dir.create(root)
-  output$batch_status <- shiny::renderText(progress())
+  output$batch_status <- shiny::renderText(status())
+  # Only a background batch can be stopped: a batch on this process holds it
+  # until it finishes.
+  output$batch_cancel <- shiny::renderUI({
+    job <- active()
+    if (is.null(job$worker)) return(NULL)
+    .app_input(shiny::actionButton, "cancel_match", "Cancel", icon = shiny::icon("stop"),
+               class = "btn-outline-danger")
+  })
+  counter <- shiny::reactiveVal(list())
   shiny::observe(session$sendCustomMessage("gnafr-busy", !is.null(active())))
 
   clear <- function() {
     previous <- completed()
     completed(NULL)
     if (!is.null(previous)) unlink(previous$directory, recursive = TRUE)
-    progress("")
+    status("")
   }
 
   reopen <- function(job) {
@@ -316,7 +332,7 @@
     counter(list())
     if (!is.null(error)) {
       unlink(job$directory, recursive = TRUE)
-      progress(paste("Match failed.", conditionMessage(error)))
+      status(paste("Match failed.", conditionMessage(error)))
       return()
     }
     summary <- tryCatch(.app_batch_summary(reader, job$directory), error = function(e) NULL)
@@ -334,7 +350,7 @@
     if (!is.null(previous)) unlink(previous$directory, recursive = TRUE)
     for (view in c("matches", "parsed", "compare"))
       shiny::updateNumericInput(session, paste0(view, "_page"), value = 1)
-    progress(sprintf("Finished matching %s %s.", format(job$total, big.mark = ","),
+    status(sprintf("Finished matching %s %s.", format(job$total, big.mark = ","),
                      if (job$total == 1L) "input" else "inputs"))
   }
 
@@ -360,16 +376,16 @@
         job$path <- path
         job$read_only <- isTRUE(info$read_only)
         release_connection()
-        job$worker <- .app_start_worker(path, rows, options, directory, prefs()$chunk, job$read_only)
+        job$worker <- .app_start_worker(path, rows, options, directory, job$read_only)
       } else {
         # External pointers and in-memory databases belong to this process.
-        # Yield between small chunks and leave the caller's connection open.
+        # Match the whole batch and leave the caller's connection open.
         job$rows <- rows
         job$options <- options
-        job$done <- 0L
-        job$matched <- 0L
       }
-      progress(sprintf("Matching 0 of %s inputs.", format(job$total, big.mark = ",")))
+      status(if (is.null(job$worker))
+        sprintf("Matching %s inputs. The app is busy until they are done.", format(job$total, big.mark = ","))
+        else sprintf("Matching 0 of %s inputs.", format(job$total, big.mark = ",")))
       active(job)
     }, error = function(e) finish(job, error = e))
   })
@@ -383,7 +399,7 @@
     active(NULL)
     counter(list())
     unlink(job$directory, recursive = TRUE)
-    progress("Cancelled. The last finished batch is still shown.")
+    status("Cancelled. The last finished batch is still shown.")
   })
 
   shiny::observe({
@@ -397,25 +413,22 @@
           return()
         }
         marks <- list.files(job$directory, "^done-")
-        done <- if (length(marks)) as.integer(sub("done-", "", utils::tail(marks, 1L))) else 0L
-        shiny::invalidateLater(250, session)
-      } else {
-        done <- min(job$done + 64L, job$total)
-        n <- .app_match_chunk(current_con(), reader, job$rows, job$options, job$done + 1L,
-                              done, job$directory)
-        job$matched <- job$matched + n
-        if (done == job$total) {
-          finish(job, matched = job$matched)
-          return()
-        }
-        job$done <- done
-        # Schedule the next slice after the browser can receive this progress.
+        done <- if (length(marks)) max(as.integer(sub("done-", "", marks))) else 0L
+        counter(list(done = done, total = job$total, started = job$started))
+        status(sprintf("Matched %s of %s inputs.", format(done, big.mark = ","),
+                       format(job$total, big.mark = ",")))
+        shiny::invalidateLater(500, session)
+      } else if (!isTRUE(job$shown)) {
+        # Let the browser show that the batch has started before this process
+        # is busy with it.
+        job$shown <- TRUE
         later::later(function() {
           if (!session$isClosed() && !exists(job$id, envir = cancelled, inherits = FALSE)) active(job)
-        }, delay = 0.01)
+        }, delay = 0)
+      } else {
+        n <- .app_match_batch(current_con(), reader, job$rows, job$options, job$directory)
+        finish(job, matched = n)
       }
-      counter(list(done = done, total = job$total, started = job$started))
-      progress(sprintf("Matched %s of %s inputs.", format(done, big.mark = ","), format(job$total, big.mark = ",")))
     }, error = function(e) finish(job, error = e))
   })
 
@@ -424,13 +437,13 @@
     if (length(k)) {
       share <- if (k$total) 100 * k$done / k$total else 0
       secs <- as.numeric(difftime(Sys.time(), k$started, units = "secs"))
-      rate <- if (secs > 0) k$done / secs else NA
+      rate <- if (secs > 0 && k$done) k$done / secs else NA
       left <- if (isTRUE(rate > 0)) (k$total - k$done) / rate else NA
       return(shiny::div(
         shiny::div(class = "g-progress run", shiny::tags$span(style = sprintf("width:%.1f%%;", max(share, 2)))),
-        shiny::div(class = "g-hint", sprintf("%s of %s \u00b7 %s a second%s", format(k$done, big.mark = ","),
-          format(k$total, big.mark = ","), if (is.na(rate)) "-" else format(round(rate), big.mark = ","),
-          if (is.na(left) || !k$done) "" else sprintf(" \u00b7 about %s left", .app_duration(left))))))
+        shiny::div(class = "g-hint", sprintf("%s of %s \u00b7 %s so far%s", format(k$done, big.mark = ","),
+          format(k$total, big.mark = ","), .app_duration(secs),
+          if (is.na(left)) "" else sprintf(" \u00b7 about %s left", .app_duration(left))))))
     }
     run <- completed()
     if (is.null(run)) return(NULL)

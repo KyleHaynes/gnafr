@@ -43,10 +43,7 @@
     more = c("The sample is the same each time for the same batch. Up to about 20,000 is fine on most computers.")),
   background = list(default = TRUE, kind = "checkbox",
     tip = "Match large batches in a separate R process, so the app stays usable.",
-    more = c("Only possible when the app opened the database itself (not one passed in with con =). Turn it off if a firewall or antivirus blocks starting R in the background.")),
-  chunk = list(default = 1000L, kind = "numeric",
-    tip = "Inputs matched at a time in a batch. Progress updates after each chunk.",
-    more = c("Bigger chunks are a little faster overall but report progress less often. 1,000 suits most work.")),
+    more = c("Only possible when the app opened the database itself (not one passed in with con =). Turn it off if a firewall or antivirus blocks starting R in the background. In the background a batch is matched 100,000 addresses at a time, with progress and a Cancel button. Without it, the batch is matched in one go and the app waits until it finishes.")),
   record = list(default = TRUE, kind = "checkbox",
     tip = "Add each search, batch, download and database change to the R script."),
   comments = list(default = TRUE, kind = "checkbox",
@@ -77,7 +74,6 @@
   out$inspect_n <- as.integer(num(out$inspect_n, 1, 25, 5))
   out$point_size <- num(out$point_size, 2, 12, 5)
   out$map_points <- as.integer(num(out$map_points, 100, 100000, 5000))
-  out$chunk <- as.integer(num(out$chunk, 50, 100000, 1000))
   if (!length(out$batch_cols)) out$batch_cols <- .APP_OPTIONS$batch_cols$default
   out
 }
@@ -153,8 +149,7 @@
         .app_opt(shiny::numericInput, "point_size", "Point size", d$point_size, min = 2, max = 12, step = 1),
         .app_opt(shiny::numericInput, "map_points", "Most points on the Batch map", d$map_points, min = 100, step = 1000))),
     section("Running batches",
-      .app_opt(shiny::checkboxInput, "background", "Run large batches in the background", d$background),
-      .app_opt(shiny::numericInput, "chunk", "Inputs per chunk", d$chunk, min = 50, step = 250)),
+      .app_opt(shiny::checkboxInput, "background", "Run large batches in the background", d$background)),
     section("R script",
       .app_opt(shiny::checkboxInput, "record", "Record what I do", d$record),
       .app_opt(shiny::checkboxInput, "comments", "Explain each step in a comment", d$comments),

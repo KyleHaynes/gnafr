@@ -63,6 +63,7 @@ test_that("the app uses match settings for inspection, paging and CSV export", {
     expect_match(output$winner_reason, "Rank 1 scored 100")
     expect_match(as.character(output$inspect_map), "council")
     session$setInputs(address_detail_pid = paste(rep("G1", 15), collapse = "\n"), run_match = 1L)
+    session$flushReact()  # the batch starts once the browser has seen "busy"
     expect_equal(output$batch_status, "Finished matching 15 inputs.")
     expect_equal(batch$matches()$data$input_id, 1:12)
     session$setInputs(matches_page = 2, parsed_page = 2, compare_page = 2)
@@ -101,14 +102,63 @@ test_that("a background file job retains global row IDs and releases the lookup"
   writeLines(c("address_detail_pid", "001", "002", "003"), csv)
   rows <- .app_batch_input("csv", NULL, NULL, csv)
   expect_identical(rows$pid, c("001", "002", "003"))
-  worker <- .app_start_worker(path, rows, list(normalize = TRUE, verbose = FALSE), parts, 2L, read_only = TRUE)
+  worker <- .app_start_worker(path, rows, list(normalize = TRUE, verbose = FALSE), parts, read_only = TRUE)
   on.exit(if (worker$is_alive()) worker$kill(), add = TRUE)
   worker$wait(60000)
   expect_equal(worker$get_result(), 0L)
+  expect_length(list.files(parts, "^matches-.*\\.parquet$"), 1L)
+  expect_length(list.files(parts, "^parsed-.*\\.parquet$"), 1L)
+  expect_identical(list.files(parts, "^done-"), "done-000000003")
   con <- gnaf_connect(path)
   on.exit(gnaf_disconnect(con), add = TRUE, after = FALSE)
   expect_equal(.app_page(con, parts, "matches", 2L, 2L)$data$input_id, 3L)
   expect_equal(.app_page(con, parts, "parsed", 1L, 2L)$pages, 2L)
+
+  # In pieces, each piece leaves a mark for the progress bar and IDs run on.
+  # (Opened as con is: one process cannot open a file two ways.)
+  pieces <- tempfile()
+  dir.create(pieces)
+  on.exit(unlink(pieces, recursive = TRUE), add = TRUE)
+  expect_equal(.app_batch_worker(path, rows, list(normalize = TRUE, verbose = FALSE), pieces,
+                                 chunk = 2L), 0L)
+  expect_length(list.files(pieces, "^matches-.*\\.parquet$"), 2L)
+  expect_identical(list.files(pieces, "^done-"), c("done-000000002", "done-000000003"))
+  expect_equal(.app_page(con, pieces, "matches", 2L, 2L)$data$input_id, 3L)
+})
+
+test_that("a borrowed connection matches more than 64 inputs in one call", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con))
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
+    address_detail_pid = "G1", address_label = "10 TEST ROAD, BRISBANE QLD 4000",
+    number_first = 10L, street_name = "TEST", street_type = "ROAD",
+    locality_name = "BRISBANE", state = "QLD", postcode = 4000L, source = "gnaf"))
+  calls <- integer()
+  match <- gnaf_match
+  testthat::local_mocked_bindings(gnaf_match = function(addresses, ...) {
+    calls <<- c(calls, length(addresses))
+    match(addresses, ...)
+  })
+  shiny::testServer(gnaf_app(con = con, run = FALSE), {
+    session$setInputs(w_postcode = 12, w_suburb = 12, w_street_name = 16,
+      w_street_type = 10, w_number = 30, w_flat = 20, scoring = "ladder")
+    session$setInputs(address_detail_pid = paste(rep("G1", 130L), collapse = "\n"),
+      matches_size = 200L, run_match = 1L)
+    expect_match(output$batch_status, "busy until they are done")
+    session$flushReact()
+    expect_identical(output$batch_status, "Finished matching 130 inputs.")
+    expect_identical(batch$matches()$data$input_id, seq_len(130L))
+    expect_true(all(batch$matches()$data$matched))
+    directory <- batch$completed()$directory
+    expect_length(list.files(directory, "^matches-.*\\.parquet$"), 1L)
+    expect_length(list.files(directory, "^parsed-.*\\.parquet$"), 1L)
+    expect_length(list.files(directory, "^done-"), 0L)
+    # A batch on this process cannot be stopped part way, so no Cancel.
+    expect_null(output$batch_cancel)
+  })
+  expect_identical(calls, 130L)
+  expect_true(DBI::dbIsValid(con))
 })
 
 test_that("the confidence breakdown adds up to the confidence it explains", {
@@ -192,6 +242,7 @@ test_that("the R script repeats what was done in the app", {
     session$setInputs(inspect_address = "10 TEST ROAD BRISBANE", inspect = 1L)
     session$setInputs(batch_mode = "paste", addresses = "10 TEST ROAD BRISBANE\n12 TEST RD, BRISBANE QLD 4000\nzzz nowhere",
                       run_match = 1L)
+    session$flushReact()
     expect_equal(output$batch_status, "Finished matching 3 inputs.")
     app_rows <<- data.table::fread(output$download_results)
     session$setInputs(matches_action = "accept")
