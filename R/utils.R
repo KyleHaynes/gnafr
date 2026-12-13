@@ -157,7 +157,13 @@
       st_regex = paste0("\\b(", paste(regex_escape(st_keys), collapse = "|"), ")\\b"),
       ft_map = ft_map,
       ft_alt = ft_alt,
-      ft_re = paste0("^(", ft_alt, ")\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+"),
+      ft_re = paste0("^(", ft_alt, ")\\s+([A-Z]{0,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+"),
+      # A lot written as a whole old address and used as a building name
+      # ("LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE"): a lot, one to three words
+      # ending in a street type, then the street number (after a unit word).
+      former_re = paste0("^(.*?\\bLOT\\s+\\d+[A-Z]?\\s+(?:[A-Z']+\\s+){1,3}?(?:",
+        paste(regex_escape(st_keys), collapse = "|"),
+        "))\\s+((?:(?:", ft_alt, ")\\s+)?[A-Z]?\\d.*)$"),
       level_map = level_map,
       level_alt = level_alt
     )

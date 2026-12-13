@@ -408,45 +408,98 @@ test_that("comma hint uses the last comma so a leading unit comma isn't mistaken
   expect_equal(r$in_locality,     "BRISBANE")
 })
 
-# ---- Attached single-letter flat prefix (F8, A6, D2 etc.) ------------------
-# User-supplied addresses often use an informal shorthand: a single capital
-# letter immediately followed by the flat number, with no space — e.g. "F8"
-# (Flat 8), "A6" (Apartment 6). The street number follows as a separate token.
+# ---- Unit numbers with a letter in front (B407, A12, F8, U5) ---------------
+# G-NAF writes thousands of unit numbers that start with a letter, so the
+# letter stays in the unit number. U is the exception: it is short for UNIT.
 
-test_that("F-prefix flat parses flat_type=FLAT, flat_number, and correct street number", {
+test_that("a letter in front of a unit number stays in the unit number", {
   r <- address_parse("F8 536 BEACONSFIELD TERRACE, BRIGHTON QLD 4017")
-  expect_equal(r$in_flat_type,    "FLAT")
-  expect_equal(r$in_flat_number,  "8")
+  expect_equal(r$in_flat_type,    "UNIT")
+  expect_equal(r$in_flat_number,  "F8")
   expect_equal(r$in_number_first, 536L)
   expect_equal(r$in_street_name,  "BEACONSFIELD")
   expect_equal(r$in_street_type,  "TERRACE")
   expect_equal(r$in_locality,     "BRIGHTON")
+
+  r <- address_parse("A12 35 LINDSAY ROAD, BUDERIM QLD 4556")
+  expect_equal(r$in_flat_number,  "A12")
+  expect_equal(r$in_number_first, 35L)
+  expect_equal(r$in_street_name,  "LINDSAY")
+
+  r <- address_parse("B407/469 SANDGATE ROAD, ALBION QLD 4010")
+  expect_equal(r$in_flat_number,  "B407")
+  expect_equal(r$in_number_first, 469L)
+  expect_true(is.na(r$in_building_name))
 })
 
-test_that("A-prefix flat parses flat_type=APARTMENT and correct street number", {
-  r <- address_parse("A6 536 BEACONSFIELD TERRACE, BRIGHTON QLD 4017")
-  expect_equal(r$in_flat_type,    "APARTMENT")
-  expect_equal(r$in_flat_number,  "6")
-  expect_equal(r$in_number_first, 536L)
-  expect_equal(r$in_street_name,  "BEACONSFIELD")
-})
-
-test_that("unknown-letter prefix defaults to UNIT flat_type", {
-  r <- address_parse("D2 536 BEACONSFIELD TERRACE, BRIGHTON QLD 4017")
+test_that("a U in front of a unit number is short for UNIT", {
+  r <- address_parse("U5 12 MAIN STREET, ALBION QLD 4010")
   expect_equal(r$in_flat_type,    "UNIT")
-  expect_equal(r$in_flat_number,  "2")
-  expect_equal(r$in_number_first, 536L)
-  expect_equal(r$in_street_name,  "BEACONSFIELD")
+  expect_equal(r$in_flat_number,  "5")
+  expect_equal(r$in_number_first, 12L)
+  r <- address_parse("U6019/6 PARKLAND BOULEVARD, BRISBANE CITY QLD 4000")
+  expect_equal(r$in_flat_number,  "6019")
+  expect_equal(r$in_number_first, 6L)
 })
 
-test_that("letter+digit flat designator after street number is extracted from street name", {
-  # "36 A1 TAVISTOCK ST" — "A1" is Apartment 1, not part of street name
+test_that("a unit word keeps a unit number that starts with a letter (#43)", {
+  r <- address_parse(c(
+    "AVEO UNIT B407 469 SANDGATE ROAD, ALBION QLD 4010",
+    "UNIT C16 50-60 THE ESPLANADE, SURFERS PARADISE QLD 4217",
+    "UNIT P1 198 FERNY AVENUE, SURFERS PARADISE QLD 4217",
+    "UNIT H45B 356 BLUNDER ROAD, DURACK QLD 4077"))
+  expect_equal(r$in_flat_type, rep("UNIT", 4L))
+  expect_equal(r$in_flat_number, c("B407", "C16", "P1", "H45B"))
+  expect_equal(r$in_number_first, c(469L, 50L, 198L, 356L))
+  expect_equal(r$in_number_last, c(NA, 60L, NA, NA))
+  expect_equal(r$in_street_name, c("SANDGATE", "THE ESPLANADE", "FERNY", "BLUNDER"))
+  expect_equal(r$in_building_name, c("AVEO", NA, NA, NA))
+})
+
+test_that("a street number is never taken from inside a word", {
+  r <- address_parse("LEASE J SP215795 186 KLINGNER ROAD, KIPPA-RING QLD 4021")
+  expect_equal(r$in_building_name, "LEASE J SP215795")
+  expect_equal(r$in_number_first, 186L)
+  expect_equal(r$in_street_name, "KLINGNER")
+})
+
+test_that("a unit with a letter after the street number is split from the street name", {
   r <- address_parse("36 A1 TAVISTOCK ST, TORQUAY QLD 4655")
-  expect_equal(r$in_flat_type,    "APARTMENT")
-  expect_equal(r$in_flat_number,  "1")
+  expect_equal(r$in_flat_type,    "UNIT")
+  expect_equal(r$in_flat_number,  "A1")
   expect_equal(r$in_number_first, 36L)
   expect_equal(r$in_street_name,  "TAVISTOCK")
   expect_equal(r$in_street_type,  "STREET")
+})
+
+test_that("a real word before a comma is not read as a misspelt street type (#43)", {
+  r <- address_parse(c("15 VIA ROMA, SURFERS PARADISE QLD 4217",
+                       "3 EAST STREET EXTENDED, BOWEN QLD 4805",
+                       "12 SMITH STRET, ALBION QLD 4010"))
+  expect_equal(r$in_street_name, c("VIA ROMA", "EAST STREET EXTENDED", "SMITH"))
+  expect_equal(r$in_street_type, c(NA, NA, "STREET"))
+  expect_equal(r$in_locality, c("SURFERS PARADISE", "BOWEN", "ALBION"))
+})
+
+test_that("a lot written as a whole old address stays in the building name (#43)", {
+  r <- address_parse(c(
+    "LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE, COOMBABAH QLD 4216",
+    "LOT 14 PARK AVENUE UNIT 1 26 CRYSTAL REEF DRIVE, COOMBABAH QLD 4216",
+    "LOT 5 12 SMITH STREET, ALBION QLD 4010",
+    "LOT 50 FISHERMANS POCKET NO 1 ROAD, CHATSWORTH QLD 4570"))
+  expect_equal(r$in_building_name[1:3], c("LOT 16 PARK AVENUE", "LOT 14 PARK AVENUE", NA))
+  expect_equal(r$in_lot_number, c(NA, NA, "5", "50"))
+  expect_equal(r$in_flat_number, c(NA, "1", NA, NA))
+  expect_equal(r$in_number_first[1:3], c(22L, 26L, 12L))
+  expect_equal(r$in_street_name[1:3], c("CRYSTAL REEF", "CRYSTAL REEF", "SMITH"))
+})
+
+test_that("a unit word keeps a unit number with two letters in front", {
+  r <- address_parse(c("AVEO UNIT EG2 469 SANDGATE ROAD, WOOLOOWIN QLD 4010",
+                       "UNIT HS2 231 LOGGING CREEK ROAD, GREGORY RIVER QLD 4660"))
+  expect_equal(r$in_flat_number, c("EG2", "HS2"))
+  expect_equal(r$in_number_first, c(469L, 231L))
+  expect_equal(r$in_building_name, c("AVEO", NA))
 })
 
 # ---- Abbreviation normalization (normalize = TRUE) -------------------------

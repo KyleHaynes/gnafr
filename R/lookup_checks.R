@@ -13,7 +13,8 @@
 #'     now; every exact-index key names one current address; no address's own
 #'     label leads to another address; every one-slip key that names a single
 #'     address still names that address alone when counted again from the data
-#'     as it is now (a stale count could answer with the wrong address).}
+#'     as it is now (a stale count could answer with the wrong address); every
+#'     street with no type is split into name and type the way input is read now.}
 #'   \item{Look-alike addresses}{Addresses recorded twice in different places,
 #'     or whose label is also another address's alternative name. Matches to
 #'     them are sent to review, because the input cannot say which is meant.}
@@ -123,6 +124,25 @@ gnaf_check_lookups <- function(con, n = 2000L, seed = 1L, verbose = TRUE) {
           "Counted again from the addresses as they are now. A key that now fits more than one address, or another one, would answer wrongly.",
           bad)
     }
+  }
+
+  # ---- The street-type index ----------------------------------------------
+  say("Checking the street-type index.")
+  if (!DBI::dbExistsTable(con, "gnaf_street_type_index")) {
+    add("sti_current", "Street-type index is current", "skipped", 0, 0,
+        "There is no street-type index, so streets with no type are compared as written.")
+  } else {
+    stored <- setDT(DBI::dbGetQuery(con,
+      "SELECT street_name, effective_name, effective_type FROM gnaf_street_type_index"))
+    now <- .backfill_street_type_rows(stored$street_name)
+    stale <- stored[!(.check_same(effective_name, now$effective_name) &
+                      .check_same(effective_type, now$effective_type))]
+    stale[now, on = "street_name", `:=`(now_name = i.effective_name, now_type = i.effective_type)]
+    add("sti_current", "Street-type index is current", if (nrow(stale)) "fail" else "pass",
+        nrow(stored), nrow(stale),
+        paste0("Streets with no type in G-NAF, split into name and type the way input is read now.",
+               if (nrow(stale)) " Run gnaf_rebuild_street_type_index(con)." else ""),
+        stale[seq_len(min(.N, 1000L))])
   }
 
   # ---- Look-alike addresses ---------------------------------------------

@@ -164,7 +164,17 @@ test_that("a one-letter fix to a real street is not accepted unseen", {
   on.exit(gnaf_disconnect(con), add = TRUE)
   out <- safety_match("8 BURTON STREET, HARRISTOWN QLD 4350", con)
   skip_if_not(identical(out$address_detail_pid, "BA8"), "no one-letter candidate came back")
-  expect_false(out$action %in% "accept")
+  expect_identical(out$action, "review")
+  expect_match(out$action_reason, "BURTON, is a real street in HARRISTOWN")
+})
+
+test_that("a real street is held back even after another note (#46)", {
+  con <- safety_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  # The misspelt type adds its own note first; the real street must still count.
+  out <- safety_match("8 BURTON STRET, HARRISTOWN QLD 4350", con)
+  skip_if_not(identical(out$address_detail_pid, "BA8"), "no one-letter candidate came back")
+  expect_identical(out$action, "review")
   expect_match(out$action_reason, "BURTON, is a real street in HARRISTOWN")
 })
 
@@ -274,7 +284,8 @@ test_that("the lookup check passes on a sound database", {
   expect_true(chk$ok)
   expect_setequal(chk$summary$id, c("exact_current", "exact_one_address", "exact_known_address",
                                     "exact_own_label", "exact_labels_unchanged", "det_current",
-                                    "det_unique_now", "twins", "round_trip", "made_up"))
+                                    "det_unique_now", "sti_current", "twins", "round_trip",
+                                    "made_up"))
   expect_identical(chk$summary[id == "twins", problems], 10)
   expect_gt(chk$summary[id == "made_up", tested], 0)
   expect_message(print(chk), "Nothing found that would be accepted wrongly")
@@ -296,4 +307,14 @@ test_that("the lookup check finds tables that no longer fit the data", {
   expect_identical(unname(res["det_unique_now"]), "fail")
   expect_identical(unname(res["exact_labels_unchanged"]), "fail")
   expect_true("P1" %in% chk$problems$det_unique_now$principal_pid)
+})
+
+test_that("the lookup check finds a street-type index built by an older parser", {
+  con <- safety_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  DBI::dbExecute(con, "INSERT INTO gnaf_street_type_index VALUES ('VIA ROMA', 'VIA', 'ROAD')")
+  chk <- gnaf_check_lookups(con, n = 0L, verbose = FALSE)
+  expect_identical(chk$summary[id == "sti_current", result], "fail")
+  expect_identical(chk$problems$sti_current$now_name, "VIA ROMA")
+  expect_true(is.na(chk$problems$sti_current$now_type))
 })

@@ -1,3 +1,43 @@
+# gnafr 2026.12.13.01
+
+## Reading addresses
+
+- Unit numbers that start with a letter, such as `B407`, `A12` or `LG02`, keep
+  their letters. Before, the letters were dropped or put in the building name,
+  so the wrong unit could be matched. A `U` in front still means unit, so `U5`
+  is unit 5. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+- Addresses with the unit after the street, or written as `Unit 3 at 25`, keep
+  the unit and house number separate. Floors such as `2nd Floor`, `Second
+  Floor` and `Ground Floor`, and lot labels such as `Lot No. 7`, are also read
+  correctly. ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- A street name that ends in a real word close to a street type, such as
+  `VIA ROMA` or `EAST STREET EXTENDED`, is no longer read as a misspelt type
+  when a comma follows it. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+- A lot written as a whole old address in a building name, such as
+  `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`, stays in the building name, and
+  a number inside a word such as `SP215795` is no longer the house number. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+
+## Safer accepts
+
+- A street you wrote that is real in that suburb is no longer swapped for a
+  similar one without a check: `12 Mary Street, Brisbane City` now goes to
+  review instead of being accepted as 12 May Street. ([#46](https://github.com/KyleHaynes/gnafr/issues/46))
+- A unit or lot-on-plan you wrote must agree with the answer in full, letters
+  and plan included, before it is accepted. Shared digits can no longer hide a
+  different unit or parcel. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+
+## Getting started
+
+- A [quick start script](quick_start.R), linked from the top of the README,
+  shows where to download G-NAF and the Queensland PLI, builds a new database,
+  geocodes a few addresses and opens the app. ([#45](https://github.com/KyleHaynes/gnafr/issues/45))
+
+## Upgrading
+
+- Run `gnaf_rebuild_street_type_index(con)` once on each database built
+  before this version. `gnaf_check_lookups()` now checks for this, and older
+  matches in the cache are not reused. ([#43](https://github.com/KyleHaynes/gnafr/issues/43))
+
 # gnafr 2026.12.13
 
 ## Geocoder app

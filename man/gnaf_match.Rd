@@ -198,6 +198,9 @@ A \code{data.table} ordered by \code{input_id} then \code{match_rank}.
       loosely matched; the street type must have been written, not
       read from another word; a written lot may not have become the
       house number, nor a written building name another building; and
+      a labelled unit identifier must agree including its letters. An explicit
+      lot-on-plan reference must agree with the stored legal parcel reference;
+      absent or unrecognised parcel metadata requires a check. Finally,
       a one-letter fix may not
       turn a real street or suburb name into another. A match whose
       address G-NAF also records more than 100 m away goes to

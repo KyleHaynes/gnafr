@@ -1,6 +1,9 @@
-# Attached single-letter flat designators ("F8", "A6", "U110"); any other
-# letter defaults to UNIT at the use sites.
-.ATT_FLAT_MAP <- c(U = "UNIT", F = "FLAT", A = "APARTMENT")
+# A letter joined to a unit number ("B407", "A12", "U110"). G-NAF writes
+# thousands of unit numbers that start with a letter, so the letter is kept as
+# part of the number. U is the exception: it is short for UNIT, and almost no
+# G-NAF unit number starts with it. An A6 meant as APARTMENT 6 then no longer
+# agrees with a unit 6, so the match goes to review instead of being accepted.
+.attached_unit <- function(x) sub("^U(?=[0-9])", "", x, perl = TRUE)
 .COMPACT_FLAT_WORDS <- c("U", "UNIT", "APT", "APARTMENT", "FLAT")
 
 # Ways to write a state/territory beyond its GNAF abbreviation, seen in free-
@@ -308,6 +311,7 @@ address_parse <- function(addresses, normalize = TRUE) {
 
 # Handle punctuation from pasted address fields before full stops are lost.
 .repair_address_layout <- function(x) {
+  x <- .repair_written_address_forms(x)
   x <- stringi::stri_replace_all_fixed(x, ";", ",")
   dotted <- paste0("(?<![A-Z.])([A-Z](?:\\.[A-Z]){1,2})\\.?",
                    "(?=[ ,]*(?:[0-9]{4})?(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)")
@@ -542,7 +546,8 @@ address_parse <- function(addresses, normalize = TRUE) {
     type_less_name <- !nzchar(prefix_u) |
       fast.string::fgrepl("\\b\\d+[A-Z]?(?:-\\d+[A-Z]?)?$", prefix_u) |
       fast.string::fgrepl("\\bTHE$", prefix_u)
-    can_fuzzy <- !is.na(token) & nchar(token) >= 3L & !type_less_name
+    can_fuzzy <- !is.na(token) & nchar(token) >= 3L & !type_less_name &
+      !token %in% .NOT_STREET_TYPES
     if (any(can_fuzzy)) {
       tokens <- unique(token[can_fuzzy])
       keys <- names(resources$st_map)
@@ -564,6 +569,15 @@ address_parse <- function(addresses, normalize = TRUE) {
   }
   list(start = start, end = end, canonical = canonical)
 }
+
+# Real words that end G-NAF street names with no street type, and that the
+# typo correction would otherwise read as a misspelt one: VIA ROMA is not VIA
+# ROAD, EAST STREET EXTENDED has no EXTENSION. Each ends at least 5 Queensland
+# addresses on a street with no type. Used only where a comma ends the street:
+# without one, the corrected type is often what separates street from suburb.
+.NOT_STREET_TYPES <- c("EXTENDED", "PROMONTORY", "ROMA", "CRESTWAY", "LANDINGS",
+  "ESTUARY", "GARDENWAY", "PARKVIEW", "LINKS", "RAIL", "RAMPART", "TRALEE",
+  "BEACONS", "AREA", "MILLSTREAM", "YARDARM", "ISLANDS", "PALMA", "RAND", "NORTHERN")
 
 .resolve_fuzzy_street_types_vec <- function(text, rows, st_map) {
   out <- list(
@@ -861,6 +875,17 @@ address_parse <- function(addresses, normalize = TRUE) {
     ))
   }
 
+  # A lot written as a whole old address is a building name, not the lot. It
+  # is set aside here and put in front of any building name found later.
+  former_bld <- rep(NA_character_, n)
+  former_m <- stringi::stri_match_first_regex(bst[cand], .get_parser_resources()$former_re)
+  has_former <- !is.na(former_m[, 1L])
+  if (any(has_former)) {
+    idx <- cand[has_former]
+    former_bld[idx] <- former_m[has_former, 2L]
+    bst[idx] <- former_m[has_former, 3L]
+  }
+
   lot_re <- "\\bLOT\\s+([A-Z0-9]+(?:-[A-Z0-9]+)?)\\b"
   lot_m <- stringi::stri_match_first_regex(bst[cand], lot_re)
   has_lot <- !is.na(lot_m[, 1L])
@@ -900,32 +925,28 @@ address_parse <- function(addresses, normalize = TRUE) {
   }
 
   # 4a: slash notation (unit/flat numbers may carry trailing alpha e.g. 3A/190B)
+  # A letter joined to the unit number ("B407/469", "U6019/6") belongs to the
+  # unit, not to a building name - see .attached_unit().
   m <- stringi::stri_match_first_regex(
-    bst[cand], "^(.*?)(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s*(.*)$")
+    bst[cand], "^(.*?)((?:(?<![A-Z])[A-Z]{1,2})?\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s*(.*)$")
   hit <- !is.na(m[, 1L])
   idx <- cand[hit]
   if (length(idx) > 0L) {
     bld <- trimws(m[hit, 2L])
-    # A lone letter before the slash (e.g. "U6019/6") is the attached
-    # flat-prefix marker, not a building name — see .ATT_FLAT_MAP.
-    is_att <- grepl("^[A-Z]$", bld)
-    mapped <- unname(.ATT_FLAT_MAP[bld])
     # A full flat-type word before the slash (e.g. "UNIT 20/110", "FLAT
     # 3/12") is the flat-type marker too, not a building name — without this
     # it was stored as building_name *and* in_flat_type defaulted to the
     # literal "UNIT", duplicating the word (or mislabelling "FLAT ...") in
     # the standardised address. Mirrors .parse_implied_pairs's marker check.
     ft_split   <- stringi::stri_match_first_regex(bld, paste0("^(.*?)\\b(", ft_alt, ")$"))
-    is_ft      <- !is_att & !is.na(ft_split[, 1L])
+    is_ft      <- !is.na(ft_split[, 1L])
     ft_prefix  <- trimws(ft_split[, 2L])
     ft_keyword <- unname(ft_map[ft_split[, 3L]])
-    in_flat_type[idx]     <- fifelse(is_att, fifelse(is.na(mapped), "UNIT", mapped),
-                                     fifelse(is_ft, ft_keyword, "UNIT"))
-    in_building_name[idx] <- fifelse(is_att, NA_character_,
-                                     fifelse(is_ft,
-                                             fifelse(nzchar(ft_prefix), ft_prefix, NA_character_),
-                                             fifelse(nzchar(bld), bld, NA_character_)))
-    in_flat_number[idx]   <- m[hit, 3L]
+    in_flat_type[idx]     <- fifelse(is_ft, ft_keyword, "UNIT")
+    in_building_name[idx] <- fifelse(is_ft,
+                                     fifelse(nzchar(ft_prefix), ft_prefix, NA_character_),
+                                     fifelse(nzchar(bld), bld, NA_character_))
+    in_flat_number[idx]   <- fifelse(is_ft, m[hit, 3L], .attached_unit(m[hit, 3L]))
     num <- .split_number_vec(m[hit, 4L])
     in_number_first[idx]  <- num$first
     in_number_last[idx]   <- num$last
@@ -974,24 +995,22 @@ address_parse <- function(addresses, normalize = TRUE) {
   }
   cand <- cand[!hit]
 
-  # 4b2: attached single-letter flat prefix — "F8 536 STREETNAME".
-  # A single capital letter immediately followed by digits (no space) then NUM
-  # STREETNAME. Handles informal shorthands like F8 (Flat 8), A6 (Apartment 6),
-  # D2, etc. Not reachable by 4b (requires space after marker) or 4c (requires
-  # digit at position 0).
+  # 4b2: a unit number with a letter in front - "B407 469 STREETNAME",
+  # "U8 536 STREETNAME". The letter stays in the unit number except a U, which
+  # is short for UNIT (see .attached_unit()). Not reachable by 4b (requires a
+  # space after the marker) or 4c (requires a digit at position 0).
   m <- stringi::stri_match_first_regex(
-    bst[cand], "^([A-Z])(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$")
+    bst[cand], "^([A-Z]{1,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$")
   hit <- !is.na(m[, 1L])
   idx <- cand[hit]
   if (length(idx) > 0L) {
-    mapped <- unname(.ATT_FLAT_MAP[m[hit, 2L]])
-    in_flat_type[idx]   <- fifelse(is.na(mapped), "UNIT", mapped)
-    in_flat_number[idx] <- m[hit, 3L]
-    num <- .split_number_vec(m[hit, 4L])
+    in_flat_type[idx]   <- "UNIT"
+    in_flat_number[idx] <- .attached_unit(m[hit, 2L])
+    num <- .split_number_vec(m[hit, 3L])
     in_number_first[idx]  <- num$first
     in_number_last[idx]   <- num$last
     in_number_suffix[idx] <- num$suffix
-    in_street_name[idx]   <- m[hit, 5L]
+    in_street_name[idx]   <- m[hit, 4L]
     fast[idx] <- TRUE
   }
   cand <- cand[!hit]
@@ -1009,7 +1028,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # to the (slower) fallback parser instead of mis-reading the marker as part
   # of the street name.
   if (any(hit)) {
-    embed_re <- paste0("\\b(?:", ft_alt, ")\\s+\\d+|\\bU\\d+\\b")
+    embed_re <- paste0("\\b(?:", ft_alt, ")\\s+[A-Z]{0,2}\\d+|\\bU\\d+\\b")
     hit[hit] <- !fast.string::fgrepl(embed_re, m[hit, 3L])
   }
   idx <- cand[hit]
@@ -1041,14 +1060,13 @@ address_parse <- function(addresses, normalize = TRUE) {
       # Post-process: if street_name starts with a letter+digit flat designator
       # (e.g. "A1 TAVISTOCK" from "36 A1 TAVISTOCK ST"), extract it as flat.
       fnm <- stringi::stri_match_first_regex(
-        rest_s[!is_impl], "^([A-Z])(\\d+[A-Z]?)\\s+(\\S.*)$")
+        rest_s[!is_impl], "^([A-Z]\\d+[A-Z]?)\\s+(\\S.*)$")
       is_fn <- !is.na(fnm[, 1L])
       if (any(is_fn)) {
         idx_f  <- idx_n[is_fn]
-        mapped <- unname(.ATT_FLAT_MAP[fnm[is_fn, 2L]])
-        in_flat_type[idx_f]   <- fifelse(is.na(mapped), "UNIT", mapped)
-        in_flat_number[idx_f] <- fnm[is_fn, 3L]
-        in_street_name[idx_f] <- fnm[is_fn, 4L]
+        in_flat_type[idx_f]   <- "UNIT"
+        in_flat_number[idx_f] <- .attached_unit(fnm[is_fn, 2L])
+        in_street_name[idx_f] <- fnm[is_fn, 3L]
       }
     }
     fast[idx] <- TRUE
@@ -1079,7 +1097,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   )
   building_hit <- !is.na(building_m[, 1L])
   if (any(building_hit)) {
-    embedded_marker <- paste0("\\b(?:", ft_alt, ")\\s+\\d+|\\bU\\d+\\b")
+    embedded_marker <- paste0("\\b(?:", ft_alt, ")\\s+[A-Z]{0,2}\\d+|\\bU\\d+\\b")
     building_hit[building_hit] <- !fast.string::fgrepl(
       embedded_marker, bst[cand[building_hit]]
     )
@@ -1101,7 +1119,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   remaining <- which(valid & !fast & (has_st | has_boundary | forced_type_less))
   embedded_re <- paste0(
     "^(.+?)\\s+(", ft_alt,
-    ")\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$"
+    ")\\s+([A-Z]{0,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(.+)$"
   )
   embedded_m <- stringi::stri_match_first_regex(bst[remaining], embedded_re)
   embedded_hit <- !is.na(embedded_m[, 1L])
@@ -1172,6 +1190,12 @@ address_parse <- function(addresses, normalize = TRUE) {
     in_flat_number[boundary_fallback] <- vapply(bp, `[[`, character(1L), "flat_number")
     in_building_name[boundary_fallback] <- vapply(bp, `[[`, character(1L), "building_name")
     fallback <- fallback[!has_boundary[fallback]]
+  }
+  # The full fallback below parses the whole text again, old address included.
+  former <- setdiff(which(!is.na(former_bld)), fallback)
+  if (length(former) > 0L) {
+    in_building_name[former] <- fifelse(is.na(in_building_name[former]), former_bld[former],
+      paste(former_bld[former], in_building_name[former]))
   }
   if (length(fallback) > 0L) {
     fb <- lapply(fallback, function(i) {
@@ -1409,7 +1433,8 @@ address_parse <- function(addresses, normalize = TRUE) {
   # (?<!-) excludes starting the flat-number capture right after an embedded
   # hyphen (e.g. picking "19" out of "1-19"), forcing the match to the true
   # start of the range so the optional hyphen-extension absorbs it whole.
-  pattern <- "^(.*)\\b(?<!-)(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\D.*)$"
+  # The unit may start with a letter ("AVEO UNIT B407 469 SANDGATE ROAD").
+  pattern <- "^(.*)(?<![A-Z0-9_-])([A-Z]?\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\D.*)$"
   parts <- stringi::stri_match_first_regex(text, pattern)
   rows <- which(!is.na(parts[, 1L]))
   if (length(rows) == 0L) return(data.table(row = integer()))
@@ -1425,14 +1450,27 @@ address_parse <- function(addresses, normalize = TRUE) {
   number <- .split_number_vec(parts[, 4L])
   data.table(row = rows,
     building_name = fifelse(nzchar(prefix), prefix, NA_character_),
-    flat_type = type, flat_number = parts[, 3L],
+    flat_type = type, flat_number = .attached_unit(parts[, 3L]),
     number_first = number$first, number_last = number$last,
     number_suffix = number$suffix, street_name = trimws(parts[, 5L]))
 }
 
+# A lot written as a whole old address ("LOT 16 PARK AVENUE 22 CRYSTAL REEF")
+# is a building name: set it aside, parse the rest, and put it back in front.
 .parse_before <- function(s, ft_re, ft_map, ft_alt,
                           level_map = .get_level_type_map(),
                           level_alt = paste(names(level_map), collapse = "|")) {
+  former <- regmatches(s, regexec(.get_parser_resources()$former_re, trimws(s), perl = TRUE))[[1L]]
+  if (length(former) != 3L) return(.parse_before_parts(s, ft_re, ft_map, ft_alt, level_map, level_alt))
+  out <- .parse_before_parts(former[[3L]], ft_re, ft_map, ft_alt, level_map, level_alt)
+  out$building_name <- if (is.na(out$building_name)) former[[2L]] else
+    paste(former[[2L]], out$building_name)
+  out
+}
+
+.parse_before_parts <- function(s, ft_re, ft_map, ft_alt,
+                                level_map = .get_level_type_map(),
+                                level_alt = paste(names(level_map), collapse = "|")) {
   out <- list(
     street_name   = NA_character_,
     number_first  = NA_integer_,
@@ -1458,36 +1496,30 @@ address_parse <- function(addresses, normalize = TRUE) {
 
   # Case A: slash notation anywhere — "building 110/120 street" or "110/120 street"
   # Unit and street numbers may have trailing alpha (e.g. 3A/190B).
-  m_slash <- regexpr("(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)", s, perl = TRUE)
+  # A letter joined to the unit ("B407/469", "U6019/6") is part of the unit.
+  m_slash <- regexpr("(?:(?<![A-Z])[A-Z]{1,2})?(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)/(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)", s, perl = TRUE)
   if (m_slash > 0L) {
     slash_end <- m_slash + attr(m_slash, "match.length") - 1L
     slash_str <- substr(s, m_slash, slash_end)
 
     pre_slash <- if (m_slash > 1L) trimws(substr(s, 1L, m_slash - 1L)) else ""
-    # A lone letter before the slash (e.g. "U6019/6") is the attached
-    # flat-prefix marker, not a building name — see .ATT_FLAT_MAP.
-    if (grepl("^[A-Z]$", pre_slash)) {
-      mapped <- unname(.ATT_FLAT_MAP[pre_slash])
-      out$flat_type <- if (!is.na(mapped)) mapped else "UNIT"
+    # A full flat-type word before the slash (e.g. "UNIT 20/110", "FLAT
+    # 3/12") is the flat-type marker too, not a building name — mirrors
+    # .parse_implied_pairs's marker check, and keeps this scalar fallback
+    # consistent with the vectorized fast path.
+    marker <- regmatches(pre_slash, regexec(
+      paste0("^(.*?)\\b(", ft_alt, ")$"), pre_slash, perl = TRUE))[[1L]]
+    if (length(marker) == 3L) {
+      out$flat_type <- unname(ft_map[[marker[[3L]]]])
+      building <- trimws(marker[[2L]])
+      if (nzchar(building)) out$building_name <- building
     } else {
-      # A full flat-type word before the slash (e.g. "UNIT 20/110", "FLAT
-      # 3/12") is the flat-type marker too, not a building name — mirrors
-      # .parse_implied_pairs's marker check, and keeps this scalar fallback
-      # consistent with the vectorized fast path.
-      marker <- regmatches(pre_slash, regexec(
-        paste0("^(.*?)\\b(", ft_alt, ")$"), pre_slash, perl = TRUE))[[1L]]
-      if (length(marker) == 3L) {
-        out$flat_type <- unname(ft_map[[marker[[3L]]]])
-        building <- trimws(marker[[2L]])
-        if (nzchar(building)) out$building_name <- building
-      } else {
-        out$flat_type <- "UNIT"
-        if (nzchar(pre_slash)) out$building_name <- pre_slash
-      }
+      out$flat_type <- "UNIT"
+      if (nzchar(pre_slash)) out$building_name <- pre_slash
     }
 
     parts <- strsplit(slash_str, "/", fixed = TRUE)[[1L]]
-    out$flat_number <- parts[1L]
+    out$flat_number <- if (length(marker) == 3L) parts[1L] else .attached_unit(parts[1L])
     out <- .apply_parsed_number(out, parts[2L])
 
     out$street_name <- trimws(substr(s, slash_end + 1L, nchar(s)))
@@ -1495,23 +1527,18 @@ address_parse <- function(addresses, normalize = TRUE) {
     return(out)
   }
 
-  # Case A2: attached single-letter flat prefix — "F8 536 STREETNAME" (F=Flat,
-  # A=Apartment, U=Unit, other letters default to Unit). The letter is
-  # immediately followed by the flat number with NO space, then the normal
-  # NUM STREETNAME pattern. Handles informal shorthands common in user data
-  # (e.g. "F8", "D2", "A6") that the flat-type keyword regex can't reach
-  # because it requires a space between marker and number, and the implied-pair
-  # regex's \\b word-boundary can't match between a letter and digit in "F8".
+  # Case A2: a unit number with a letter in front - "B407 536 STREETNAME",
+  # "U8 536 STREETNAME" - which the flat-type keyword regex can't reach
+  # because it needs a space between marker and number. The letter stays in
+  # the unit number except a U, short for UNIT (see .attached_unit()).
   att_m <- regmatches(s, regexec(
-    "^([A-Z])(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\S.*)$", s,
+    "^([A-Z]{1,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\S.*)$", s,
     perl = TRUE))[[1L]]
-  if (length(att_m) == 5L) {
-    letter_att <- att_m[[2L]]
-    out$flat_type   <- if (!is.na(.ATT_FLAT_MAP[letter_att]))
-                         unname(.ATT_FLAT_MAP[letter_att]) else "UNIT"
-    out$flat_number <- att_m[[3L]]
-    out <- .apply_parsed_number(out, att_m[[4L]])
-    out$street_name <- att_m[[5L]]
+  if (length(att_m) == 4L) {
+    out$flat_type   <- "UNIT"
+    out$flat_number <- .attached_unit(att_m[[2L]])
+    out <- .apply_parsed_number(out, att_m[[3L]])
+    out$street_name <- att_m[[4L]]
     return(out)
   }
 
@@ -1534,7 +1561,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # "U6019 ..." — possibly preceded by a building name and/or the street
   # number (e.g. "6 Unit 6019 Parkland Bvd" or "5 Blind Road Unit 6019 6
   # Parkland Bvd"). Whichever marker sits closest to the street name wins.
-  ft_alt_re <- paste0("\\b(", ft_alt, ")\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\b")
+  ft_alt_re <- paste0("\\b(", ft_alt, ")\\s+([A-Z]{0,2}\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\b")
   ft_alt_m  <- regexpr(ft_alt_re, s, perl = TRUE)
   u_re <- "\\bU(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\b"
   u_m  <- regexpr(u_re, s, perl = TRUE)
@@ -1584,7 +1611,8 @@ address_parse <- function(addresses, normalize = TRUE) {
   # Case D: plain "[building] NUM[-NUM] STREETNAME" — no flat info present.
   # Numbers may carry a trailing alpha suffix (e.g. 190A); .apply_parsed_number
   # strips it before as.integer().
-  m_num <- regexpr("(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+", s, perl = TRUE)
+  # Never a number from inside a word such as a unit B407 or a road M1.
+  m_num <- regexpr("(?<![A-Z0-9])(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+", s, perl = TRUE)
   if (m_num > 0L) {
     num_end <- m_num + attr(m_num, "match.length") - 1L
 
@@ -1604,14 +1632,12 @@ address_parse <- function(addresses, normalize = TRUE) {
     # word follows the designator (so "36 B4" without a name is left alone).
     if (!is.na(out$street_name) && is.na(out$flat_number)) {
       fn_m <- regmatches(out$street_name,
-        regexec("^([A-Z])(\\d+[A-Z]?)\\s+(\\S.*)$", out$street_name,
+        regexec("^([A-Z]\\d+[A-Z]?)\\s+(\\S.*)$", out$street_name,
                 perl = TRUE))[[1L]]
-      if (length(fn_m) == 4L) {
-        letter_fn <- fn_m[[2L]]
-        out$flat_type   <- if (!is.na(.ATT_FLAT_MAP[letter_fn]))
-                             unname(.ATT_FLAT_MAP[letter_fn]) else "UNIT"
-        out$flat_number <- fn_m[[3L]]
-        out$street_name <- fn_m[[4L]]
+      if (length(fn_m) == 3L) {
+        out$flat_type   <- "UNIT"
+        out$flat_number <- .attached_unit(fn_m[[2L]])
+        out$street_name <- fn_m[[3L]]
       }
     }
   } else {

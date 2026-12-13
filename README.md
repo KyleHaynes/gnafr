@@ -10,6 +10,15 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 
 [Documentation](https://kylehaynes.github.io/gnafr) · [Guides and reports](#guides-and-reports) · [Release notes](NEWS.md)
 
+**New to gnafr?** [Quick start: precision geocoding with the latest version](quick_start.R).
+One short script builds the lookup from
+[G-NAF](https://data.gov.au/data/dataset/geocoded-national-address-file-g-naf) and the
+[Queensland PLI](https://qldspatial.information.qld.gov.au/catalogue/custom/detail.page?fid={F878C43D-3087-4102-8F28-1CFEA49B34F1}),
+geocodes a few addresses and opens the geocoder app.
+
+[Edge-case register](reports/EDGE_CASE_REGISTER.md): investigated formats,
+confirmed fixes, unresolved issues, and quality/performance measurements over time.
+
 ## What's new
 
 - The geocoder app writes everything you do as an R script you can run again, and has an Options panel you can save. [#37](https://github.com/KyleHaynes/gnafr/issues/37)
@@ -27,6 +36,9 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 - Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
 - More wrong matches are caught before they are accepted: a street spelled two ways, a lot typed as LT, or another building ([how](reports/FAST_LOOKUP_SAFETY.md)). [#42](https://github.com/KyleHaynes/gnafr/issues/42)
 - This release matches 100,000 addresses 5 times faster than 0.0.4 and finds the right address more often: 99.0% against 97.5% ([comparison](reports/RELEASE_BENCHMARK_2026-12-13.md)). [#19](https://github.com/KyleHaynes/gnafr/issues/19)
+- Unit numbers that start with a letter, such as `B407` or `LG02`, keep their letters, and a unit or lot-on-plan must agree in full before a match is accepted. [#43](https://github.com/KyleHaynes/gnafr/issues/43)
+- Units written after the street, `Unit 3 at 25`, and floors such as `2nd Floor` are read correctly. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
+- A real street is no longer swapped for a similar one without a check (Mary Street stays Mary Street). [#46](https://github.com/KyleHaynes/gnafr/issues/46)
 
 ---
 

@@ -38,7 +38,8 @@ It runs three groups of checks:
     now; every exact-index key names one current address; no address's own
     label leads to another address; every one-slip key that names a single
     address still names that address alone when counted again from the data
-    as it is now (a stale count could answer with the wrong address).}
+    as it is now (a stale count could answer with the wrong address); every
+    street with no type is split into name and type the way input is read now.}
   \item{Look-alike addresses}{Addresses recorded twice in different places,
     or whose label is also another address's alternative name. Matches to
     them are sent to review, because the input cannot say which is meant.}
