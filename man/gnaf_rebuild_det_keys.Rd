@@ -16,7 +16,8 @@ Invisibly, the number of keys built.
 \code{gnaf_match()} answers an input straight away, without fuzzy scoring,
 when its parsed components name exactly one address. That includes inputs
 with a single slip: a wrong or missing postcode, a wrong or missing
-locality, or a missing street type. This builds the lookup table that makes
+locality, or a missing street type. A supplied state can settle a tie
+between addresses in different states. This builds the lookup table that makes
 it possible. It is rebuilt automatically by the loaders; call it yourself
 after modifying \code{gnaf_addresses}, or to add it to an older database.
 }

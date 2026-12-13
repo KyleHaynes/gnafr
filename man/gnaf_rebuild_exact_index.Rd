@@ -24,10 +24,11 @@ case, with or without commas) are matched without being parsed, standardised
 or scored, which is much faster for large batches.
 }
 \details{
-Each principal address contributes its label with commas and full stops
-removed, plus (when \code{variants = TRUE}) the common written forms of it:
-the flat word shortened (\code{UNIT 5 12 MAIN STREET} as \code{U 5 12 MAIN
-STREET} and \code{5/12 MAIN STREET}), the street type shortened
+Each principal address contributes its label with commas, semicolons and
+full stops removed, plus (when \code{variants = TRUE}) common written forms:
+the flat word shortened or joined to its number (\code{UNIT 5 12 MAIN
+STREET} as \code{U 5 12 MAIN STREET}, \code{U5 12 MAIN STREET} or
+\code{5/12 MAIN STREET}), the street type shortened
 (\code{MAIN ST}, \code{MAIN AVE}), and the state left out
 (\code{... KEPERRA 4054}). A key that would identify more than one address
 is left out, so ambiguous inputs are still resolved by the full matcher.

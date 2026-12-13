@@ -1,6 +1,7 @@
 # Attached single-letter flat designators ("F8", "A6", "U110"); any other
 # letter defaults to UNIT at the use sites.
 .ATT_FLAT_MAP <- c(U = "UNIT", F = "FLAT", A = "APARTMENT")
+.COMPACT_FLAT_WORDS <- c("U", "UNIT", "APT", "APARTMENT", "FLAT")
 
 # Ways to write a state/territory beyond its GNAF abbreviation, seen in free-
 # form input immediately around a postcode (e.g. "RED HILL Q 4000", "RED HILL
@@ -15,6 +16,7 @@
 # end of an address on its own - see .extract_geo_components(). NSW and NT
 # would both want "N" as their letter, so neither gets one.
 .STATE_LETTERS <- c(Q = "QLD", V = "VIC", S = "SA", W = "WA", T = "TAS", A = "ACT")
+.STATE_CODES <- unname(.STATE_FULL_NAMES)
 
 .state_alternation <- function(tokens) {
   paste0("(?:", paste(tokens[order(-nchar(tokens))], collapse = "|"), ")")
@@ -212,7 +214,7 @@ address_parse <- function(addresses, normalize = TRUE) {
   # share normalization, and different spellings can still share one parse.
   repaired <- .repair_address_encoding(addresses)
   unique_raw <- unique(repaired)
-  structural <- .normalize_repaired_addr_keep_commas(unique_raw)
+  structural <- .normalize_repaired_addr_keep_commas(unique_raw, repair_layout = TRUE)
   structural <- .repair_flat_markers(structural, resources$ft_map)
   if (length(unique_raw) < length(repaired)) {
     structural <- structural[match(repaired, unique_raw)]
@@ -259,6 +261,11 @@ address_parse <- function(addresses, normalize = TRUE) {
 # reinterpret a lone building name or a short official abbreviation. Restrict
 # the vocabulary to common dwelling markers, and reject ambiguous corrections.
 .repair_flat_markers <- function(x, ft_map) {
+  # A compact marker is only expanded before a separate street number. APT3
+  # on its own could be a building identifier, and 3A must stay intact.
+  x <- stringi::stri_replace_first_regex(x, paste0(
+    "^(", paste(.COMPACT_FLAT_WORDS, collapse = "|"), ")([0-9]+[A-Z]?)",
+    "(?=(?:[ ,]+|/)[0-9]+[A-Z]?(?:-[0-9]+[A-Z]?)? [A-Z])"), "$1 $2")
   pattern <- "^((?:.*\\s)?)([A-Z]{3,})\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(\\d+[A-Z]?(?:-\\d+[A-Z]?)?)\\s+(?=[A-Z])"
   parts <- stringi::stri_match_first_regex(x, pattern)
   rows <- which(!is.na(parts[, 1L]) & !parts[, 3L] %in% names(ft_map))
@@ -299,13 +306,41 @@ address_parse <- function(addresses, normalize = TRUE) {
   x
 }
 
+# Handle punctuation from pasted address fields before full stops are lost.
+.repair_address_layout <- function(x) {
+  x <- stringi::stri_replace_all_fixed(x, ";", ",")
+  dotted <- paste0("(?<![A-Z.])([A-Z](?:\\.[A-Z]){1,2})\\.?",
+                   "(?=[ ,]*(?:[0-9]{4})?(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)")
+  state <- stringi::stri_replace_all_fixed(
+    stringi::stri_match_first_regex(x, dotted)[, 2L], ".", "")
+  rows <- which(state %in% .STATE_CODES)
+  if (length(rows)) {
+    x[rows] <- stringi::stri_replace_first_regex(x[rows], dotted, state[rows])
+  }
+
+  # Separate a state code joined to a trailing postcode. Require a whole
+  # state code so that a locality ending in the same letters is preserved.
+  codes <- .state_alternation(.STATE_CODES)
+  end <- "(?=(?:[ ,]+(?:AUSTRALIA|AUS))?[ ,]*$)"
+  x <- stringi::stri_replace_first_regex(x, paste0(
+    "(?<![A-Z0-9])(", codes, ")([0-9]{4})", end), "$1 $2")
+  x <- stringi::stri_replace_first_regex(x, paste0(
+    "(?<![A-Z0-9])([0-9]{4})(", codes, ")", end), "$1 $2")
+
+  # A country line is recognised after a postcode (with an optional state
+  # after it). This leaves ordinary text such as SOUTH AUSTRALIA intact.
+  states <- .state_alternation(c(.STATE_CODES, names(.STATE_FULL_NAMES), names(.STATE_LETTERS)))
+  stringi::stri_replace_first_regex(x, paste0(
+    "((?<![A-Z0-9])[0-9]{4}(?:[ ,]+", states, ")?)[ ,]+(?:AUSTRALIA|AUS)[ ,]*$"), "$1")
+}
+
 # Extract geographic fields at section edges, retaining internal commas.
 # Sharing this rule keeps comma-delimited and free-form input in agreement.
 .extract_geo_components <- function(x) {
   state <- rep(NA_character_, length(x))
   postcode <- rep(NA_integer_, length(x))
   leading <- rep(FALSE, length(x))
-  abbrevs <- c("QLD", "NSW", "VIC", "SA", "WA", "TAS", "NT", "ACT")
+  abbrevs <- .STATE_CODES
   state_map <- c(stats::setNames(abbrevs, abbrevs), .STATE_FULL_NAMES, .STATE_LETTERS)
   # Single letters are only offered next to a required postcode (see
   # .STATE_LETTERS); a bare trailing state with no postcode sticks to full

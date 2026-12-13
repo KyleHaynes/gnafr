@@ -164,6 +164,40 @@ test_that("pasted whitespace and hyphens preserve address structure", {
   expect_identical(p$input_raw, x)
 })
 
+test_that("pasted country lines and compact state codes preserve geography", {
+  x <- c("25 Smith St; Keperra; Q.L.D. 4054",
+         "25 Smith St\nKeperra QLD4054\nAustralia",
+         "25 Smith St, Keperra 4054QLD, AUS",
+         "25 Smith St, Keperra 4054 Q.L.D., Australia",
+         "25 Smith St, Keperra 4054 Australia")
+  p <- address_parse(x)
+  expect_identical(p$input_raw, x)
+  expect_identical(p$in_number_first, rep(25L, length(x)))
+  expect_identical(p$in_street_name, rep("SMITH", length(x)))
+  expect_identical(p$in_locality, rep("KEPERRA", length(x)))
+  expect_identical(p$in_state, c(rep("QLD", 4), NA_character_))
+  expect_identical(p$in_postcode, rep(4054L, length(x)))
+
+  keep <- address_parse(c("25 Smith St, South Australia",
+                          "25 Smith St, Australia Hill QLD 4054",
+                          "25 Smith St, ParklandsQLD4054",
+                          "25 Smith St, Keperra 4054 USA"))
+  expect_identical(keep$in_state, c("SA", "QLD", NA_character_, NA_character_))
+  expect_identical(keep$in_locality[2L], "AUSTRALIA HILL")
+  expect_true(is.na(keep$in_postcode[4L]))
+})
+
+test_that("compact dwelling markers need a separate street number", {
+  x <- c("APT3 25 Smith St, Keperra QLD 4054",
+         "APARTMENT3A/25 Smith St, Keperra QLD 4054",
+         "FLAT3, 25 Smith St, Keperra QLD 4054",
+         "UNIT3, Smith St, Keperra QLD 4054")
+  p <- address_parse(x)
+  expect_identical(p$in_flat_type, c("APARTMENT", "APARTMENT", "FLAT", NA_character_))
+  expect_identical(p$in_flat_number, c("3", "3A", "3", NA_character_))
+  expect_identical(p$in_number_first[1:3], rep(25L, 3))
+})
+
 test_that("invalid UTF-8 bytes are repaired without losing valid address fields", {
   bad <- paste0("10 Smith St, Brisbane QLD 4000", rawToChar(as.raw(0xFF)))
   Encoding(bad) <- "UTF-8"

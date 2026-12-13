@@ -197,12 +197,14 @@
   .normalize_repaired_addr_keep_commas(.repair_address_encoding(x))
 }
 
-.normalize_repaired_addr_keep_commas <- function(x) {
+.normalize_repaired_addr_keep_commas <- function(x, repair_layout = FALSE) {
   x <- stringi::stri_trans_toupper(fast.string::ftrimws(x))
   x <- stringi::stri_replace_all_regex(
     x, "&(?:NBSP|#0*(?:32|160)|#X0*(?:20|A0));", " "
   )
+  if (repair_layout) x <- stringi::stri_replace_all_regex(x, "\\R+", ",")
   x <- stringi::stri_replace_all_regex(x, "[\\p{Z}\\s]+", " ")
+  if (repair_layout) x <- .repair_address_layout(x)
   # Placeholders some suppliers put in empty fields ("XXX, 5 SMITH ST").
   x <- stringi::stri_replace_all_regex(x, "\\bX{3,}\\b", " ")
   x <- stringi::stri_replace_all_regex(x, "^[\\s,]+|[\\s,]+$", "")

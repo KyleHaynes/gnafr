@@ -52,7 +52,9 @@
 # v23: ladder scoring re-ranks candidates, so the stored winner can differ.
 # v24: parse repairs (missing street type, spaced number suffix), alias-aware
 #      shortlists and the name-plus-type key change which address wins.
-.CACHE_ALGORITHM_VERSION <- 24L
+# v25: copied address layouts and state-specific deterministic keys can
+#      change which address wins.
+.CACHE_ALGORITHM_VERSION <- 25L
 
 #' Show the current state of the match cache
 #'

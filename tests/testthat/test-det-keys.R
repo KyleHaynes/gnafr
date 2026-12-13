@@ -146,6 +146,39 @@ test_that("a supplied state may not be changed", {
   expect_null(gnafr:::.det_key_match(con, p, gnafr:::.WEIGHTS, 0L))
 })
 
+test_that("a supplied state settles only interstate ambiguity", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  rows <- det_rows()[address_detail_pid %in% c("DUPA", "DUPB")]
+  rows[2L, `:=`(state = "NSW", postcode = 2460L,
+              address_label = "5 TWIN LANE, ASHGROVE NSW 2460")]
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(rows))
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_det_keys(con)
+
+  in_state <- c("5 TWIN LANE, ASHGROVE QLD", "5 TWIN LANE, ASHGROVE NSW")
+  out <- det_match(in_state, con)
+  expect_identical(out$address_detail_pid, c("DUPA", "DUPB"))
+  expect_identical(out$match_basis, rep("deterministic", 2L))
+  lookup <- function(x) gnafr:::.det_key_match(
+    con, address_parse(x), gnafr:::.WEIGHTS, 0L)
+  expect_null(lookup(c("5 TWIN LANE, ASHGROVE", "5 TWIN LANE, ASHGROVE VIC")))
+
+  # A second Queensland address still ties within Queensland.
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(
+    rows[1L][, `:=`(address_detail_pid = "DUPQ", postcode = 4061L)]))
+  gnaf_rebuild_det_keys(con)
+  expect_null(lookup(in_state[1L]))
+  expect_identical(lookup(in_state[2L])$address_detail_pid, "DUPB")
+
+  # A record with unknown state could also belong to New South Wales.
+  DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(
+    rows[1L][, `:=`(address_detail_pid = "DUPU", state = NA_character_)]))
+  gnaf_rebuild_det_keys(con)
+  expect_null(lookup(in_state[2L]))
+})
+
 test_that("stale or absent keys are not used", {
   con <- det_connection()
   on.exit(gnaf_disconnect(con), add = TRUE)

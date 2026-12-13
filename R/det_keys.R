@@ -10,8 +10,8 @@
 # The acceptance rules follow Australia Post's AMAS guidance, whose principle
 # is that a wrong match is worse than no match:
 #   * at most one correction, and only one of postcode / locality / street type;
-#   * the key must resolve to exactly one address (aliases fold to their
-#     principal; secondary addresses stay distinct);
+#   * the key must resolve to exactly one address, using the supplied state
+#     to settle interstate ties (aliases fold to their principal);
 #   * unit and flat types are interchangeable when the unit number is unique
 #     at the site (UNIT 8 for SHOP 8), and a supplied state may not differ;
 #   * if two allowed corrections point at different addresses, nothing is
@@ -20,9 +20,8 @@
 # Kinds, in order of preference (a postcode is corrected before a locality):
 #   1 every field;  2 without postcode;  3 without locality;  4 without street type.
 
-# 3: keys name their source row by address ID; row numbers changed when the
-# load that built them committed.
-.DET_KEYS_VERSION <- 3L
+# 4: store state-specific entries for otherwise ambiguous keys.
+.DET_KEYS_VERSION <- 4L
 .DET_KINDS <- c(full = 1L, postcode = 2L, locality = 3L, street_type = 4L)
 
 # The normalised comparison fields, as SQL over a candidate row `g` whose
@@ -85,7 +84,8 @@
 #' \code{gnaf_match()} answers an input straight away, without fuzzy scoring,
 #' when its parsed components name exactly one address. That includes inputs
 #' with a single slip: a wrong or missing postcode, a wrong or missing
-#' locality, or a missing street type. This builds the lookup table that makes
+#' locality, or a missing street type. A supplied state can settle a tie
+#' between addresses in different states. This builds the lookup table that makes
 #' it possible. It is rebuilt automatically by the loaders; call it yourself
 #' after modifying \code{gnaf_addresses}, or to add it to an older database.
 #'
@@ -111,12 +111,13 @@ gnaf_rebuild_det_keys <- function(con) {
            CASE WHEN g.alias_type IS NOT NULL AND NULLIF(TRIM(g.principal_pid), '') IS NOT NULL
                 THEN g.principal_pid ELSE g.address_detail_pid END AS principal,
            g.alias_type IS NOT NULL AS via_alias,
+           UPPER(TRIM(COALESCE(g.state, ''))) AS state,
            %s
     FROM (
       SELECT a.address_detail_pid, a.alias_type, a.principal_pid, a.address_label,
              a.number_first, a.number_last, a.lot_number, a.flat_number, a.level_number,
              %s AS street_name, %s AS street_type, a.street_suffix,
-             a.locality_name, a.postcode
+             a.locality_name, a.postcode, a.state
       FROM gnaf_addresses a %s
       WHERE COALESCE(a.alias_type, '') <> 'street_only'
         AND a.street_name IS NOT NULL
@@ -126,12 +127,15 @@ gnaf_rebuild_det_keys <- function(con) {
     eff_name, eff_type, sti_join))
 
   src_fields <- stats::setNames(paste0("s.f_", names(fields)), names(fields))
+  interstate <- DBI::dbGetQuery(con, "SELECT count(DISTINCT NULLIF(state, '')) > 1 AS interstate
+    FROM __gnafr_det_src__")$interstate
   DBI::dbExecute(con, "
     CREATE OR REPLACE TABLE gnaf_det_keys (
       kind UTINYINT, key UBIGINT, principal_pid VARCHAR, src_pid VARCHAR,
-      n_principal INTEGER, via_alias BOOLEAN)")
+      n_principal INTEGER, via_alias BOOLEAN, state_scope VARCHAR)")
   # One kind at a time keeps the aggregation's memory to one key set.
   for (kind in .DET_KINDS) {
+    key <- .det_key_string_sql(src_fields, kind)
     DBI::dbExecute(con, sprintf("
       INSERT INTO gnaf_det_keys
       SELECT %d, key,
@@ -143,13 +147,35 @@ gnaf_rebuild_det_keys <- function(con) {
              CASE WHEN count(DISTINCT principal) = 1 AND bool_and(via_alias)
                   THEN min(src_pid) END,
              count(DISTINCT principal),
-             bool_and(via_alias)
+             bool_and(via_alias), NULL
       FROM (SELECT hash(%s) AS key, principal, src_pid, via_alias
             FROM __gnafr_det_src__ s) k
       GROUP BY key
       -- Sorted keys let a small batch skip most of the table.
       ORDER BY key",
-      kind, .det_key_string_sql(src_fields, kind)))
+      kind, key))
+    if (interstate) {
+      # Store a scoped entry only if it turns a global tie into a unique
+      # answer. A row with unknown state still competes in every state.
+      DBI::dbExecute(con, sprintf("
+        INSERT INTO gnaf_det_keys
+        WITH src AS (SELECT hash(%s) AS key, state, principal, src_pid, via_alias
+                       FROM __gnafr_det_src__ s),
+        scoped AS (
+          SELECT s.key, s.state, min(s.principal) AS principal,
+                 CASE WHEN bool_and(s.via_alias) THEN min(s.src_pid) END AS src_pid,
+                 bool_and(s.via_alias) AS via_alias,
+                 count(DISTINCT s.principal) AS n_principal
+          FROM src s JOIN gnaf_det_keys d ON d.kind = %d AND d.key = s.key
+          WHERE d.state_scope IS NULL AND d.n_principal > 1
+          GROUP BY s.key, s.state
+        )
+        SELECT %d, key, principal, src_pid, n_principal, via_alias, state
+        FROM scoped
+        QUALIFY state <> '' AND n_principal = 1
+          AND count(*) FILTER (WHERE state = '') OVER (PARTITION BY key) = 0
+        ORDER BY key", key, kind, kind))
+    }
   }
   DBI::dbExecute(con, "DROP TABLE IF EXISTS __gnafr_det_src__")
   # hash() is DuckDB's own; record the engine version so keys built by another
@@ -258,7 +284,8 @@ gnaf_rebuild_det_keys <- function(con) {
     street_type = "i.in_postcode IS NOT NULL AND i.in_locality IS NOT NULL"
   )
   input_keys <- paste(vapply(names(.DET_KINDS), function(k) sprintf(
-    "SELECT i.input_id, %d AS kind, %d AS tag, %s AS key_string FROM __gnafr_det_in__ i WHERE %s",
+    "SELECT i.input_id, upper(trim(i.in_state)) AS state, %d AS kind, %d AS tag,
+     %s AS key_string FROM __gnafr_det_in__ i WHERE %s",
     .DET_KINDS[[k]], .DET_KINDS[[k]], .det_key_string_sql(in_fields, .DET_KINDS[[k]]),
     kind_ok[[k]]), character(1L)), collapse = "\nUNION ALL\n")
   # A second reading of an input with a street type: the "type" is the last
@@ -269,7 +296,8 @@ gnaf_rebuild_det_keys <- function(con) {
     "(i.in_street_name || ' ' || i.in_street_type)")
   input_keys <- paste0(input_keys, sprintf("
     UNION ALL
-    SELECT i.input_id, %d AS kind, 5 AS tag, %s AS key_string FROM __gnafr_det_in__ i
+    SELECT i.input_id, upper(trim(i.in_state)) AS state, %d AS kind, 5 AS tag,
+           %s AS key_string FROM __gnafr_det_in__ i
     WHERE i.in_street_type IS NOT NULL AND %s",
     .DET_KINDS[["street_type"]], .det_key_string_sql(in_fields_named, .DET_KINDS[["street_type"]]),
     kind_ok[["street_type"]]))
@@ -292,10 +320,15 @@ gnaf_rebuild_det_keys <- function(con) {
   joined <- setDT(DBI::dbGetQuery(con, sprintf("
     WITH ik AS (%s),
     hit AS MATERIALIZED (
-      SELECT ik.input_id, ik.kind, ik.tag, ik.key_string, d.principal_pid,
-             COALESCE(d.src_pid, d.principal_pid) AS src_pid,
-             d.via_alias, d.n_principal
+      SELECT ik.input_id, ik.kind, ik.tag, ik.key_string,
+             COALESCE(scoped.principal_pid, d.principal_pid) AS principal_pid,
+             COALESCE(scoped.src_pid, scoped.principal_pid, d.src_pid, d.principal_pid) AS src_pid,
+             COALESCE(scoped.via_alias, d.via_alias) AS via_alias,
+             COALESCE(scoped.n_principal, d.n_principal) AS n_principal
       FROM ik JOIN gnaf_det_keys d ON d.kind = ik.kind AND d.key = hash(ik.key_string)
+                                  AND d.state_scope IS NULL
+      LEFT JOIN gnaf_det_keys scoped ON d.n_principal > 1 AND scoped.kind = d.kind
+                  AND scoped.key = d.key AND scoped.state_scope = ik.state
     ),
     src AS (
       SELECT a.address_detail_pid, a.address_label, a.number_first, a.number_last,
