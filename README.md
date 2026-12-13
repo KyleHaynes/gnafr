@@ -26,6 +26,7 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 - Fast matches are checked against what you wrote before they are accepted, and `gnaf_check_lookups()` checks a database's lookups ([how](reports/FAST_LOOKUP_SAFETY.md)). [#39](https://github.com/KyleHaynes/gnafr/issues/39)
 - Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
 - More wrong matches are caught before they are accepted: a street spelled two ways, a lot typed as LT, or another building ([how](reports/FAST_LOOKUP_SAFETY.md)). [#42](https://github.com/KyleHaynes/gnafr/issues/42)
+- This release matches 100,000 addresses 5 times faster than 0.0.4 and finds the right address more often: 99.0% against 97.5% ([comparison](reports/RELEASE_BENCHMARK_2026-12-13.md)). [#19](https://github.com/KyleHaynes/gnafr/issues/19)
 
 ---
 
@@ -34,6 +35,28 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 ```r
 devtools::install_github("KyleHaynes/gnafr")
 ```
+
+That installs the latest release on `main`. Releases are dated: version
+`2026.12.13` is the one merged on 13 December 2026, and its changes are under
+that heading in [NEWS.md](NEWS.md) and on the
+[releases page](https://github.com/KyleHaynes/gnafr/releases). To install a
+particular release, name its tag; to try work not yet released, name the
+`development` branch:
+
+```r
+devtools::install_github("KyleHaynes/gnafr@v2026.12.13")
+devtools::install_github("KyleHaynes/gnafr@development")
+```
+
+To see which version you have:
+
+```r
+packageVersion("gnafr")
+```
+
+The package lives only at <https://github.com/KyleHaynes/gnafr> (it was once
+`KyleHaynes/anthropic_address`, and old links redirect there). There are no
+other copies to keep in step.
 
 ---
 

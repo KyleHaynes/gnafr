@@ -1,4 +1,4 @@
-# gnafr (unreleased)
+# gnafr 2026.12.13
 
 ## Geocoder app
 
@@ -105,6 +105,11 @@
   for a check. ([#34](https://github.com/KyleHaynes/gnafr/issues/34))
 - `dev/benchmark_pli.R` runs this check on your own copy of the PLI.
   ([#36](https://github.com/KyleHaynes/gnafr/issues/36))
+- A self-test hands gnafr 100,000 official Queensland addresses: 99.6% are
+  read into the right parts, 99.7% come back as themselves, and none is
+  accepted as a different address. Run `dev/selftest_official.R` on your own
+  database; see [the results](reports/OFFICIAL_SELF_TEST.md).
+  ([#21](https://github.com/KyleHaynes/gnafr/issues/21))
 
 ## Addresses with missing parts
 
@@ -171,6 +176,11 @@
 
 ## Speed
 
+- **This release against 0.0.4**, on the same 100,000 Queensland addresses
+  with typos: 52 seconds instead of 271 (5 times faster), and the right
+  address for 99.0% instead of 97.5%. See
+  [the comparison](reports/RELEASE_BENCHMARK_2026-12-13.md).
+  ([#19](https://github.com/KyleHaynes/gnafr/issues/19))
 - **Large batches are about twice as fast again.** 100,000 addresses now take
   about 35 seconds on a Queensland database, so 700,000 take 4 to 5 minutes.
   Addresses are now stored in postcode order, so a search reads only the part
@@ -188,6 +198,15 @@
 - The new scoring makes big batches about a third slower than the old scoring.
   `scoring = "legacy"` is the quicker option if you don't need it.
   ([#15](https://github.com/KyleHaynes/gnafr/issues/15))
+
+## Releases
+
+- Versions are now dates: this is 2026.12.13. Each version that reaches `main`
+  is tagged (`v2026.12.13`) and published on the
+  [releases page](https://github.com/KyleHaynes/gnafr/releases) with its notes
+  from this file. The README shows how to install a particular release and how
+  to check which one you have.
+  ([#26](https://github.com/KyleHaynes/gnafr/issues/26))
 
 # gnafr 0.0.6
 
