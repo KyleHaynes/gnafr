@@ -1,5 +1,9 @@
 # Matching performance investigation
 
+These benchmarks describe the database snapshot, package version and workload
+used for each run. See the [deterministic lookup guide](DETERMINISTIC_LOOKUPS.md)
+for measurements of the current lookup tables and rebuild instructions.
+
 ## Addresses with missing parts, 12 December 2026
 
 `dev/benchmark_edge_cases.R` samples 2,000 real principal addresses (a third
@@ -161,8 +165,8 @@ Two problems with the simulated truth are corrected in the benchmark:
 | Seconds for 20,000 inputs | 12.5 | 11.2 |
 
 Deterministic keys answered 6,514 inputs (36%) at 99.51% correct, against
-99.08% for the inputs that still went through weighted scoring. Building the
-keys takes about 10 seconds for QLD (45M keys, four correction kinds).
+99.08% for the inputs that still went through weighted scoring. The Queensland
+key build in this run took about 10 seconds (45M keys, four key kinds).
 
 The weak point is the score itself: an AUC of 0.56 means `total_score` barely
 separates right answers from wrong ones (wrong matches average 92.8, correct
@@ -383,7 +387,8 @@ full database with aliases.
 
 ### Reuse a constant number pattern
 
-`R/score_components.R` now finds the first literal occurrence of the candidate
+The number-token extraction introduced in this change (now in [R/score.R](../R/score.R))
+finds the first literal occurrence of the candidate
 street in its label and extracts the preceding number with a constant pattern.
 The fast result is accepted only when both the house number and the street
 boundary are valid. Building prefixes containing the street name, partial street
@@ -490,8 +495,8 @@ are outside the match timing.
 
 Optional settings: `GNAFR_PERF_INPUTS`, `GNAFR_PERF_START`, `GNAFR_PERF_N`,
 `GNAFR_PERF_MIN_SCORE` and `GNAFR_PERF_MAX_RESULTS`. Defaults are the workload
-above. The separate `benchmark_match.R` continues to provide seeded perturbation
-benchmarks with source-PID recovery statistics.
+above. The [seeded perturbation benchmark](../dev/benchmark_match.R) reports
+source-PID recovery statistics.
 
 ## Further opportunities
 

@@ -1,17 +1,15 @@
-# gnafr example usage
+# Alias, primary address and SA2 examples
 
-A growing set of examples for the presentation. Start with the small demo below
-to show exactly how an alias, a non-alias address and a primary address relate.
-
-See [MATCHING_REVIEW.md](MATCHING_REVIEW.md) for the matching pipeline, recent
-improvements, evaluation instructions and known limitations.
+Start with the in-memory example to see how an alias, a principal address
+and a primary address relate. The later examples use a G-NAF database and
+show how to add SA2 attributes to results. See the
+[README](../README.md#matching-addresses) for basic matching and the review workflow.
 
 ## Demo: alias to non-alias to primary
 
 These are synthetic records for demonstrating the options, not real GNAF data.
 The demo uses a temporary in-memory database and needs no downloaded dataset.
-Run the R blocks in this section in order with the updated package installed
-(or run `devtools::load_all()` from this repository first).
+Run the R blocks in this section in order with gnafr installed.
 
 ```r
 library(gnafr)
@@ -55,7 +53,7 @@ With the defaults, the result describes the address that matched the input.
 
 ```r
 as_matched <- gnaf_match(alias_input, demo_con, verbose = FALSE)
-as_matched[, .(address_detail_pid, address_label, alias_principal, total_score)]
+as_matched[, .(address_detail_pid, address_label, alias_principal, confidence, action)]
 # address_detail_pid: DEMO_ALIAS
 ```
 
@@ -111,7 +109,7 @@ canonical_primary[, .(
 # matched_address_detail_pid: DEMO_ALIAS
 # address_detail_pid: DEMO_PRIMARY
 
-# A compact comparison to show in the presentation.
+# Compare the returned address under each option.
 comparison <- rbindlist(list(
   as_matched[, .(option = "Defaults", address_detail_pid, address_label)],
   canonical[, .(option = "return_principal", address_detail_pid, address_label)],
@@ -123,7 +121,7 @@ comparison[]
 gnaf_disconnect(demo_con)
 ```
 
-## Use an existing GNAF database
+## Use an existing G-NAF database
 
 Change the path and inputs to your own data. The database must contain the linked
 records and `principal_pid` / `primary_pid` values for resolution to work. A
@@ -133,16 +131,17 @@ principal is the non-alias address; it can itself be a secondary/unit address.
 library(gnafr)
 library(data.table)
 
-con <- gnaf_connect("C:/temp/gnafx23.duckdb", read_only = TRUE)
+db_path <- "C:/temp/gnaf.duckdb"  # set this to your built database
+con <- gnaf_connect(db_path, read_only = TRUE)
 ```
 
 ### A real alias, sitting next to its principal and primary
 
-Before matching anything, it's worth looking at what an alias relationship
-actually looks like once real GNAF data is loaded. This unit in Nundah, QLD has
-three linked records in `gnaf_addresses`: an alias under a different street name
-(`IVO STREET`), the principal (non-alias) record for that same unit under its
-real street name (`WALLY STREET`), and the primary property the unit belongs to.
+This recorded Queensland example shows three linked records for a unit in
+Nundah. The alias uses `IVO STREET`, the principal uses `WALLY STREET`, and
+the unit links to a primary property. The PIDs below come from the database
+used for the original example. If your release or alias settings omit these
+records, use the synthetic example for the same sequence of operations.
 
 ```r
 chain <- setDT(DBI::dbGetQuery(con, "
@@ -169,17 +168,17 @@ shape as the synthetic demo above, on a real GNAF record.
 ### Match the alias, then choose what comes back
 
 ```r
-alias_input <- "27 Ivo Stret, Nundahh QLD 4012"
+alias_input <- "27 Ivo Street, Nundah QLD 4012"
 
 # Defaults: describes the address that actually matched - the alias itself.
 as_matched <- gnaf_match(alias_input, con, verbose = FALSE)
-as_matched[, .(alias_input, address_detail_pid, address_label, alias_principal, total_score)]
+as_matched[, .(input_raw, address_detail_pid, address_label, alias_principal, confidence)]
 # address_detail_pid: GAQLD155672969 (27 IVO STREET, NUNDAH QLD 4012)
 
 # return_principal = TRUE: same unit, described under its real street name.
 canonical <- gnaf_match(alias_input, con, return_principal = TRUE, verbose = FALSE)
 canonical[, .(
-  alias_input, matched_address_detail_pid, matched_address_label,
+  input_raw, matched_address_detail_pid, matched_address_label,
   address_detail_pid, address_label
 )]
 # address_detail_pid: GAQLD158440593 (UNIT 2 16 WALLY STREET, NUNDAH QLD 4012)
@@ -206,7 +205,7 @@ addresses <- c(
 results <- gnaf_match(addresses, con, return_principal = TRUE)
 results[, .(
   input_raw, matched_address_label, address_label,
-  longitude, latitude, matched, total_score
+  longitude, latitude, matched, confidence, action
 )]
 
 # Return primary property details, including when the input matched an alias.
@@ -257,7 +256,7 @@ can resolve to the same address; their rows and original ranks are retained.
 
 ```r
 # Even with locality fallback disabled, resolve a strong alias match.
-con <- gnaf_connect("C:/temp/gnafx23.duckdb", read_only = TRUE)
+con <- gnaf_connect(db_path, read_only = TRUE)
 comparison <- gnaf_match(
   "27 Ivo Street, Nundah QLD 4012", con,
   fallback_threshold = 0L, locality_fallback = FALSE,
@@ -274,9 +273,9 @@ gnaf_disconnect(con)
 
 ## Add SA2 variables to the database
 
-GNAF already contains longitude and latitude. Here we use those coordinates for
-a **point-in-polygon lookup** against the SA2 boundaries, then ingest the SA2 code
-and name into `C:/temp/gnafx23.duckdb`.
+Use the G-NAF coordinates for a point-in-polygon lookup against Statistical
+Area Level 2 (SA2) boundaries. This example saves the 2021 SA2 code and name
+in a writable G-NAF database.
 
 The geography is named `sa2_2021`. Its attributes live in a separate table with
 one row per `address_detail_pid`, and are requested directly in `gnaf_match()`.
@@ -294,19 +293,14 @@ The suffix records the boundary edition: these are **2021 SA2s**.
 
 ### Read the boundaries
 
-Run from the repository root with the updated package loaded. The local database
-currently contains Queensland addresses, so select Queensland boundaries. For
-a national database, keep all states. Retain the `.shp`, `.shx`, `.dbf` and `.prj`
-files together in `inst/extdata/SA2`.
+Use the bundled SA2 boundaries. This example is for a Queensland database.
+For a national database, keep all states.
 
 ```r
 library(gnafr)
 library(data.table)
 
-sa2 <- read_shapefile(
-  "inst/extdata/SA2/SA2_2021_AUST_GDA2020.shp",
-  quiet = TRUE
-)
+sa2 <- read_shapefile(quiet = TRUE)
 sa2 <- subset_shapefile(sa2, "STE_CODE21", "3")  # Queensland
 sa2 <- sa2[order(sa2$SA2_CODE21), c("SA2_CODE21", "SA2_NAME21")]
 names(sa2)[1:2] <- c("sa2_code_2021", "sa2_name_2021")
@@ -315,14 +309,13 @@ names(sa2)[1:2] <- c("sa2_code_2021", "sa2_name_2021")
 # The point coordinates will be transformed into this CRS for the lookup.
 sa2 <- sf::st_transform(sa2, 9473)
 
-# Confirmed source datum for C:/temp/gnafx23.duckdb.
+db_path <- "C:/temp/gnaf.duckdb"  # set this to your writable built database
+# Set this to the datum of the database's source coordinates.
 gnaf_crs <- 7844  # GDA2020
 ```
 
-G-NAF Standard is available in both GDA94 and GDA2020, so the shapefile's datum
-doesn't tell us which datum the database coordinates use. The source for
-`C:/temp/gnafx23.duckdb` is confirmed as GDA2020, so this example uses EPSG:7844.
-For a different database built from a GDA94 download, use EPSG:4283 instead.
+Set `points_crs` from the source used to build your database: GDA2020 is
+EPSG:7844 and GDA94 is EPSG:4283.
 [Geoscape reference systems](https://docs.geoscape.com.au/projects/gnaf_desc/en/stable/reference_system.html).
 
 ### Add SA2 once, or register the existing table
@@ -333,7 +326,7 @@ SQL join writes the attributes back against every address PID. Addresses sharing
 coordinates reuse the same spatial result.
 
 ```r
-con <- gnaf_connect("C:/temp/gnafx23.duckdb")  # writable connection
+con <- gnaf_connect(db_path)  # writable connection
 
 # This block can be rerun: it reuses an existing registration.
 if (!"sa2_2021" %in% gnaf_list_geographies(con)$name) {
@@ -413,7 +406,7 @@ results_sa2 <- gnaf_match(
   geographies = "sa2_2021"
 )
 results_sa2[, .(
-  input_raw, address_label, sa2_code_2021, sa2_name_2021, total_score
+  input_raw, address_label, sa2_code_2021, sa2_name_2021, confidence
 )]
 
 # Include every available registered layer:
@@ -453,7 +446,7 @@ removal helper before rebuilding it.
 
 ### Use the spatial helper directly without saving anything
 
-For a quick presentation example, enrich just the current results in memory:
+To enrich a result in memory, pass it to `spatial_lookup()`:
 
 ```r
 results_sa2_in_memory <- spatial_lookup(
@@ -465,7 +458,7 @@ results_sa2_in_memory <- spatial_lookup(
 results_sa2_in_memory[, .(address_label, sa2_code_2021, sa2_name_2021)]
 ```
 
-The spatial helpers now support an explicit input CRS, skip empty polygons, and
+The spatial helpers support an explicit input CRS, skip empty polygons, and
 look up repeated coordinates only once per operation when `chunk_size = NULL`.
 Preparing projected boundaries once also avoids repeated spherical geometry
 conversion. On a 10,000-coordinate sample from this database, the projected
@@ -479,20 +472,15 @@ see the [sf predicate documentation](https://r-spatial.github.io/sf/reference/ge
 Run this separately when you want to remove the saved enrichment (or before
 rebuilding it). The address rows and original GNAF columns remain available.
 
-If the database was already open read-only in this R session, close its other
-connections first. Assigning a new connection to `con` does not close the old
-one or change the shared database instance's access mode. With the updated
-package, `gnaf_disconnect(con, shutdown = TRUE)` explicitly releases the instance
-so it can be reopened writable. `gnaf_connect()` now rejects a conflicting mode
-instead of silently returning a connection with the old mode.
+Close any read-only connections to the same database before reopening it for
+writing. Use `gnaf_disconnect(con, shutdown = TRUE)` to release the shared
+database instance after closing the other connections.
 
 ```r
-# Reload the updated code first if working from this repository:
-# devtools::load_all()
 if (exists("con") && DBI::dbIsValid(con)) {
   gnaf_disconnect(con, shutdown = TRUE)
 }
-con <- gnaf_connect("C:/temp/gnafx23.duckdb", read_only = FALSE)
+con <- gnaf_connect(db_path, read_only = FALSE)
 if ("sa2_2021" %in% gnaf_list_geographies(con)$name) {
   gnaf_remove_geography(con, "sa2_2021")
 }

@@ -13,8 +13,10 @@
   part of your address beside the match, every candidate, and where each
   source puts the address on a map.
   ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
-- Batch matches a CSV of any size in the background, with progress and a
-  cancel button. It gives a summary of what to accept and what to check,
+- Batch runs a large file in the background, 100,000 addresses at a time,
+  with progress and a cancel button. With a connection you pass in, it
+  matches everything in one go, which is faster but keeps the app busy until
+  it is done. It gives a summary of what to accept and what to check,
   filters, a map, and a download of only the rows that need a check.
   ([#20](https://github.com/KyleHaynes/gnafr/issues/20))
 - You can build the database, add your own addresses, and remove sources from
@@ -61,6 +63,13 @@
   those 3 were typos that spelled another real address. Run
   `gnaf_rebuild_det_keys(con)` once so this check stays fast.
   ([#42](https://github.com/KyleHaynes/gnafr/issues/42))
+- Pasted addresses can include semicolons, a country after the postcode, a
+  state written as Q.L.D. or QLD4054, or an apartment written as APT3.
+  ([#17](https://github.com/KyleHaynes/gnafr/issues/17))
+- More forms such as U3 or APT3 can match straight away. If an address appears
+  in two states, writing the state can settle the tie. See [how fast lookups
+  work and how much space they use](reports/DETERMINISTIC_LOOKUPS.md).
+  ([#12](https://github.com/KyleHaynes/gnafr/issues/12))
 - **New scoring.** Each match now has a `confidence` from 0 to 100, a
   `match_level` saying how far down the address it matched, a `status`
   (matched, tied or ambiguous) and a suggested `action` (accept, accept with

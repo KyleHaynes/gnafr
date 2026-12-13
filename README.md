@@ -1,8 +1,5 @@
 # gnafr
 
-[![R-CMD-check](https://github.com/KyleHaynes/graphfast/workflows/R-CMD-check/badge.svg)](https://github.com/KyleHaynes/graphfast/actions)
-[![Status](https://img.shields.io/badge/status-development-orange)](https://github.com/KyleHaynes/graphfast)
-
 Fast, fuzzy Australian address matching against the [Geocoded National Address File
 (G-NAF)](https://geoscape.com.au/data/g-naf/), backed by an embedded DuckDB database.
 
@@ -11,7 +8,7 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 - **Agreement scoring** — transparent 0–100 score with per-component breakdown
 - **Custom addresses** — add your own records and match them alongside G-NAF
 
-Full documentation: <https://kylehaynes.github.io/gnafr>
+[Documentation](https://kylehaynes.github.io/gnafr) · [Guides and reports](#guides-and-reports) · [Release notes](NEWS.md)
 
 ## What's new
 
@@ -28,8 +25,7 @@ Full documentation: <https://kylehaynes.github.io/gnafr>
 - A wrong suburb or street type is only fixed without a check when it is clearly a slip ([examples](reports/SUBURB_AND_STREET_TYPE_FIXES.md)). [#34](https://github.com/KyleHaynes/gnafr/issues/34)
 - Fast matches are checked against what you wrote before they are accepted, and `gnaf_check_lookups()` checks a database's lookups ([how](reports/FAST_LOOKUP_SAFETY.md)). [#39](https://github.com/KyleHaynes/gnafr/issues/39)
 - Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
-
-Details in [NEWS.md](NEWS.md).
+- More wrong matches are caught before they are accepted: a street spelled two ways, a lot typed as LT, or another building ([how](reports/FAST_LOOKUP_SAFETY.md)). [#42](https://github.com/KyleHaynes/gnafr/issues/42)
 
 ---
 
@@ -76,10 +72,11 @@ It also builds the lookup indexes, including the exact-label index that lets
 file persists between sessions — build once, then reconnect with
 `gnaf_connect()`.
 
-If you edit `gnaf_addresses` yourself, rebuild that index afterwards:
+If you edit `gnaf_addresses` directly, rebuild the matching lookups afterwards:
 
 ```r
 gnaf_rebuild_exact_index(con)
+gnaf_rebuild_det_keys(con)
 ```
 
 ### Using G-NAF Core instead
@@ -131,10 +128,10 @@ step after the database is built:
 gnaf_load_pli(con, "C:/temp/DP_PROP_LOCATION_INDEX_QLD.zip")
 ```
 
-Only addresses whose label G-NAF does not already have are added (with G-NAF-style
-labels, GDA2020 coordinates, and a `source` of `"pli"`), and a summary reports how many
-were already in G-NAF and how many were added. See [Adding PLI.md](Adding%20PLI.md) for
-where to download the data and exactly how it is wrangled.
+The loader adds addresses it identifies as new, links confidently identified
+duplicates to their G-NAF records, and reports ambiguous records separately.
+See the [PLI loading guide](Adding%20PLI.md) for the download, matching rules,
+and how to compare each source's coordinates.
 
 ## Matching addresses
 
@@ -151,11 +148,12 @@ addresses <- c(
 results <- gnaf_match(addresses, con, max_results = 1, min_score = 60)
 ```
 
-`gnaf_match()` returns a `data.table` with one row per match: the matched G-NAF
-fields (`address_detail_pid`, `address_label`, `longitude`, `latitude`, …) plus a
-0–100 `total_score` and per-component scores (`score_postcode`, `score_suburb`,
-`score_street_name`, `score_street_type`, `score_number`, `score_flat`). Inputs
-with no match above `min_score` are retained with `matched = FALSE`.
+`gnaf_match()` returns a `data.table` with the matched address fields and
+scores. The default ladder scorer ranks by `confidence` (0–100) and reports
+`match_level` for the level of agreement, `status` for ties or ambiguity, and
+`action` for which matches to review. The weighted `total_score` and its
+component scores are also available. Inputs with no match above the cutoff
+are retained with `matched = FALSE`.
 
 If you already know an address's G-NAF PID, pass it instead of text — it is
 resolved by primary-key lookup, skipping parsing and scoring. The argument is
@@ -167,7 +165,8 @@ gnaf_match(c(NA, "77 broadwater rd mount gravatt east 4122"), con,
            address_detail_pid = c("GAQLD156789012", NA))
 ```
 
-The six scoring buckets use evidence suited to each field:
+Candidate retrieval uses six weighted components. Set `scoring = "legacy"`
+to also use their sum for final ranking and filtering.
 
 | Bucket | Default weight | Comparison |
 |---|---:|---|
@@ -178,28 +177,27 @@ The six scoring buckets use evidence suited to each field:
 | Number | 30 | Exact numbers, interval overlap, suffix checks; zero-padded lot identifiers normalised |
 | Flat | 20 | Separate unit/level agreement, canonical types and zero-padding normalisation |
 
-See [the scoring formulas](docs/03-theory.qmd#sec-scoring) for details. These are
-agreement scores; the metric blend has not been calibrated as a probability.
+See the [weighted scoring formulas](docs/03-theory.qmd#sec-scoring) and the
+[ladder scoring notes](reports/MATCHING_PERFORMANCE.md#ladder-scoring-12-december-2026).
+Both scores measure agreement.
 
 Key arguments:
 
 | Argument | Default | Effect |
 |---|---|---|
 | `max_results` | `1` | Return up to N candidates per input, ranked best first. |
-| `min_score` | `60` | Drop candidates scoring below this. |
+| `min_score` | `60` | Cutoff on `confidence` with ladder scoring, or `total_score` with legacy scoring. |
 | `include_aliases` | `TRUE` | Include locality/street synonyms and official G-NAF alias records. |
 | `resolve_principal` | `FALSE` | Add `principal_*` columns resolving alias matches back to their canonical address. |
 | `return_principal` | `FALSE` | Return the full non-alias address linked by `principal_pid`. |
 | `return_primary` | `FALSE` | Return the full primary address linked by `primary_pid`, after principal resolution if enabled. |
 | `geographies` | `NULL` | Append saved geography attributes by registered name, or use `TRUE` for all available layers. |
-| `weights` | defaults | Named list of score weights summing to 100. |
+| `weights` | defaults | Named component weights summing to 100. They guide candidate retrieval and determine the weighted total. |
 
-Matching details and review findings are in [MATCHING_REVIEW.md](reports/MATCHING_REVIEW.md).
-Scores measure component agreement, rather than a probability of correctness.
-Even 100 is not proof of a correct or unique match. When both a lot and street
-number are supplied, the street number controls candidate retrieval and number
-scoring; the lot is used for these only when the street number is absent.
-Use `max_results > 1` to inspect alternatives. Principal/primary options follow
+When both a lot and street number are supplied, the street number controls
+candidate retrieval and number scoring. The lot supplies the identifier when
+the street number is absent.
+Use `max_results > 1` to inspect alternatives. Principal and primary options follow
 stored PID relationships after ranking and preserve the original address in
 `matched_*` columns; they do not depend on the fallback threshold.
 
@@ -209,29 +207,36 @@ and ties among returned candidates. The [scoring overhaul workflow](reports/SCOR
 provides a logistic baseline and validation process for verified historical data.
 No probability model is fitted or enabled by default.
 
-For an interpretation of that evidence, use the opt-in diagnostic layer:
+To review a batch, start with one result per input. Rerun the rows flagged for
+review with several candidates and inspect their agreement and conflicts:
 
 ```r
-candidates <- gnaf_match(addresses, con, max_results = 5L, cache = FALSE)
-diagnostics <- gnaf_match_diagnostics(candidates)
-diagnostics[, .(input_id, address_label, total_score, match_completeness,
-                returned_candidate_count, candidate_ambiguity, acceptance_status)]
-diagnostics$review_reasons
+review_inputs <- results[matched & action %in% c("review", "accept_with_changes"),
+                         unique(input_id)]
+if (length(review_inputs)) {
+  candidates <- gnaf_match(addresses[review_inputs], con, max_results = 5L,
+                           cache = FALSE)
+  diagnostics <- gnaf_match_diagnostics(candidates)
+  diagnostics[, batch_input_id := review_inputs[input_id]]
+  diagnostics[, .(batch_input_id, address_label, confidence, match_completeness,
+                  returned_candidate_count, candidate_ambiguity, review_reasons)]
+}
 ```
 
 `match_completeness` distinguishes complete addresses, compatible number ranges,
 missing units/levels, incomplete addresses, street-only evidence, approximate
 matches and explicit structural conflicts. It leaves all scores and ranks intact.
-Optional postcode/state may be omitted, but supplied corrections remain visible.
+Postcode and state may be omitted. The diagnostics flag supplied values that
+disagree.
 `geocode_description` explains the existing point type separately from matching.
 
 `returned_candidate_count` counts original candidate PIDs, preserving distinct
 units even when coordinates or returned primary addresses coincide. Multiple
 returned PIDs are flagged; a single returned PID has `candidate_ambiguity = "unknown"`
-because retrieval and result limits may hide alternatives. `acceptance_status`
-is `review`, `not_assessed`, or `unmatched`; **none means automatic acceptance**.
-Even a complete address needs a separately validated acceptance policy. These
-categories are descriptive, not Queensland confidence scores or probabilities.
+because retrieval and result limits may hide alternatives. The diagnostic
+`acceptance_status` is descriptive. Use the ladder's `action` as the starting
+point for your review and validate any acceptance threshold against addresses
+you have checked independently.
 See [the Queensland comparison](reports/QUEENSLAND_GEOCODER_REVIEW.md) for the
 design rationale and evaluation needed before changing retrieval or acceptance.
 
@@ -248,8 +253,8 @@ results <- gnaf_match(addresses, con, geographies = "sa2_2021")
 
 Use `gnaf_add_geography()` to calculate a new layer from polygons, or
 `gnaf_join_geographies()` to enrich existing results. `gnaf_remove_geography()`
-removes a layer and its registration. See [example_usage.MD](reports/example_usage.MD)
-for the complete SA2 add, match, coverage and removal demo.
+removes a layer and its registration. See the [SA2 walkthrough](reports/example_usage.MD#add-sa2-variables-to-the-database)
+for a complete example.
 
 ### Shiny geocoder
 
@@ -261,42 +266,16 @@ gnaf_app(db_path = "C:/temp/gnafx23.duckdb")
 gnaf_app(con = con)
 ```
 
-The app has seven pages:
-
-- **Home**: open a database and see what it holds.
-- **Single search**: type one address and see every step: the verdict, how
-  the confidence was worked out point by point, each part of the address
-  beside the match, every candidate, the checks, and a map with each source's
-  point. Example addresses are one click away, and the same search is shown as
-  R code.
-- **Batch**: paste addresses or use a CSV of any size. Large files run in the
-  background with progress and a cancel button. You get a summary (how many to
-  accept, how many to check, why some found nothing), filters, a map, and
-  downloads of every row, the best match only, or only the rows that need a
-  check.
-- **Database**: build the lookup from G-NAF and the Queensland PLI, add your
-  own addresses, remove sources, and rebuild indexes or clear the match cache.
-- **Settings**: every `gnaf_match()` option, with presets, and the same call
-  as R code.
-- **R script**: everything you do in the app, written as R code. Each search,
-  batch, download and database change is a step; remove steps or add notes,
-  then download the script and run it with `source()` to repeat the session.
-- **Help**: every label, code and output column explained in plain words.
-
-The gear in the top bar opens **Options**, grouped into sections: table
-spacing and text size, which Batch columns show and in what order, default
-rows per page and order, the map background, how batches run, and what the R
-script records. **Save as my defaults** keeps your options and match settings
-for next time.
-
-Every coloured label in the app shows a short meaning on hover and opens its
-full explanation in Help when clicked. Each control has a tooltip, and the
-small "i" icons open longer notes. Tooltips can be turned off from the top bar.
+Use **Single search** to inspect how an address matched, or **Batch** to run a
+file and review the results. The app's **Help** page explains the match labels,
+codes and output columns. See `?gnaf_app` for launch options.
 
 Uploads are limited to 100 MiB by default (`options(shiny.maxRequestSize = ...)`
 in bytes); a file path on the computer running R works for larger files.
 Batches run in a separate R process when the app opened the database itself.
-With a connection you supply, smaller chunks run inside the app instead.
+Each batch uses a single matcher call, without a progress meter or pauses
+between groups. With a connection you supply, or with background jobs off,
+the app waits for the entire batch to finish. The full batch must fit in memory.
 
 ### Threshold filter (find false positives)
 
@@ -313,7 +292,7 @@ results <- gnaf_match(addresses, con)
 gnaf_threshold_filter(results)
 #> ## data.table
 #> # in scope
-#> results[matched == TRUE & total_score >= 80 & score_street_name >= 30]
+#> results[matched == TRUE & total_score >= 80 & score_street_name >= 12]
 #> ...
 ```
 
@@ -343,7 +322,7 @@ Addresses not (yet) in G-NAF — new developments, PO boxes, corrections — can
 added and matched alongside G-NAF transparently:
 
 ```r
-gnaf_add(con, data.table(
+gnaf_add(con, data.table::data.table(
   number_first = 1L, street_name = "EXAMPLE", street_type = "STREET",
   locality_name = "SAMPLETON", state = "QLD", postcode = 4999L
 ))
@@ -354,7 +333,7 @@ gnaf_remove_custom(con, "CUSTOM_1")
 ### Bulk custom import
 
 ```r
-custom_bulk <- fread("C:/temp/my_custom_addresses.csv")
+custom_bulk <- data.table::fread("C:/temp/my_custom_addresses.csv")
 
 # Ensure required columns exist and types are correct
 custom_bulk[, number_first := as.integer(number_first)]
@@ -423,7 +402,7 @@ dt_out <- geo[dt_in, on = "input_id"]
 
 ```r
 # Addresses where postcode matched but street name didn't
-suspect <- results[score_postcode == 20 & score_street_name < 20]
+suspect <- results[matched & in_postcode == postcode & score_street_name < 8]
 
 # All components for a specific input
 results[input_id == 42, .(match_rank, total_score, score_postcode, score_suburb,
@@ -435,16 +414,10 @@ results[input_id == 42, .(match_rank, total_score, score_postcode, score_suburb,
 
 ## Performance notes
 
-### Typical throughput
-
-| Input size | Estimated time |
-|------------|---------------|
-| 1,000 | < 1 second |
-| 10,000 | 2–5 seconds |
-| 100,000 | 15–45 seconds |
-| 500,000 | 2–5 minutes (chunk recommended) |
-
-Times assume a laptop with SSD and ~3M GNAF records for QLD. Results vary with CPU, postcode spread, and proportion of addresses without postcodes.
+See the [performance report](reports/MATCHING_PERFORMANCE.md) for dated
+benchmarks, workloads, and reproduction commands. Runtime depends on the
+database size, the share of exact matches, and how many candidates the inputs
+need to search.
 
 ### What drives performance
 
@@ -482,15 +455,11 @@ Re-using a single connection across multiple `gnaf_match` calls is faster than r
 
 ### If `gnaf_load()` / `gnaf_load_psv()` crashes the R session
 
-A hard crash of R (RStudio's "R Session Aborted" bomb, not an R error) during a
-bulk load is almost always DuckDB running out of memory — a DuckDB
-out-of-memory abort takes the whole R process down rather than raising a
-catchable error.
+If R exits during a bulk load, check DuckDB's memory and temporary disk
+settings before retrying.
 
 `gnaf_connect()` caps DuckDB's memory to suit the computer: half the memory free
-when you connect, at most 40% of the total, and at least 4 GB (a Queensland
-build needs about that). DuckDB's own default, 80% of *all* memory, runs a
-32 GB computer out of memory because other software already holds part of it.
+when you connect, capped at 40% of total memory, with a minimum of 4 GB.
 Set your own cap for the session with `options(gnafr.memory_limit = "6GB")`,
 and likewise `gnafr.threads` and `gnafr.temp_directory`.
 
@@ -512,16 +481,14 @@ of the load, which removes the largest single memory spike of
 
 Other things worth ruling out on a machine that crashes:
 
-- **Stale crash artifacts** — after a crash, delete any leftover
-  `gnaf.duckdb.wal` / `gnaf.duckdb.tmp` next to the database (or start from a
-  fresh database file). Replaying a large WAL on the next open can itself
-  re-trigger the crash.
+- **Interrupted builds** — retry in a fresh database file if you can rebuild
+  from source. Keep the original database and its write-ahead log together
+  if you need to recover existing data.
 - **Antivirus / sync tooling** — ensure the database, its `.wal`, and the temp
   directory are on a local disk excluded from real-time scanning and not under
   OneDrive/DFS folder redirection.
-- **Package version skew** — compare `packageVersion("duckdb")` (and R itself)
-  between the working and crashing machines; upgrade the crashing machine to
-  match. Several older duckdb builds had Windows-specific OOM/crash bugs.
+- **Different package versions** — compare `packageVersion("duckdb")` and
+  `getRversion()` across machines when a build succeeds on only one.
 
 ---
 
@@ -531,10 +498,10 @@ Other things worth ruling out on a machine that crashes:
 |---|---|
 | Connect & setup | `gnaf_connect()`, `gnaf_disconnect()`, `gnaf_init()`, `gnaf_status()`, `sample_gnaf()` |
 | Load G-NAF | `gnaf_build_db()`, `gnaf_load_psv()` (Standard), `gnaf_load()` (Core CSV), `gnaf_load_pli()` (Queensland PLI, see [Adding PLI.md](Adding%20PLI.md)) |
-| Match | `gnaf_match()`, `gnaf_text_scores()`, `gnaf_match_features()` |
+| Match | `gnaf_match()`, `gnaf_text_scores()`, `gnaf_match_features()`, `gnaf_match_diagnostics()` |
 | Parse | `address_parse()` |
 | Custom addresses | `gnaf_add()`, `gnaf_remove_custom()` |
-| Maintenance | `gnaf_canonicalize_street_types()`, `gnaf_build_street_aliases()`, `gnaf_rebuild_locality_index()`, `gnaf_rebuild_street_type_index()`, `gnaf_rebuild_exact_index()` |
+| Maintenance | `gnaf_canonicalize_street_types()`, `gnaf_build_street_aliases()`, `gnaf_rebuild_locality_index()`, `gnaf_rebuild_street_type_index()`, `gnaf_rebuild_exact_index()`, `gnaf_rebuild_det_keys()` |
 | Match cache | `gnaf_cache_status()`, `gnaf_cache_history()`, `gnaf_cache_sample()`, `gnaf_cache_rollback()`, `gnaf_cache_clear()` |
 | Geographies | `gnaf_add_geography()`, `gnaf_register_geography()`, `gnaf_list_geographies()`, `gnaf_join_geographies()`, `gnaf_geography_coverage()`, `gnaf_remove_geography()` |
 | Spatial & app | `gnaf_app()`, `gnaf_threshold_filter()`, `gnaf_add_spatial()`, `spatial_lookup()`, `plot_boundaries_heatmap()`, `read_shapefile()`, `subset_shapefile()` |
@@ -543,7 +510,22 @@ Other things worth ruling out on a machine that crashes:
 
 ---
 
-## Documentation
+## Guides and reports
 
-The full manual — how scoring works, the matching paths, a detailed database
-build walkthrough, and troubleshooting — is at <https://kylehaynes.github.io/gnafr>.
+### Guides
+
+- [Alias, primary address and SA2 examples](reports/example_usage.MD)
+- [Adding the Queensland Property Location Index](Adding%20PLI.md)
+- [Queensland build and matching walkthrough](reports/2026-12-12%20latest%20usage.md)
+- [How G-NAF labels and parsed address fields relate](dev/queries_re_address_parse.md)
+
+### Matching and evaluation
+
+- [Deterministic lookups, database size and rebuilds](reports/DETERMINISTIC_LOOKUPS.md)
+- [When suburb and street type corrections are used](reports/SUBURB_AND_STREET_TYPE_FIXES.md)
+- [Why lots without a house number need review](reports/LOT_ONLY_ADDRESSES.md)
+- [How fast matches are kept from accepting the wrong address](reports/FAST_LOOKUP_SAFETY.md)
+- [Performance benchmarks and workload details](reports/MATCHING_PERFORMANCE.md)
+- [Matching algorithm review and regression tests](reports/MATCHING_REVIEW.md)
+- [Scoring experiments and calibration workflow](reports/SCORING_OVERHAUL.md)
+- [Queensland geocoder comparison](reports/QUEENSLAND_GEOCODER_REVIEW.md)

@@ -191,12 +191,13 @@ The load also rebuilds what depends on the address table:
 - the locality and street-type indexes;
 - the exact-label index (`gnaf_rebuild_exact_index()`), if the database has one, keeping
   its settings;
-- the deterministic match keys.
+- the deterministic match keys, if the database has them.
 
 It also clears the match cache.
 
-To use the PLI in a database built without an exact-label index, nothing more is needed;
-to add that index, run `gnaf_rebuild_exact_index(con)`.
+Matching can use the PLI as soon as the load finishes. See the
+[deterministic lookup guide](reports/DETERMINISTIC_LOOKUPS.md) for the two
+optional fast lookups and how to add them to an older database.
 
 ## 5. Keeping it up to date
 

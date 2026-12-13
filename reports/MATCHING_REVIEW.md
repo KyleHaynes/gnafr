@@ -1,8 +1,8 @@
 # Matching algorithm review
 
-Reviewed 12 September 2026. This review covers candidate retrieval, scoring,
-ranking, caching and linked-address returns, with regression tests in temporary
-DuckDB databases. It is not a measured national accuracy assessment.
+This review records changes from 12 September 2026, tested in temporary
+DuckDB databases. For later developments, see the [deterministic lookups](DETERMINISTIC_LOOKUPS.md)
+and [ladder scoring benchmarks](MATCHING_PERFORMANCE.md#ladder-scoring-12-december-2026).
 
 ## Changes made
 
@@ -15,14 +15,15 @@ DuckDB databases. It is not a measured national accuracy assessment.
 | Two obsolete search implementations remained alongside the active paths. | Remove the unreferenced locality implementations. | One active scoring pipeline is easier to maintain and test. |
 | The benchmark ignored its documented database environment variable. | Honour `GNAFR_BENCH_DB`, validate sample settings, and report accuracy by perturbation. | Repeatable evaluation works with a chosen database and includes unmatched inputs. |
 
-The cache algorithm version is now 6. Earlier cache entries are ignored rather
-than reused under changed candidate rules. No database rebuild is required.
+This change advanced the cache algorithm to version 6 so entries from the
+previous candidate rules would be ignored. Later changes advanced it again.
 
 ## How matching and address resolution differ
 
-Matching parses the input, retrieves candidates within postcode/state and
-number/lot restrictions, scores their components, and ranks the surviving PIDs.
-Aliases participate under the same candidate filters as core addresses.
+The written-label lookup runs first. Remaining inputs are parsed and checked
+against the component lookup before fuzzy retrieval. The weighted component
+scores guide candidate retrieval, and the default ladder ranks candidates by
+`confidence`. Aliases compete with core addresses when included.
 
 After ranking, `return_principal = TRUE` follows the stored `principal_pid`.
 `return_primary = TRUE` follows the stored `primary_pid`. With both enabled,
@@ -39,10 +40,9 @@ returns passed at score 100 with locality fallback disabled.
 
 ## Interpretation and limits
 
-- Scores measure weighted agreement, not a probability that an address is correct.
-  A conflicting unit can still score highly; the current flat component has
-  20 points by default. Inspect component scores and alternatives for important
-  decisions; changing the weights needs evaluation on labelled examples.
+- The weighted total measures component agreement. With ladder scoring, use
+  `confidence`, `match_level` and `action` alongside the component evidence to
+  inspect an address or unit conflict.
 - Search is deliberately restricted. A typo in a street number can exclude the
   correct address before scoring; a high-confidence result can also prevent a
   cross-postcode locality retry. This review does not introduce unrestricted
@@ -53,8 +53,8 @@ returns passed at score 100 with locality fallback disabled.
 - Low `min_score` or low street weight can now admit candidates previously removed
   by the undocumented similarity floor. This improves consistency with the
   requested weights but can increase work and weak alternatives.
-- Equal scores are ordered by PID. `max_results > 1` exposes alternatives; a
-  score-100 label fast path does not enumerate every possible score tie.
+- `max_results > 1` exposes alternatives from candidate retrieval. The
+  single-result exact-label lookup returns a unique label hit directly.
 - Missing relationship targets leave the current address unchanged. The stored
   PID alone cannot supply fields if its target record was never loaded.
 
@@ -73,7 +73,7 @@ Sys.setenv(
   GNAFR_MATCH_BENCH_N = "1000",
   GNAFR_MATCH_BENCH_SEED = "42"
 )
-source("benchmark_match.R")
+source("dev/benchmark_match.R")
 ```
 
 The script reports elapsed time, throughput, match rate, exact source-PID recovery

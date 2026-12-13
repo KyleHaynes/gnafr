@@ -16,10 +16,9 @@ The [API specification](https://github.com/qld-gov-au/PLSplus-QG-spec/blob/maste
 describes exact-to-fuzzy retrieval, locality aliases and phonetic fallbacks;
 it is not the implementation of the live scoring engine.
 
-The [current checker](https://geocode.information.qld.gov.au/validate) reports
-QALI addressing and QSCF cadastral services, whereas older documents refer to
-QAMF. The public site's client calls `/api/parseLocationAddress?address=...`.
-Exploratory read-only probes in December 2026 observed:
+The [checker used for this review](https://geocode.information.qld.gov.au/validate)
+reported QALI addressing and QSCF cadastral services. Older documents refer
+to QAMF. Exploratory read-only probes in December 2026 observed:
 
 | Input (Brisbane City unless specified) | Response | Score |
 |---|---|---:|
@@ -59,15 +58,15 @@ are retained even when a higher-priority category is shown.
   separately; shared coordinates or primary links never collapse units.
 - One returned candidate leaves uniqueness unknown. Search completeness cannot
   be inferred from result count, `max_results`, `min_score` or a high score.
-- `acceptance_status = "not_assessed"` means no listed review condition was
-  detected for a complete address, not that acceptance is justified. `review`
-  and `unmatched` identify other results. No automatic acceptance is enabled.
+- `acceptance_status = "not_assessed"` means the diagnostics detected no listed
+  review condition for a complete address. `review` and `unmatched` identify
+  other results. The default ladder's `action` is a separate suggestion.
 - Geocode descriptions explain the existing code's meaning, not positional
   accuracy. Unknown codes retain the original value with an unknown description.
 
 ## Evaluation before further changes
 
-Keep the current ranker as baseline. Use independently verified labels and
+Record the ranking mode used for the baseline. Use independently verified labels and
 freeze the reference-data snapshot and retrieval settings. Separate exact unit
 identity from building-level identity; coordinates alone do not establish either.
 Measure candidate recall before proposing broader retrieval. Compare false
