@@ -150,6 +150,7 @@
   review_levels = list(tip = "Only rows whose best match reaches this level, such as Street only or Suburb only."),
   review_conf = list(tip = "Only rows whose best match's confidence is in this range."),
   review_suburbs = list(tip = "Only rows whose best match is in these suburbs."),
+  review_add_custom = list(tip = "Add this row's address and the point placed by hand to the lookup's custom addresses, so the same address matches in later batches. You check its parts first."),
   review_split = list(tip = "Only ties and close calls whose candidates fall in different areas of a boundary layer (council, school catchment, SA1 and so on), so the choice changes the area. Shown when the project was geocoded with boundary layers (Settings)."),
   review_area_layer = list(tip = "A boundary layer the project was geocoded with, to filter by its areas."),
   review_areas = list(tip = "Only rows whose best match, or a candidate within 3 points of it, is in one of these areas."),

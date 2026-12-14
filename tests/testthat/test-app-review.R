@@ -187,6 +187,15 @@ test_that("filters survive a trip through the project file", {
   expect_false(grepl("BETWEEN", .app_review_where("todo", conf = c(0, 100))))
 })
 
+test_that("a custom address is filled in from the text of a row placed by hand", {
+  p <- .app_review_custom_parts("Unit 3 / 5 George Street, Brisbane QLD 4000")
+  expect_identical(unlist(p), c(flat_type = "UNIT", flat_number = "3", number_first = "5", street_name = "GEORGE",
+                                street_type = "STREET", locality_name = "BRISBANE", state = "QLD", postcode = "4000"))
+  expect_identical(names(p), names(.APP_REVIEW_CUSTOM_PARTS))
+  expect_true(all(unlist(.app_review_custom_parts(NA)) == ""))
+  expect_true(all(unlist(.app_review_custom_parts("")) == ""))
+})
+
 test_that("searching again, placing by hand and geocoding again work in the app", {
   lookup <- tempfile(fileext = ".duckdb")
   csv <- tempfile(fileext = ".csv")
@@ -233,6 +242,22 @@ test_that("searching again, placing by hand and geocoding again work in the app"
     # A click on the map when not placing does nothing.
     session$setInputs(review_map_click = list(lng = 150, lat = -30))
     expect_equal(review$rec()$state$longitude, 153.001)
+    # Add it to the lookup as a custom address, once its parts are filled in.
+    expect_match(output$review_record$html, "Add as a custom address", fixed = TRUE)
+    n_custom <- function() as.numeric(DBI::dbGetQuery(current_con(), "SELECT count(*) AS n FROM custom_addresses")$n)
+    session$setInputs(review_add_custom = 1L)
+    session$setInputs(review_cust_flat_type = "", review_cust_flat_number = "", review_cust_number_first = "",
+                      review_cust_street_name = "test", review_cust_street_type = "ROAD", review_cust_locality_name = "BRISBANE",
+                      review_cust_state = "QLD", review_cust_postcode = "4000", review_cust_ok = 1L)
+    expect_equal(n_custom(), 0)                       # no street number: nothing added
+    session$setInputs(review_cust_number_first = "97", review_cust_ok = 2L)
+    cust <- DBI::dbGetQuery(current_con(), "SELECT * FROM custom_addresses")
+    expect_equal(nrow(cust), 1L)
+    expect_identical(cust$street_name, "TEST")
+    expect_identical(cust$address_label, "97 TEST ROAD, BRISBANE QLD 4000")
+    expect_equal(c(cust$longitude, cust$latitude), c(153.001, -27.002))
+    m <- gnaf_match("97 TEST ROAD BRISBANE QLD 4000", current_con(), cache = FALSE)
+    expect_identical(m$address_detail_pid[1L], cust$address_detail_pid)
 
     # Geocode again: only row 2 has no decision.
     session$setInputs(review_geocode_again = 1L)
@@ -248,4 +273,5 @@ test_that("searching again, placing by hand and geocoding again work in the app"
   expect_match(code, "gnaf_project_search(", fixed = TRUE)
   expect_match(code, "\"manual\"", fixed = TRUE)
   expect_match(code, "again = TRUE", fixed = TRUE)
+  expect_match(code, "gnaf_add\\(\\s*con,\\s*data.table\\(")
 })

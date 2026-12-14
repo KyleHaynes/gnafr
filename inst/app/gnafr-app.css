@@ -410,3 +410,4 @@ ol.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direct
 .g-areas tr > th:first-child { width: 26%; min-width: 9em; }
 .g-areas tr.differ th, .g-areas tr.differ td { background: rgba(217, 119, 6, .12); }
 .g-areas td.unsure { font-style: italic; }
+.g-grid-2 { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }

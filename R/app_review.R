@@ -641,6 +641,20 @@
         selected = as.character(rec$best$run_id %||% runs$run_id[1L]), width = "100%"))))
 }
 
+# The parts of a custom address, read from the text of a row placed by hand,
+# for the reviewer to check before it is added to the lookup.
+.APP_REVIEW_CUSTOM_PARTS <- c(flat_type = "Unit type", flat_number = "Unit number", number_first = "Street number",
+                              street_name = "Street name", street_type = "Street type", locality_name = "Suburb or town",
+                              state = "State", postcode = "Postcode")
+.app_review_custom_parts <- function(text) {
+  text <- as.character(text)
+  p <- if (length(text) == 1L && !is.na(text) && nzchar(trimws(text))) address_parse(text) else NULL
+  v <- function(k) { x <- if (is.null(p)) NA else p[[paste0("in_", k)]][1L]; if (is.null(x) || is.na(x)) "" else as.character(x) }
+  list(flat_type = v("flat_type"), flat_number = v("flat_number"), number_first = v("number_first"),
+       street_name = v("street_name"), street_type = v("street_type"), locality_name = v("locality"),
+       state = v("state"), postcode = v("postcode"))
+}
+
 .app_review_record_ui <- function(rec, pick, address_col = "", read_only = FALSE, areas = NULL) {
   if (is.null(rec)) return(.app_hint("Choose a row from the queue."))
   s <- rec$state
@@ -677,8 +691,11 @@
     else shiny::div(class = "alert alert-warning py-2 mb-2",
       shiny::tags$b("No match. "), (.app_term("match_status", .app_val(cands[1L], "match_status")) %||% list(short = ""))$short,
       " Search again with the address fixed, place it on the map, mark it can't geocode, flag it to come back to, or exclude it."),
-    if (identical(outcome, "manual")) shiny::div(class = "g-hint", sprintf("Placed by hand at %.6f, %.6f%s.",
-      s$latitude, s$longitude, if (!is.na(s$address_label)) paste0(": ", s$address_label) else "")),
+    if (identical(outcome, "manual")) shiny::div(class = "g-row", style = "align-items:center;gap:8px;",
+      shiny::div(class = "g-hint", style = "margin:0;", sprintf("Placed by hand at %.6f, %.6f%s.",
+        s$latitude, s$longitude, if (!is.na(s$address_label)) paste0(": ", s$address_label) else "")),
+      if (!read_only) .app_input(shiny::actionButton, "review_add_custom", "Add as a custom address…",
+        icon = shiny::icon("plus"), class = "btn-sm btn-outline-secondary")),
     if (identical(outcome, "edited")) shiny::div(class = "g-hint", "Found by searching for ",
       shiny::tags$code(s$edited_text), "."),
     if (!read_only) .app_review_search_ui(rec, address_col),
@@ -1465,6 +1482,62 @@
     decide("manual", point = pt, label = label, note = note_now(), move = TRUE)
     record("Place a row by hand", "Review", .app_r_call("gnaf_project_decide", c("project", as.character(row), "\"manual\"",
       sprintf("point = c(%.6f, %.6f)", pt[1L], pt[2L]), if (nzchar(label)) paste("label =", .app_r_value(label)))))
+  })
+
+  # A row placed by hand, added to the lookup as a custom address so the same
+  # address matches next time. Only when asked, with the parts checked first.
+  shiny::observeEvent(input$review_add_custom, {
+    r <- rec()
+    shiny::req(r, identical(r$state$outcome, "manual"))
+    col <- .app_na(.project_meta(project(), "address_col"), "")
+    text <- .app_na(r$state$address_label, if (nzchar(col) && col %in% names(r$input)) .app_na(as.character(r$input[[col]][1L]), "") else "")
+    parts <- .app_review_custom_parts(text)
+    shiny::showModal(shiny::modalDialog(title = sprintf("Add row %d as a custom address", r$row),
+      shiny::p(sprintf("At latitude %.6f, longitude %.6f, the point placed by hand.", r$state$latitude, r$state$longitude)),
+      shiny::div(class = "g-grid-2", lapply(names(.APP_REVIEW_CUSTOM_PARTS), function(k)
+        shiny::textInput(paste0("review_cust_", k), .APP_REVIEW_CUSTOM_PARTS[[k]], value = parts[[k]], width = "100%"))),
+      .app_hint(paste("Read from the text; check each part. Saved in the lookup's custom addresses, so this address",
+                      "matches in later batches and projects. If it was wrong, remove it in R with gnaf_remove_custom().")),
+      footer = shiny::tagList(shiny::modalButton("Cancel"),
+                              shiny::actionButton("review_cust_ok", "Add to the lookup", class = "btn-primary")),
+      easyClose = TRUE))
+  })
+  shiny::observeEvent(input$review_cust_ok, {
+    r <- rec()
+    shiny::req(r, identical(r$state$outcome, "manual"))
+    con <- current_con()
+    if (is.null(con)) return(shiny::showNotification("Open a lookup first.", type = "warning"))
+    if (isTRUE(connection_info()$read_only))
+      return(shiny::showNotification("The lookup is open read-only. Reopen it without Read-only to add addresses.", type = "warning"))
+    v <- lapply(stats::setNames(names(.APP_REVIEW_CUSTOM_PARTS), names(.APP_REVIEW_CUSTOM_PARTS)),
+                function(k) toupper(trimws(input[[paste0("review_cust_", k)]] %||% "")))
+    need <- c("number_first", "street_name", "street_type", "locality_name", "state", "postcode")
+    if (any(!nzchar(unlist(v[need]))))
+      return(shiny::showNotification("Fill in the street number, street name and type, suburb, state and postcode.", type = "error"))
+    flat <- trimws(paste(v$flat_type, v$flat_number))
+    label <- paste0(if (nzchar(flat)) paste0(flat, " "), v$number_first, " ", v$street_name, " ", v$street_type, ", ",
+                    v$locality_name, " ", v$state, " ", v$postcode)
+    rows <- data.table::as.data.table(c(lapply(v, function(x) if (nzchar(x)) x else NA_character_),
+      list(longitude = r$state$longitude, latitude = r$state$latitude, address_label = label)))
+    shiny::removeModal()
+    ok <- tryCatch({
+      if (!DBI::dbExistsTable(con, "custom_addresses")) gnaf_init(con)
+      gnaf_add(con, rows)
+      TRUE
+    }, error = function(e) { shiny::showNotification(conditionMessage(e), type = "error", duration = NULL); FALSE })
+    if (!ok) return()
+    info <- connection_info()
+    info$status <- tryCatch(gnaf_status(con), error = function(e) info$status)
+    connection_info(info)
+    keep <- names(rows)[!vapply(rows, function(x) all(is.na(x)), logical(1))]
+    record("Add a row placed by hand as a custom address", "Review", .app_r_call("gnaf_add", c("con",
+      .app_r_call("data.table", vapply(keep, function(k) paste(k, "=", .app_r_value(rows[[k]])), "")))))
+    pid <- tryCatch(DBI::dbGetQuery(con, paste(
+      "SELECT address_detail_pid FROM custom_addresses WHERE address_label = ?",
+      "ORDER BY TRY_CAST(substr(address_detail_pid, 8) AS BIGINT) DESC NULLS LAST LIMIT 1"), params = list(label))$address_detail_pid,
+      error = function(e) character())
+    shiny::showNotification(sprintf("Added %s to the lookup%s. It matches from the next batch.", label,
+                                    if (length(pid)) paste0(" as ", pid) else ""), type = "message", duration = 8)
   })
 
   # ---- applying one decision to rows like it ----

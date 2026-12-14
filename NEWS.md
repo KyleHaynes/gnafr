@@ -43,6 +43,9 @@
   street in other suburbs, or click the map to place it by hand. **Geocode
   again** re-matches every row nobody has decided, for example after building
   a newer lookup. ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- A row you placed by hand can be added to the lookup as a custom address,
+  after you check its parts, so the same address matches next time.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
 
 ## Boundary layers
 
