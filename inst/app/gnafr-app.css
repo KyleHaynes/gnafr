@@ -340,3 +340,7 @@ ol.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direct
 .g-step-x { flex: none; border: 0; background: none; color: var(--g-muted); padding: 2px 4px; border-radius: 4px; }
 .g-step-x:hover { color: var(--g-danger, #dc2626); background: rgba(220,38,38,.08); }
 .g-script { max-height: 70vh; overflow: auto; white-space: pre; }
+
+/* A file read for matching: its first rows and the columns picked. */
+.g-import { margin-top: 8px; }
+.g-import-head { margin-top: 6px; max-height: 230px; overflow: auto; }

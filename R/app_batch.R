@@ -9,15 +9,27 @@
 # has a fixed cost of a few seconds, so pieces are large.
 .APP_BATCH_CHUNK <- 100000L
 
-.app_batch_input <- function(mode, addresses, pids, path = NULL) {
-  csv <- NULL
+# The inputs of a batch: one row per input, its address and its ID. A file
+# (`mode = "csv"`, CSV or RDS) is read from `path` unless `data` holds it
+# already; `address_col` and `pid_col` name its columns, and default to the
+# ones picked last time for the same columns, or the best guess. The table
+# read travels as attr(, "data"), for the download joined to the matches.
+.app_batch_input <- function(mode, addresses, pids, path = NULL, address_col = NULL, pid_col = NULL,
+                             data = NULL, name = NULL) {
+  table <- NULL
   if (identical(mode, "csv")) {
-    if (is.null(path) || !nzchar(path) || !file.exists(path)) stop("Choose an address CSV first.")
-    rows <- csv <- .app_read_batch_csv(path)
-    if (!any(c("address", "address_detail_pid") %in% names(rows)))
-      stop("The CSV needs an address column, an address_detail_pid column, or both.")
-    addresses <- rows[["address"]]
-    pids <- rows[["address_detail_pid"]]
+    table <- data %||% .app_read_table(path, name %||% path)
+    if (is.null(address_col) && is.null(pid_col)) {
+      start <- .app_start_columns(table)
+      address_col <- start$address
+      pid_col <- start$pid
+    }
+    if (!nzchar(address_col %||% "") && !nzchar(pid_col %||% "")) stop(paste(
+      "No column of addresses was found. Choose the address column (or an address ID column) under the file.",
+      sprintf("The file's columns are %s.", paste0("\"", names(table), "\"", collapse = ", "))), call. = FALSE)
+    inputs <- .app_table_inputs(table, address_col, pid_col)
+    addresses <- inputs$address
+    pids <- inputs$pid
   } else {
     lines <- function(x) strsplit(x %||% "", "\\r?\\n", perl = TRUE)[[1L]]
     addresses <- lines(addresses)
@@ -33,8 +45,11 @@
   }
   rows <- data.table(address = clean(addresses), pid = clean(pids))
   if (all(is.na(rows$address) & is.na(rows$pid))) stop("Enter an address or an address ID.")
-  .app_check_batch_addresses(rows$address, csv, attr(csv, "notes"))
-  attr(rows, "notes") <- attr(csv, "notes")
+  .app_check_batch_addresses(rows$address, table, attr(table, "notes"),
+                             if (nzchar(address_col %||% "")) address_col else "address")
+  attr(rows, "notes") <- attr(table, "notes")
+  attr(rows, "data") <- table
+  if (!is.null(table)) attr(rows, "columns") <- list(address = address_col %||% "", pid = pid_col %||% "")
   rows
 }
 
@@ -114,6 +129,31 @@
   stderr = if (isTRUE(options$verbose)) "" else NULL)
 }
 
+# The batch's own rows, saved beside its matches for the joined download. A
+# pasted batch is its addresses and IDs. `.gnafr_row` is the input_id.
+.app_save_batch_table <- function(writer, table, directory) {
+  table <- data.table::copy(data.table::as.data.table(table))
+  if (identical(names(table), c("address", "pid"))) {
+    data.table::setnames(table, "pid", "address_detail_pid")
+    keep <- names(table)[vapply(table, function(v) any(!is.na(v)), logical(1))]
+    table <- table[, keep, with = FALSE]
+  }
+  data.table::set(table, j = ".gnafr_row", value = seq_len(nrow(table)))
+  duckdb::duckdb_register(writer, "batch_input", as.data.frame(table), overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(writer, "batch_input"), silent = TRUE))
+  DBI::dbExecute(writer, sprintf("COPY batch_input TO %s (FORMAT PARQUET)",
+                                 .sql_string(file.path(directory, "input.parquet"))))
+  invisible(TRUE)
+}
+
+# Every input row with the chosen match columns, in input order.
+.app_joined_sql <- function(directory, cols, have) {
+  select <- .gnaf_output_select(cols, have)
+  sprintf("SELECT i.* EXCLUDE (\".gnafr_row\")%s FROM read_parquet(%s) i LEFT JOIN %s m ON m.input_id = i.\".gnafr_row\" ORDER BY i.\".gnafr_row\"",
+          if (length(select)) paste0(", ", paste(select, collapse = ", ")) else "",
+          .sql_string(file.path(directory, "input.parquet")), .app_best_sql(directory))
+}
+
 .app_records <- function(directory, table) {
   stopifnot(table %in% c("matches", "parsed"))
   sprintf("read_parquet(%s, union_by_name = true)",
@@ -179,16 +219,18 @@
       shiny::p("Match many addresses at once: paste them, upload a CSV, or name a CSV on the computer running R. Large files run in the background, so the app stays usable; results are paged from disk, never all loaded into the browser."))),
     bslib::layout_columns(col_widths = c(7, 5),
       bslib::card(.app_card_header("1. Your addresses", .app_info(title = "Input",
-          shiny::tags$p("Paste one address per line, or use a CSV with a column called ", shiny::tags$code("address"),
-                        ", one called ", shiny::tags$code("address_detail_pid"), ", or both. Other columns are ignored and the rows keep their order."),
+          shiny::tags$p("Paste one address per line, or use a CSV or RDS file (a data frame saved with ", shiny::tags$code("saveRDS()"),
+                        "). The file's first rows are shown so you can check it was read correctly, and you pick the column that holds the addresses, an address ID column, or both. The rows keep their order."),
+          shiny::tags$p("Your rows with their best match gives the whole file back with the match columns added, each starting ", shiny::tags$code("gnafr_"), "."),
           shiny::tags$p("Uploads are limited to 100 MiB (set ", shiny::tags$code("options(shiny.maxRequestSize = ...)"),
                         " to change it). A path on this computer has no limit."))),
         bslib::card_body(
-          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "CSV file" = "csv"),
+          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "A file (CSV or RDS)" = "csv"),
               selected = "csv", inline = TRUE),
           shiny::conditionalPanel("input.batch_mode === 'csv'",
-            ctl(shiny::fileInput, "batch_file", "Upload a CSV", accept = ".csv", width = "100%"),
-            ctl(shiny::textInput, "batch_path", "Or a CSV on this computer", placeholder = "C:/data/addresses.csv")),
+            ctl(shiny::fileInput, "batch_file", "Upload a CSV or RDS file", accept = .APP_IMPORT_TYPES, width = "100%"),
+            ctl(shiny::textInput, "batch_path", "Or a file on this computer", placeholder = "C:/data/addresses.csv"),
+            shiny::uiOutput("batch_file_preview")),
           shiny::conditionalPanel("input.batch_mode !== 'csv'",
             ctl(shiny::textAreaInput, "addresses", "Addresses, one per line", rows = 9, width = "100%",
                 placeholder = paste(names(.APP_EXAMPLES)[1:4], collapse = "\n")),
@@ -210,7 +252,15 @@
           shiny::div(class = "g-row",
             ctl(shiny::downloadButton, "download_results", "All rows", class = "btn-sm btn-outline-primary"),
             ctl(shiny::downloadButton, "download_top", "Best match only", class = "btn-sm btn-outline-primary"),
-            ctl(shiny::downloadButton, "download_review", "Needs a check", class = "btn-sm btn-outline-primary"))))),
+            ctl(shiny::downloadButton, "download_review", "Needs a check", class = "btn-sm btn-outline-primary")),
+          shiny::div(class = "g-row", style = "margin-top:6px;align-items:flex-end;",
+            ctl(shiny::downloadButton, "download_joined", "Your rows with their best match", class = "btn-sm btn-primary"),
+            shiny::div(style = "width:110px;", ctl(shiny::selectInput, "joined_format", NULL, .GNAF_OUTPUT_FORMATS,
+                                                   selected = "csv"))),
+          shiny::tags$details(shiny::tags$summary(class = "g-hint", "Match columns to add"),
+            ctl(shiny::selectizeInput, "joined_cols", NULL, choices = .app_batch_col_choices(.GNAF_OUTPUT_COLUMNS),
+                selected = .GNAF_OUTPUT_COLUMNS, multiple = TRUE, width = "100%",
+                options = list(plugins = list("remove_button", "drag_drop"))))))),
     shiny::uiOutput("batch_summary"),
     bslib::navset_card_underline(id = "batch_tabs", full_screen = TRUE,
       bslib::nav_panel("Results", value = "results",
@@ -325,6 +375,22 @@
   counter <- shiny::reactiveVal(list())
   shiny::observe(session$sendCustomMessage("gnafr-busy", !is.null(active())))
 
+  # The file named on the page, read once and shown, so its columns can be
+  # picked before matching. An upload wins over a typed path.
+  typed_path <- shiny::debounce(shiny::reactive(trimws(input$batch_path %||% "")), 600)
+  file_source <- shiny::reactive({
+    if (!is.null(input$batch_file)) return(list(path = input$batch_file$datapath, name = input$batch_file$name,
+                                                upload = input$batch_file$name))
+    p <- typed_path()
+    if (nzchar(p) && file.exists(p) && !dir.exists(p)) list(path = p, name = p, upload = NULL)
+  })
+  file_table <- shiny::reactive({
+    src <- file_source()
+    if (is.null(src)) return(NULL)
+    tryCatch(.app_read_table(src$path, src$name), error = function(e) e)
+  })
+  output$batch_file_preview <- shiny::renderUI(.app_import_preview_ui(file_table(), "batch"))
+
   clear <- function() {
     previous <- completed()
     completed(NULL)
@@ -385,15 +451,27 @@
     job <- list(directory = directory, path = NULL, id = basename(directory), started = Sys.time())
     tryCatch({
       options <- match_options()
+      file <- src <- NULL
+      if (identical(input$batch_mode, "csv")) {
+        src <- file_source()
+        file <- file_table()
+        if (is.null(src)) stop(if (nzchar(trimws(input$batch_path %||% "")))
+          sprintf("There is no file at %s.", trimws(input$batch_path)) else "Choose a CSV or RDS file first.", call. = FALSE)
+        if (inherits(file, "error")) stop(file)
+      }
       rows <- .app_batch_input(input$batch_mode, input$addresses, input$address_detail_pid,
-                               input$batch_file$datapath %||% input$batch_path)
+                               src$path, input$batch_address_col, input$batch_pid_col, data = file, name = src$name)
+      cols <- attr(rows, "columns")
+      if (!is.null(cols)) .app_remember_columns(names(file), cols$address, cols$pid)
       dir.create(directory)
+      .app_save_batch_table(reader, file %||% rows, directory)
       job$total <- nrow(rows)
       job$notes <- attr(rows, "notes")
       notes(NULL)
-      job$script <- list(mode = input$batch_mode, rows = rows, opts = options,
+      job$script <- list(mode = input$batch_mode, rows = rows, opts = options, columns = cols,
                          path = if (is.null(input$batch_file)) trimws(input$batch_path %||% ""),
                          upload = input$batch_file$name)
+      rows <- rows[, list(address, pid)]   # the worker needs only these
       info <- connection_info()
       path <- info$path
       if (isTRUE(prefs()$background) && app_state$owns_connection && !identical(path, ":memory:") &&
@@ -633,6 +711,23 @@
   output$download_top <- download("best", "top")
   output$download_review <- download("needs-a-check", "review")
   output$download_view <- download("view", "view")
+  joined_name <- NULL
+  output$download_joined <- shiny::downloadHandler(
+    filename = function() {
+      joined_name <<- sprintf("gnafr-with-matches-%s.%s", format(Sys.time(), "%Y%m%d-%H%M%S"),
+                              .app_choice(input$joined_format, .GNAF_OUTPUT_FORMATS, "csv"))
+      joined_name
+    },
+    content = function(file) {
+      run <- shiny::req(completed())
+      cols <- intersect(if (length(input$joined_cols)) input$joined_cols else .GNAF_OUTPUT_COLUMNS, fields())
+      format <- .app_choice(input$joined_format, .GNAF_OUTPUT_FORMATS, "csv")
+      .gnaf_write_query(reader, .app_joined_sql(run$directory, cols, fields()), file, format)
+      if (!is.null(run$script_name))
+        record("Download your rows with their best match", "Batch",
+               .app_script_joined(run$script_name, cols, joined_name %||% basename(file), format),
+               why = "Your own rows in their own order, with the match columns added under a gnafr_ prefix.")
+    })
 
   session$onSessionEnded(function() {
     job <- shiny::isolate(active())

@@ -16,6 +16,12 @@
   says what it is doing while you wait. ([#54](https://github.com/KyleHaynes/gnafr/issues/54))
 - In an opened Batch result, and in the other small tables, the headings now
   line up with their columns. ([#59](https://github.com/KyleHaynes/gnafr/issues/59))
+- Batch now takes RDS files as well as CSV. It shows the file's first rows so
+  you can check it was read correctly, and you pick the address column (and
+  an ID column) yourself. Your pick is remembered for files with the same
+  columns. A new download gives your whole file back, in its own order, with
+  the best match added in columns starting `gnafr_`, as CSV, RDS or Parquet.
+  ([#56](https://github.com/KyleHaynes/gnafr/issues/56))
 
 # gnafr 2026.12.13.02
 

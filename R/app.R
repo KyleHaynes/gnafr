@@ -7,14 +7,16 @@
 #'   each candidate, the verdict (accept, accept with changes or review), how
 #'   its confidence was worked out point by point, the checks that apply, and
 #'   every source's point on a map. The same search is shown as R code.
-#' * **Batch**: paste addresses or use a CSV. In the background, a batch is
+#' * **Batch**: paste addresses or use a CSV or RDS file, picking its address
+#'   column from a preview. In the background, a batch is
 #'   matched in pieces (100,000 addresses unless changed under Settings), with
 #'   progress, and can be cancelled. With a connection passed in (`con =`) or background jobs
 #'   off, it is matched in one go and the app waits until it finishes. Results come with a
 #'   summary (how many to accept, check or review), a table that filters,
 #'   searches and sorts across every page, a map, how each input was read,
 #'   a text comparison, and downloads of every
-#'   row, the best match per address, or only those that need a check.
+#'   row, the best match per address, only those that need a check, or your
+#'   own rows with the best match added in `gnafr_` columns.
 #' * **Database**: build the lookup from G-NAF and Queensland's PLI, add your
 #'   own addresses or a named source, remove a source, rebuild indexes and
 #'   clear the match cache.

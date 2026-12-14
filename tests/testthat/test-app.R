@@ -262,23 +262,6 @@ test_that("every label the matcher returns has a plain explanation", {
   expect_match(as.character(.app_term_badge("action", "review")), paste0("#", .app_anchor("action", "review")), fixed = TRUE)
 })
 
-.app_test_db <- function(path) {
-  con <- gnaf_connect(path)
-  gnaf_init(con)
-  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
-    address_detail_pid = c("G1", "G2"), address_label = c("10 TEST ROAD, BRISBANE QLD 4000", "12 TEST ROAD, BRISBANE QLD 4000"),
-    number_first = c(10L, 12L), street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
-    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
-  gnaf_disconnect(con)
-}
-
-.app_test_settings <- function(session) {
-  session$setInputs(max_results = 2L, min_score = 40L, w_postcode = 12, w_suburb = 12,
-    w_street_name = 16, w_street_type = 10, w_number = 30, w_flat = 20, normalize = TRUE,
-    fallback_threshold = 90L, cache_threshold = 95L, locality_fallback = TRUE,
-    street_number_fallback = TRUE, include_custom = TRUE, include_aliases = TRUE,
-    scoring = "ladder", sources = TRUE, cache = FALSE)
-}
 
 test_that("the R script repeats what was done in the app", {
   path <- tempfile(fileext = ".duckdb")
