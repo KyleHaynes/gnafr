@@ -953,6 +953,11 @@ gnaf_project_bulk <- function(project, row, by = c("text", "tie", "street"), ove
     postcode = v("postcode"),
     building = .app_na(v("building_name"), ""),
     lot = .app_na(v("lot_number"), ""))
+  # Boundary layers the candidates carry (geocoded with geographies): a tie
+  # that crosses a boundary matters for that layer.
+  layers <- sub("_certain$", "", grep("_certain$", names(r), value = TRUE))
+  layers <- layers[paste0(layers, "_code") %in% names(r)]
+  for (l in layers) parts[[l]] <- .app_na(v(paste0(l, "_code")), "")
   differs <- names(parts)[vapply(parts, function(x) length(unique(x)) > 1L, logical(1))]
   shown <- lapply(parts[differs], function(x) unique(trimws(x)))
   lng <- suppressWarnings(as.numeric(r$longitude))
@@ -1007,11 +1012,31 @@ gnaf_project_progress <- function(project) {
     select[i] <- sub("CASE WHEN p.blank", sprintf("CASE WHEN d.outcome = 'manual' THEN d.%s WHEN p.blank", k), select[i],
                      fixed = TRUE)
   }
+  # Boundary layers the project was geocoded with: each layer's code, name
+  # and whether it is certain. A tie or close call nobody has decided whose
+  # candidates fall in different areas is not certain for that layer.
+  geo <- sub("_certain$", "", grep("_certain$", have, value = TRUE))
+  geo <- geo[paste0(geo, "_code") %in% have & paste0(geo, "_name") %in% have]
+  select <- select[!sub(".* AS \"gnafr_(.*)\"$", "\\1", select) %in% c(paste0(geo, "_code"), paste0(geo, "_name"),
+                                                                       paste0(geo, "_certain"))]
+  qi <- function(k) as.character(DBI::dbQuoteIdentifier(con, k))
+  geo_select <- unlist(lapply(geo, function(g) c(
+    sprintf("CASE WHEN p.blank THEN NULL ELSE m.%s END AS %s", qi(paste0(g, "_code")), qi(paste0("gnafr_", g, "_code"))),
+    sprintf("CASE WHEN p.blank THEN NULL ELSE m.%s END AS %s", qi(paste0(g, "_name")), qi(paste0("gnafr_", g, "_name"))),
+    sprintf("CASE WHEN p.blank THEN NULL WHEN d.outcome IS NULL AND coalesce(t.%s, FALSE) THEN FALSE ELSE m.%s END AS %s",
+            qi(paste0(g, "_split")), qi(paste0(g, "_certain")), qi(paste0("gnafr_", g, "_certain"))))))
+  select <- c(select, geo_select)
+  ties <- if (length(geo)) paste0(
+    "t AS (SELECT c.gnafr_row, ", paste(sprintf("count(DISTINCT c.%s) > 1 AS %s", qi(paste0(geo, "_code")),
+                                                qi(paste0(geo, "_split"))), collapse = ", "),
+    " FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row AND b.run_id = c.run_id",
+    " WHERE c.matched AND b.in_queue AND c.confidence > b.confidence - ", .LADDER$ambiguous_gap, " GROUP BY 1),")
   # A row shown a search's results but not decided keeps what the geocoding
   # found: a search result counts only once someone accepts it.
   searched <- nrow(DBI::dbGetQuery(con, "SELECT 1 FROM runs WHERE pass = 'search' LIMIT 1")) > 0L
   paste(
     "WITH d AS (SELECT * FROM decisions QUALIFY row_number() OVER (PARTITION BY gnafr_row ORDER BY decision_id DESC) = 1),",
+    ties,
     if (searched) paste(
       "g AS (SELECT gnafr_row, run_id, match_rank FROM candidates",
       "  WHERE run_id IN (SELECT run_id FROM runs WHERE pass <> 'search')",
@@ -1033,6 +1058,7 @@ gnaf_project_progress <- function(project) {
     "FROM input i LEFT JOIN p USING (gnafr_row) LEFT JOIN d ON d.gnafr_row = i.gnafr_row",
     "LEFT JOIN candidates m ON m.gnafr_row = p.gnafr_row AND m.run_id = p.run_id",
     "  AND m.match_rank IS NOT DISTINCT FROM p.match_rank AND (m.matched OR p.match_rank IS NULL)",
+    if (length(geo)) "LEFT JOIN t ON t.gnafr_row = i.gnafr_row",
     if (!isTRUE(excluded)) "WHERE coalesce(d.included, TRUE)",
     "ORDER BY i.gnafr_row")
 }

@@ -224,6 +224,35 @@ Use `gnaf_add_geography()` to calculate a new layer from polygons, or
 removes a layer and its registration. See the [SA2 walkthrough](reports/example_usage.MD#add-sa2-variables-to-the-database)
 for a complete example.
 
+### Boundary layers
+
+gnafr comes with a list of 32 Queensland boundary layers: SA1 to SA4, council
+areas, school catchments, electorates, police and health regions, and others.
+Download the ones you want and work out each address's area once. After that,
+matches can carry the areas:
+
+```r
+gnaf_boundary_layers()                  # the list, and what is downloaded or added
+gnaf_boundary_download(c("lga_2026", "primary_catchments_2026"))
+gnaf_add_boundary(con, "lga_2026")      # about a minute for all of Queensland
+results <- gnaf_match(addresses, con, geographies = "lga_2026")
+# lga_2026_code, lga_2026_name, lga_2026_certain
+```
+
+To add your own boundary file (GeoPackage, shapefile, zipped shapefile,
+GeoJSON, KML or a CSV with a WKT column), read it first and name its code and
+name columns:
+
+```r
+shapes <- gnaf_boundary_read("my_regions.gpkg", code_col = "REGION_ID", name_col = "REGION_NAME")
+gnaf_add_boundary(con, shapes, name = "my_regions")
+```
+
+`_certain` is `FALSE` when an address is within 10 m of an edge or in two
+overlapping areas. The app's Database page does the same steps, and the Review
+page draws the layers and flags ties whose candidates fall in different areas.
+See `?gnaf_boundaries` and the [speed and counts report](reports/BOUNDARY_LAYERS.md).
+
 ### Shiny geocoder
 
 Launch an interactive geocoding app against the same DuckDB database:
@@ -474,6 +503,7 @@ Other things worth ruling out on a machine that crashes:
 | Maintenance | `gnaf_canonicalize_street_types()`, `gnaf_build_street_aliases()`, `gnaf_rebuild_locality_index()`, `gnaf_rebuild_street_type_index()`, `gnaf_rebuild_exact_index()`, `gnaf_rebuild_det_keys()` |
 | Match cache | `gnaf_cache_status()`, `gnaf_cache_history()`, `gnaf_cache_sample()`, `gnaf_cache_rollback()`, `gnaf_cache_clear()` |
 | Geographies | `gnaf_add_geography()`, `gnaf_register_geography()`, `gnaf_list_geographies()`, `gnaf_join_geographies()`, `gnaf_geography_coverage()`, `gnaf_remove_geography()` |
+| Boundary layers | `gnaf_boundary_layers()`, `gnaf_boundary_download()`, `gnaf_boundary_read()`, `gnaf_add_boundary()`, `gnaf_list_boundaries()`, `gnaf_boundary_areas()`, `gnaf_remove_boundary()` |
 | Spatial & app | `gnaf_app()`, `gnaf_threshold_filter()`, `gnaf_add_spatial()`, `spatial_lookup()`, `plot_boundaries_heatmap()`, `read_shapefile()`, `subset_shapefile()` |
 | Viewing data | `View()`, `View2()` |
 | Testing | `address_perturb_sample()` |

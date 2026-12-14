@@ -66,10 +66,55 @@
           .app_locked(ctl(shiny::actionButton, "rebuild_det", "Rebuild one-slip keys", class = "btn-sm btn-outline-secondary")),
           .app_locked(ctl(shiny::actionButton, "rebuild_locality", "Rebuild suburb index", class = "btn-sm btn-outline-secondary")),
           .app_locked(ctl(shiny::actionButton, "clear_cache", "Clear match cache", class = "btn-sm btn-outline-danger")))),
-      card("Boundary layers", .app_info(title = "Geographies",
-          shiny::tags$p("Boundary layers (SA2, local government area, ...) let a match carry the area it falls in. Add them in R with ",
-                        shiny::tags$code("gnaf_add_geography()"), "; then pick them in Settings.")),
+      card("Boundary layers", .app_info(title = "Boundary layers",
+          shiny::tags$p("The areas an address falls in: ABS statistical areas (SA1 to SA4), council areas, school catchments, electorates, police and health regions. Pick layers in the list, download them, then add them to the lookup."),
+          shiny::tags$p("Adding a layer works out once which area every address point is in, so matching with it later costs almost nothing. Queensland takes from a few seconds to a few minutes a layer. Then pick the layers in Settings, under Add areas from boundary layers, and they appear in Batch, Review and the exports."),
+          shiny::tags$p("A point within 10 m of a boundary, or in two overlapping areas (some school catchments), is marked uncertain, because the address point itself is only so precise."),
+          shiny::tags$p("If a download is blocked (a work firewall), download the file by hand from the publisher's page and put it in the folder: the message says which file and where. The folder can be a shared copy.")),
+        shiny::div(class = "g-row", style = "align-items:flex-end;",
+          shiny::div(style = "flex:1;min-width:240px;", ctl(shiny::textInput, "boundary_dir", "Folder for downloaded layers",
+                                                            value = gnaf_boundary_dir(), width = "100%")),
+          shiny::div(style = "padding-bottom:16px;", ctl(shiny::actionButton, "boundary_dir_set", "Use this folder",
+                                                         class = "btn-sm btn-outline-secondary"))),
+        reactable::reactableOutput("boundary_table"),
+        shiny::div(class = "g-row", style = "margin-top:8px;",
+          .app_locked(ctl(shiny::actionButton, "boundary_download", "Download", icon = shiny::icon("download"),
+                          class = "btn-sm btn-outline-primary")),
+          .app_locked(ctl(shiny::actionButton, "boundary_add", "Add to the lookup", icon = shiny::icon("layer-group"),
+                          class = "btn-sm btn-primary")),
+          .app_locked(ctl(shiny::actionButton, "boundary_remove", "Remove from the lookup", icon = shiny::icon("trash"),
+                          class = "btn-sm btn-outline-danger"))),
+        shiny::uiOutput("boundary_attribution"),
+        shiny::tags$details(class = "g-more-filters", shiny::tags$summary("A boundary file of your own"),
+          ctl(shiny::textInput, "boundary_file", "File", width = "100%",
+              placeholder = "C:/data/catchments.gpkg, .shp, .zip, .geojson, .kml or .csv with WKT"),
+          shiny::div(class = "g-row", style = "align-items:flex-end;",
+            ctl(shiny::actionButton, "boundary_preview", "Look at it", class = "btn-sm btn-outline-secondary"),
+            shiny::div(style = "width:160px;", ctl(shiny::textInput, "boundary_name", "Name in the lookup", placeholder = "catchments"))),
+          shiny::uiOutput("boundary_file_preview")),
+        .app_label("Registered geographies"),
         reactable::reactableOutput("geographies_table"))))
+}
+
+# The catalogue, for the Database page: what each layer is, where it is from,
+# and whether it is downloaded or in the lookup.
+.app_boundary_table <- function(cat) {
+  d <- data.frame(layer = cat$layer, title = cat$title, kind = cat$kind, publisher = cat$publisher,
+                  edition = cat$edition, licence = cat$licence, areas = cat$features - cat$empty,
+                  downloaded = ifelse(cat$downloaded, "\u2713", ""),
+                  size_mb = if ("size_mb" %in% names(cat)) cat$size_mb else NA_real_,
+                  in_lookup = if ("in_lookup" %in% names(cat)) ifelse(cat$in_lookup, "\u2713", "") else "",
+                  stringsAsFactors = FALSE)
+  reactable::reactable(d, selection = "multiple", onClick = "select", compact = TRUE, searchable = TRUE,
+    groupBy = NULL, pagination = TRUE, defaultPageSize = 8, theme = .gnaf_reactable_theme(),
+    defaultColDef = reactable::colDef(na = "\u2014"),
+    columns = list(layer = reactable::colDef(show = FALSE), title = reactable::colDef(name = "Layer", minWidth = 200),
+                   kind = reactable::colDef(name = "Kind", minWidth = 130), publisher = reactable::colDef(name = "Publisher", minWidth = 150),
+                   edition = reactable::colDef(name = "Edition", width = 70), licence = reactable::colDef(name = "Licence", minWidth = 100),
+                   areas = reactable::colDef(name = "Areas", width = 70, format = reactable::colFormat(separators = TRUE)),
+                   downloaded = reactable::colDef(name = "Downloaded", width = 95, align = "center"),
+                   size_mb = reactable::colDef(name = "MB", width = 65, format = reactable::colFormat(digits = 1)),
+                   in_lookup = reactable::colDef(name = "In lookup", width = 80, align = "center")))
 }
 
 # Counts for the overview tiles: one scan of the address table.
@@ -145,7 +190,156 @@
     con <- shiny::req(current_con())
     g <- tryCatch(as.data.frame(gnaf_list_geographies(con)), error = function(e) data.frame())
     if (!nrow(g)) g <- data.frame(note = "No boundary layers are registered.")
+    else g$columns <- vapply(g$columns, paste, "", collapse = ", ")
     reactable::reactable(g, compact = TRUE, pagination = FALSE, theme = .gnaf_reactable_theme())
+  })
+
+  # ---- boundary layers ----
+  boundary_dir <- shiny::reactiveVal(gnaf_boundary_dir())
+  shiny::observeEvent(input$boundary_dir_set, {
+    d <- trimws(input$boundary_dir %||% "")
+    if (!nzchar(d)) return()
+    options(gnafr.boundary_dir = d)
+    boundary_dir(gnaf_boundary_dir())
+    record("Use a folder for boundary layers", "Database", sprintf("options(gnafr.boundary_dir = %s)", .app_r_value(d)))
+    shiny::showNotification(paste("Boundary layers go in", boundary_dir()), type = "message")
+  })
+  boundaries <- shiny::reactive({
+    refreshed()
+    connection_info()
+    con <- current_con()
+    tryCatch(gnaf_boundary_layers(boundary_dir(), con), error = function(e) gnaf_boundary_layers(boundary_dir()))
+  })
+  output$boundary_table <- reactable::renderReactable(.app_boundary_table(boundaries()))
+  picked <- function() {
+    i <- reactable::getReactableState("boundary_table", "selected")
+    if (!length(i)) { shiny::showNotification("Pick one or more layers in the list first.", type = "warning"); return(NULL) }
+    boundaries()$layer[i]
+  }
+  writable <- function() {
+    if (!isTRUE(connection_info()$read_only)) return(TRUE)
+    shiny::showNotification("The database is open read-only. Reopen it without Read-only to change it.", type = "warning")
+    FALSE
+  }
+  changed_lookup <- function() {
+    info <- connection_info()
+    info$status <- tryCatch(gnaf_status(current_con()), error = function(e) info$status)
+    info$boundary_changes <- (info$boundary_changes %||% 0) + 1   # so pages showing the layers refresh
+    connection_info(info)
+    refreshed(refreshed() + 1L)
+  }
+  shiny::observeEvent(input$boundary_download, {
+    shiny::req(is.null(busy()))
+    layers <- picked()
+    if (is.null(layers)) return()
+    res <- shiny::withProgress(message = "Downloading boundary layers", value = 0, {
+      gnaf_boundary_download(layers, boundary_dir(), quiet = TRUE, progress = function(done, total, layer)
+        shiny::setProgress(done / total, detail = if (nzchar(layer)) layer else NULL))
+    })
+    record("Download boundary layers", "Database", .app_r_call("gnaf_boundary_download", .app_r_value(layers)))
+    refreshed(refreshed() + 1L)
+    for (i in seq_len(nrow(res)))
+      shiny::showNotification(paste0(res$layer[i], ": ", res$message[i]), type = if (res$ok[i]) "message" else "error",
+                              duration = if (res$ok[i]) 6 else NULL)
+  })
+  shiny::observeEvent(input$boundary_add, {
+    shiny::req(is.null(busy()), current_con())
+    layers <- picked()
+    if (is.null(layers) || !writable()) return()
+    cat <- boundaries()
+    missing <- layers[!cat$downloaded[match(layers, cat$layer)]]
+    if (length(missing)) return(shiny::showNotification(paste("Download these first:", paste(missing, collapse = ", ")),
+                                                        type = "warning"))
+    con <- current_con()
+    shiny::withProgress(message = "Adding boundary layers", value = 0, {
+      for (j in seq_along(layers)) {
+        shiny::setProgress((j - 1) / length(layers), detail = paste(layers[j], "- reading"))
+        r <- tryCatch(gnaf_add_boundary(con, layers[j], dir = boundary_dir(), replace = TRUE, verbose = FALSE,
+          progress = function(done, total) shiny::setProgress((j - 1 + done / total) / length(layers),
+                                                              detail = sprintf("%s - %s of %s points", layers[j],
+                                                                               format(done, big.mark = ","), format(total, big.mark = ",")))),
+          error = function(e) e)
+        if (inherits(r, "error")) shiny::showNotification(paste0(layers[j], ": ", conditionMessage(r)), type = "error", duration = NULL)
+        else shiny::showNotification(sprintf("%s: %s points in an area, %s uncertain (two areas, or near an edge). %.0f s.",
+          layers[j], format(r$in_an_area, big.mark = ","), format(r$near_edge + r$in_two_or_more, big.mark = ","), r$seconds),
+          type = "message", duration = 8)
+      }
+    })
+    record("Add boundary layers to the lookup", "Database", paste(vapply(layers, function(l)
+      .app_r_call("gnaf_add_boundary", c("con", .app_r_value(l), "replace = TRUE")), ""), collapse = "\n"),
+      why = "Works out once which area every address is in, so matches can carry the areas.")
+    changed_lookup()
+  })
+  shiny::observeEvent(input$boundary_remove, {
+    shiny::req(is.null(busy()), current_con())
+    layers <- picked()
+    if (is.null(layers) || !writable()) return()
+    for (l in layers) gnaf_remove_boundary(current_con(), l)
+    record("Remove boundary layers", "Database", paste(sprintf("gnaf_remove_boundary(con, %s)", .app_r_value(layers)), collapse = "\n"))
+    changed_lookup()
+    shiny::showNotification(paste("Removed:", paste(layers, collapse = ", ")), type = "message")
+  })
+  output$boundary_attribution <- shiny::renderUI({
+    refreshed()
+    connection_info()
+    con <- current_con()
+    b <- if (is.null(con)) NULL else tryCatch(gnaf_list_boundaries(con), error = function(e) NULL)
+    if (is.null(b) || !nrow(b)) return(NULL)
+    shiny::div(class = "g-hint", style = "margin-top:8px;", shiny::tags$b("In the lookup: "),
+      lapply(seq_len(nrow(b)), function(i) shiny::tags$span(
+        if (i > 1) "; ", b$title[i], if (!is.na(b$publisher[i])) paste0(", ", b$publisher[i]),
+        if (!is.na(b$edition[i])) paste0(" (", b$edition[i], ")"),
+        if (!is.na(b$licence[i])) paste0(", ", b$licence[i]),
+        if (!is.na(b$source_url[i])) shiny::tagList(", ", shiny::tags$a(href = b$source_url[i], target = "_blank",
+                                                                         rel = "noopener", "source")))),
+      ". Show this attribution wherever you use the areas.")
+  })
+  # A file of the user's own: look at its columns, pick the code and name.
+  own <- shiny::reactiveVal(NULL)
+  shiny::observeEvent(input$boundary_preview, {
+    path <- trimws(input$boundary_file %||% "")
+    x <- tryCatch(.boundary_read_file(path), error = function(e) e)
+    if (inherits(x, "error")) { own(NULL); return(shiny::showNotification(conditionMessage(x), type = "error")) }
+    own(list(path = path, shapes = x))
+    if (!nzchar(trimws(input$boundary_name %||% "")))
+      shiny::updateTextInput(session, "boundary_name", value = tolower(gsub("[^A-Za-z0-9]+", "_", tools::file_path_sans_ext(basename(path)))))
+  })
+  output$boundary_file_preview <- shiny::renderUI({
+    o <- own()
+    if (is.null(o)) return(NULL)
+    attrs <- sf::st_drop_geometry(o$shapes)
+    cols <- names(attrs)
+    guess <- function(p) { k <- grep(p, cols, ignore.case = TRUE, value = TRUE); if (length(k)) k[1] else cols[1] }
+    shiny::tagList(
+      shiny::div(class = "g-hint", sprintf("%s areas, datum %s. First rows:", format(nrow(attrs), big.mark = ","),
+                                          sf::st_crs(o$shapes)$input %||% "unknown")),
+      shiny::div(class = "g-kv-wrap", shiny::tags$table(class = "g-kv",
+        shiny::tags$tr(lapply(cols, shiny::tags$th)),
+        lapply(seq_len(min(3L, nrow(attrs))), function(i) shiny::tags$tr(lapply(cols, function(k)
+          shiny::tags$td(substr(as.character(attrs[[k]][i]), 1, 40))))))),
+      shiny::div(class = "g-row", style = "align-items:flex-end;",
+        shiny::div(style = "width:200px;", shiny::selectInput("boundary_code_col", "Area code", cols, selected = guess("code|_id$"))),
+        shiny::div(style = "width:200px;", shiny::selectInput("boundary_name_col", "Area name", cols, selected = guess("name"))),
+        shiny::div(style = "padding-bottom:16px;", .app_locked(shiny::actionButton("boundary_add_own", "Add to the lookup",
+                                                                                     class = "btn-sm btn-primary")))))
+  })
+  shiny::observeEvent(input$boundary_add_own, {
+    o <- own()
+    shiny::req(o, current_con(), is.null(busy()))
+    if (!writable()) return()
+    name <- trimws(input$boundary_name %||% "")
+    r <- shiny::withProgress(message = "Adding the layer", value = 0, tryCatch({
+      shapes <- .boundary_standard(o$shapes, input$boundary_code_col, input$boundary_name_col)
+      gnaf_add_boundary(current_con(), shapes, name = name, replace = TRUE, verbose = FALSE,
+                        progress = function(done, total) shiny::setProgress(done / total))
+    }, error = function(e) e))
+    if (inherits(r, "error")) return(shiny::showNotification(conditionMessage(r), type = "error", duration = NULL))
+    record("Add a boundary file to the lookup", "Database", paste(
+      sprintf("areas <- gnaf_boundary_read(%s, code_col = %s, name_col = %s)", .app_r_value(o$path),
+              .app_r_value(input$boundary_code_col), .app_r_value(input$boundary_name_col)),
+      sprintf("gnaf_add_boundary(con, areas, name = %s, replace = TRUE)", .app_r_value(name)), sep = "\n"))
+    changed_lookup()
+    shiny::showNotification(sprintf("%s: %s points in an area.", name, format(r$in_an_area, big.mark = ",")), type = "message")
   })
   output$upkeep_status <- shiny::renderUI({
     k <- counts()

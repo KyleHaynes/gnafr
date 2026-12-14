@@ -402,3 +402,11 @@ ol.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direct
 .g-review-search { margin: 6px 0 8px; border: 1px dashed var(--bs-border-color, #ccd); border-radius: 8px; padding: 4px 10px; }
 .g-review-search > summary { cursor: pointer; font-size: .9rem; color: var(--bs-secondary-color, #556); }
 .g-review-search[open] > summary { margin-bottom: 6px; }
+
+/* Review: the areas of each candidate */
+.g-areas-wrap { max-height: none; overflow-x: auto; }
+.g-areas { table-layout: auto; }
+.g-areas th, .g-areas td { font-size: .82rem; vertical-align: top; width: auto; min-width: 7em; word-break: normal; overflow-wrap: anywhere; }
+.g-areas tr > th:first-child { width: 26%; min-width: 9em; }
+.g-areas tr.differ th, .g-areas tr.differ td { background: rgba(217, 119, 6, .12); }
+.g-areas td.unsure { font-style: italic; }

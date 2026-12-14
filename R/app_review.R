@@ -380,6 +380,8 @@
             bslib::card_body(
               ctl(shiny::radioButtons, "review_map_mode", NULL, inline = TRUE,
                   c("This record" = "record", "Everything the filter shows" = "all"), selected = "record"),
+              ctl(shiny::selectizeInput, "review_layers", NULL, choices = NULL, multiple = TRUE, width = "100%",
+                  options = list(placeholder = "Boundary layers to draw", plugins = list("remove_button"))),
               leaflet::leafletOutput("review_map", height = 420), shiny::uiOutput("review_map_note"),
               shiny::uiOutput("review_links")))))),
     shiny::conditionalPanel("output.review_open === true && output.review_ready !== true",
@@ -506,6 +508,47 @@
     shiny::tags$span(class = "g-hint", style = "margin:0;", sprintf(" Candidates %s.", paste(t$ranks, collapse = ", "))))
 }
 
+# The areas each candidate is in, from the boundary layers in the lookup, and
+# whether the tied or close candidates fall in different areas.
+.app_review_areas_ui <- function(rec, areas, layers) {
+  if (is.null(areas) || !nrow(areas) || !nrow(layers)) return(NULL)
+  m <- rec$cands[matched %in% TRUE]
+  if (!nrow(m)) return(NULL)
+  m <- utils::head(m[order(match_rank)], 6L)
+  title <- stats::setNames(.app_na(layers$title, layers$name), layers$name)
+  cell <- function(pid, l) {
+    a <- areas[address_detail_pid == pid & layer == l]
+    if (!nrow(a)) return(list(text = "\u2014", key = "", unsure = FALSE))
+    list(text = paste(unique(a$name), collapse = " | "), key = paste(sort(unique(a$code)), collapse = "|"),
+         unsure = nrow(a) > 1L || any(a$near_edge %in% TRUE))
+  }
+  used <- intersect(layers$name, unique(areas$layer))
+  t <- .project_rivals(rec$cands)
+  rival_pids <- if (!is.null(t)) m$address_detail_pid[m$match_rank %in% t$ranks] else character()
+  split <- same <- character()
+  rows <- lapply(used, function(l) {
+    cells <- lapply(m$address_detail_pid, cell, l = l)
+    keys <- vapply(cells, `[[`, "", "key")
+    differ <- length(rival_pids) >= 2L && length(unique(keys[m$address_detail_pid %in% rival_pids])) > 1L
+    if (length(rival_pids) >= 2L) { if (differ) split <<- c(split, title[[l]]) else same <<- c(same, title[[l]]) }
+    shiny::tags$tr(class = if (differ) "differ",
+      shiny::tags$th(title[[l]]),
+      lapply(cells, function(c) shiny::tags$td(class = if (c$unsure) "unsure", c$text,
+        if (c$unsure) shiny::tags$span(class = "g-hint", style = "margin:0;", " (near an edge or in two areas)"))))
+  })
+  note <- if (length(split)) shiny::div(class = "g-tie tied", shiny::tags$b("The tie crosses a boundary: "),
+      sprintf("the candidates are in different %s, so for %s it matters which you pick.",
+              paste(split, collapse = ", "), if (length(split) > 1L) "these layers" else "this layer"),
+      if (length(same)) sprintf(" They share %s.", paste(same, collapse = ", ")))
+    else if (length(same)) shiny::div(class = "g-tie", shiny::tags$b("The tie does not cross a boundary: "),
+      sprintf("every candidate is in the same %s, so for %s the answer is the same whichever you pick.",
+              paste(same, collapse = ", "), if (length(same) > 1L) "these layers" else "this layer"))
+  shiny::tagList(note, shiny::tags$details(class = "g-review-parts", open = if (length(split)) NA,
+    shiny::tags$summary(sprintf("Areas (%d layer%s)", length(used), if (length(used) == 1L) "" else "s")),
+    shiny::div(class = "g-kv-wrap g-areas-wrap", shiny::tags$table(class = "g-kv g-areas",
+      shiny::tags$tr(shiny::tags$th(""), lapply(m$match_rank, function(k) shiny::tags$th(paste0("#", k)))), rows))))
+}
+
 # The candidates as a table to click, with the selected and the chosen marked.
 .app_review_cands_ui <- function(cands, pick, chosen_pid = NA) {
   m <- cands[matched %in% TRUE]
@@ -565,7 +608,7 @@
         selected = as.character(rec$best$run_id %||% runs$run_id[1L]), width = "100%"))))
 }
 
-.app_review_record_ui <- function(rec, pick, address_col = "", read_only = FALSE) {
+.app_review_record_ui <- function(rec, pick, address_col = "", read_only = FALSE, areas = NULL) {
   if (is.null(rec)) return(.app_hint("Choose a row from the queue."))
   s <- rec$state
   cands <- rec$cands
@@ -596,6 +639,7 @@
     .app_label("Your row"), shiny::div(class = "g-kv-wrap", original),
     .app_label(sprintf("Candidates (%d)", nrow(matched))),
     .app_review_tie_ui(rec),
+    areas,
     if (nrow(matched)) .app_review_cands_ui(cands, if (nrow(sel)) sel$match_rank else NA, s$address_detail_pid)
     else shiny::div(class = "alert alert-warning py-2 mb-2",
       shiny::tags$b("No match. "), (.app_term("match_status", .app_val(cands[1L], "match_status")) %||% list(short = ""))$short,
@@ -1182,9 +1226,29 @@
     k <- suppressWarnings(as.integer(id))
     if (length(k) == 1L && !is.na(k)) set_pick(k)
   })
+  # Boundary layers in the lookup, and the areas of this record's candidates.
+  boundary_layers <- shiny::reactive({
+    connection_info()
+    con <- current_con()
+    if (is.null(con)) return(data.table::data.table(name = character(), title = character()))
+    tryCatch(gnaf_list_boundaries(con), error = function(e) data.table::data.table(name = character(), title = character()))
+  })
+  shiny::observeEvent(boundary_layers(), {
+    b <- boundary_layers()
+    shiny::updateSelectizeInput(session, "review_layers", choices = stats::setNames(b$name, .app_na(b$title, b$name)),
+                                selected = intersect(shiny::isolate(input$review_layers), b$name))
+  })
+  rec_areas <- shiny::reactive({
+    r <- rec()
+    con <- current_con()
+    if (is.null(con) || !nrow(boundary_layers())) return(NULL)
+    gnaf_boundary_areas(con, r$cands[matched %in% TRUE]$address_detail_pid)
+  })
   output$review_record <- shiny::renderUI({
     p <- project()
-    .app_review_record_ui(rec(), pick(), .app_na(.project_meta(p, "address_col"), ""), p$read_only)
+    r <- rec()
+    .app_review_record_ui(r, pick(), .app_na(.project_meta(p, "address_col"), ""), p$read_only,
+                          tryCatch(.app_review_areas_ui(r, rec_areas(), boundary_layers()), error = function(e) NULL))
   })
 
   # ---- decisions ----
@@ -1377,6 +1441,7 @@
     project()
     framed <<- NA_integer_
     map <- leaflet::leaflet(options = leaflet::leafletOptions(preferCanvas = TRUE))
+    map <- leaflet::addMapPane(map, "areas", zIndex = 350)    # under the points, so they stay clickable
     map <- leaflet::addTiles(map, group = "Street map")
     map <- leaflet::addProviderTiles(map, "Esri.WorldImagery", group = "Satellite")
     map <- leaflet::addLayersControl(map, baseGroups = c("Street map", "Satellite"),
@@ -1458,6 +1523,31 @@
     if (!nrow(pts)) return()
     leaflet::fitBounds(leaflet::leafletProxy("review_map", session), min(pts$longitude), min(pts$latitude),
                        max(pts$longitude), max(pts$latitude), options = list(padding = c(30, 30), maxZoom = 17))
+  })
+  # Boundary layers drawn around what is on show: this record's candidates,
+  # or every row the filter shows. Hover an area for its name.
+  shiny::observe({
+    shiny::req(map_ready())
+    proxy <- leaflet::clearGroup(leaflet::leafletProxy("review_map", session), "areas")
+    layers <- input$review_layers
+    con <- current_con()
+    if (!length(layers) || is.null(con)) return()
+    pts <- if (map_all()) all_points() else {
+      r <- rec()
+      m <- r$cands[matched %in% TRUE & is.finite(longitude) & is.finite(latitude)]
+      if (!nrow(m) && identical(r$state$outcome, "manual")) data.frame(longitude = r$state$longitude, latitude = r$state$latitude) else m
+    }
+    if (is.null(pts) || !nrow(pts)) return()
+    pad <- if (map_all()) 0.002 else 0.01
+    box <- c(min(pts$longitude) - pad, min(pts$latitude) - pad, max(pts$longitude) + pad, max(pts$latitude) + pad)
+    colours <- c("#7c3aed", "#d97706", "#0891b2", "#be123c", "#15803d")
+    for (i in seq_along(layers)) {
+      s <- tryCatch(.boundary_shapes_in(con, layers[i], box), error = function(e) NULL)
+      if (is.null(s)) next
+      proxy <- leaflet::addPolygons(proxy, data = s, group = "areas", color = colours[(i - 1L) %% length(colours) + 1L],
+        weight = 2, opacity = .8, fillOpacity = .04, options = leaflet::pathOptions(pane = "areas"), label = sprintf("%s: %s (%s)", layers[i], s$name, s$code),
+        highlightOptions = leaflet::highlightOptions(weight = 3, fillOpacity = .12, bringToFront = FALSE))
+    }
   })
   output$review_map_note <- shiny::renderUI({
     if (!is.na(placing())) return(shiny::div(class = "g-hint", shiny::tags$b("Click the map where this address is."),

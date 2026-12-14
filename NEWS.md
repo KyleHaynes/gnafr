@@ -44,6 +44,20 @@
   again** re-matches every row nobody has decided, for example after building
   a newer lookup. ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
 
+## Boundary layers
+
+- The Database page lists 32 Queensland boundary layers (SA1 to SA4, council
+  areas, school catchments, electorates, police and health regions and more),
+  with their publisher and licence. Pick some to download and add, or add a
+  boundary file of your own. ([#25](https://github.com/KyleHaynes/gnafr/issues/25), [#58](https://github.com/KyleHaynes/gnafr/issues/58))
+- Once a layer is added, matches can carry each address's area, with a note
+  when it is uncertain: near a boundary, in two overlapping areas, or a tie
+  whose candidates fall in different areas. Batch counts these per layer.
+  ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
+- On the Review page you can draw layers on the map, see each candidate's
+  areas, and see whether a tie crosses a boundary, so you know when it matters
+  which one you pick. ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
+
 ## Reading addresses
 
 - A suburb written with `EST` for East, West, Nest or Estate, such as

@@ -209,6 +209,28 @@
     out$multi_source <- as.numeric(s$multi)
     out$far <- as.numeric(s$far)
   }
+  # Boundary layers: how many best matches have a certain area, and how many
+  # do not (two areas, near an edge, or a tie whose candidates are in
+  # different areas).
+  layers <- sub("_certain$", "", grep("_certain$", fields, value = TRUE))
+  layers <- layers[paste0(layers, "_code") %in% fields]
+  if (length(layers)) {
+    matches <- .app_records(directory, "matches")
+    gap <- .LADDER$ambiguous_gap
+    out$areas <- data.table::rbindlist(lapply(layers, function(l) {
+      code <- DBI::dbQuoteIdentifier(reader, paste0(l, "_code"))
+      certain <- DBI::dbQuoteIdentifier(reader, paste0(l, "_certain"))
+      split <- if ("confidence" %in% fields) sprintf(paste(
+        "(SELECT count(*) FROM (SELECT m.input_id FROM %s m JOIN %s b USING (input_id)",
+        "WHERE m.matched AND b.matched AND b.status IN ('tied', 'ambiguous') AND m.confidence > b.confidence - %d",
+        "GROUP BY 1 HAVING count(DISTINCT m.%s) > 1))"), matches, best, gap, code) else "0"
+      d <- q(sprintf(paste("SELECT count(*) FILTER (WHERE %s) AS certain, count(*) FILTER (WHERE NOT %s) AS unsure,",
+                           "count(*) FILTER (WHERE %s IS NULL) AS none, %s AS tie FROM %s b WHERE matched"),
+                     certain, certain, certain, split, best))
+      data.table::data.table(layer = l, certain = as.numeric(d$certain), unsure = as.numeric(d$unsure),
+                             none = as.numeric(d$none), tie = as.numeric(d$tie))
+    }))
+  }
   out
 }
 
@@ -337,6 +359,14 @@
       if (s$ladder) card("What to do with them", .app_info(title = "Actions",
           shiny::tags$p("The suggested action for each input's best candidate. Click an action for its full meaning, or tick it in the Action filter below to list those rows.")),
         .app_bars(s$action, labels("action", s$action), tones("action"), tips("action"), hrefs("action"))),
+      if (!is.null(s$areas) && nrow(s$areas)) card("Areas", .app_info(title = "Boundary layers",
+          shiny::tags$p("For each layer added in Settings: best matches with one area away from any edge (certain), those near an edge or in two overlapping areas (less certain: the address point itself is only so precise), those in no area, and ties or close calls whose candidates fall in different areas, where it matters which is picked.")),
+        shiny::tags$table(class = "g-kv g-areas",
+          shiny::tags$tr(shiny::tags$th("Layer"), shiny::tags$th("Certain"), shiny::tags$th("Near an edge or in two"),
+                         shiny::tags$th("In none"), shiny::tags$th("Tie across a boundary")),
+          lapply(seq_len(nrow(s$areas)), function(i) { a <- s$areas[i]; f <- function(v) format(v, big.mark = ",")
+            shiny::tags$tr(shiny::tags$th(a$layer), shiny::tags$td(f(a$certain)), shiny::tags$td(f(a$unsure)),
+                           shiny::tags$td(f(a$none)), shiny::tags$td(class = if (a$tie > 0) "unsure", f(a$tie))) }))),
       if (s$ladder) card("Confidence", .app_info(title = "Confidence bands",
           shiny::tags$p("How confident the best candidates are. 95 is where Accept starts and 90 where Accept with changes starts, but a tie or close call is always Review, whatever its confidence, so these counts need not match the actions.")),
         .app_bars(s$band, band_labels[names(s$band)], band_tones)),
