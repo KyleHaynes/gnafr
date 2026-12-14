@@ -49,6 +49,7 @@
   chunk_size = list(default = .APP_BATCH_CHUNK, kind = "numeric",
     tip = "How many addresses a background batch matches at a time. Larger is faster; smaller shows progress sooner and uses less memory.",
     more = c("Speed: every piece pays the same start-up cost, and small pieces are matched less efficiently, so many small pieces are much slower overall. 100,000 suits most work.",
+             "In one test on one desktop, 100,000 addresses took 65 seconds in one piece, 66 in pieces of 50,000, 86 in pieces of 25,000 and 148 in pieces of 10,000. So 50,000 gives a halfway update almost free.",
              "Seeing progress: the progress bar and time left only move when a piece finishes. A batch no bigger than one piece shows no progress until it is done.",
              "Your computer: each piece is held in memory until it is saved. If a large batch runs short of memory or the computer becomes sluggish, use smaller pieces.",
              "The answers are the same whatever the size.")),
