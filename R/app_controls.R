@@ -152,6 +152,10 @@
 # A button that is switched off while a batch runs.
 .app_locked <- function(tag) htmltools::tagAppendAttributes(tag, `data-gnafr-lock` = "true")
 
+# A slow button: once pressed it shows `text` with a spinner, and cannot be
+# pressed again, until the app has answered (see gnafr-app.js).
+.app_go <- function(text, tag) htmltools::tagAppendAttributes(tag, `data-gnafr-go` = text)
+
 # ---- Settings ---------------------------------------------------------------
 
 .APP_ALIAS_CHOICES <- c(

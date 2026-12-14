@@ -182,6 +182,7 @@
         var target = el.matches("button, input") ? el : el.querySelector("button, input");
         if (target) target.disabled = !!running;
       });
+      if (window.gnafrGo) window.gnafrGo.batch(!!running);
     });
     Shiny.addCustomMessageHandler("gnafr-panel", function (value) { showPanel(value); window.scrollTo(0, 0); });
   });
@@ -285,4 +286,87 @@ document.addEventListener("click", function (e) {
 
   window.gnafrCells = { badge: badge, meter: meter, chips: chips, address: address, action: action,
                         inspect: inspect, details: details, esc: esc };
+})();
+
+// ---- slow buttons: say at once that the press registered -------------------
+// A button inside [data-gnafr-go] shows that text with a spinner, and cannot be
+// pressed again, until the server has answered. Nothing here waits for the
+// server, which may be too busy to say anything for a while. Match addresses
+// also stays that way while its batch runs.
+(function () {
+  var going = [];
+
+  function spin(button, text) {
+    button.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>';
+    button.appendChild(document.createTextNode(text));
+    button.disabled = true;
+  }
+  function note(text) {
+    var el = document.getElementById("batch_now");
+    if (el) el.textContent = text;
+  }
+  function reading() {
+    var csv = document.querySelector('input[name="batch_mode"][value="csv"]');
+    if (csv && csv.checked) {
+      var file = document.getElementById("batch_file"), path = document.getElementById("batch_path");
+      var name = file && file.files && file.files.length ? file.files[0].name :
+                 path && path.value.trim() ? path.value.trim() : "";
+      return name ? "Reading " + name + "\u2026" : "Checking the input\u2026";
+    }
+    var box = document.getElementById("addresses");
+    var n = box ? box.value.split("\n").filter(function (x) { return x.trim(); }).length : 0;
+    return n ? "Reading " + n.toLocaleString() + (n === 1 ? " pasted address\u2026" : " pasted addresses\u2026")
+             : "Checking the input\u2026";
+  }
+  function restore(item) {
+    going = going.filter(function (x) { return x !== item; });
+    item.button.innerHTML = item.html;
+    item.button.disabled = document.documentElement.classList.contains("gnafr-busy") &&
+                           !!item.button.closest("[data-gnafr-lock]");
+    if (item.button.id === "run_match") note("");
+  }
+  function start(button, text) {
+    if (going.some(function (x) { return x.button === button; })) return;
+    going.push({ button: button, html: button.innerHTML, answered: false, batch: false });
+    spin(button, text);
+    if (button.id === "run_match") {
+      note(reading());
+      // The last run's message; the server sends the new one.
+      var last = document.getElementById("batch_status");
+      if (last) last.textContent = "";
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest ? e.target.closest("[data-gnafr-go] button") : null;
+    if (!button || button.disabled || !window.Shiny) return;
+    var text = button.closest("[data-gnafr-go]").getAttribute("data-gnafr-go");
+    // After Shiny has seen the click.
+    setTimeout(function () { start(button, text); }, 0);
+  }, true);
+
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.jQuery) return;
+    // Idle only counts after the server has been busy since the press.
+    jQuery(document).on("shiny:busy", function () {
+      going.forEach(function (x) { x.answered = true; });
+    });
+    jQuery(document).on("shiny:idle", function () {
+      going.slice().forEach(function (x) { if (x.answered && !x.batch) restore(x); });
+    });
+    jQuery(document).on("shiny:disconnected", function () { going.slice().forEach(restore); });
+  });
+
+  window.gnafrGo = {
+    batch: function (running) {
+      going.slice().forEach(function (x) {
+        if (x.button.id !== "run_match") return;
+        if (running) {
+          x.batch = true;
+          note("");
+          spin(x.button, "Matching\u2026");
+        } else if (x.batch) restore(x);
+      });
+    }
+  };
 })();

@@ -52,6 +52,7 @@
     DBI::dbExecute(writer, sprintf("COPY part TO %s (FORMAT PARQUET)", .sql_string(file)))
   }
   on.exit(try(duckdb::duckdb_unregister(writer, "part"), silent = TRUE))
+  file.create(file.path(directory, sprintf("stage-save-%09d", end)))
   write_part(parsed, "parsed")
   write_part(result, "matches")
   sum(result$matched %in% TRUE & result$match_rank %in% 1L)
@@ -66,11 +67,26 @@
   matched <- 0L
   for (start in seq.int(1L, nrow(rows), by = chunk)) {
     end <- min(start + chunk - 1L, nrow(rows))
+    file.create(file.path(directory, sprintf("stage-match-%09d", end)))
     matched <- matched + .app_match_batch(con, writer, rows[start:end], options, directory, start)
     # The app reads these marks for its progress bar.
     file.create(file.path(directory, sprintf("done-%09d", end)))
   }
   matched
+}
+
+# What a background batch is doing, for the status line: the worker leaves a
+# mark as it starts matching a piece and as it starts saving it.
+.app_stage_text <- function(directory, done, total) {
+  marks <- list.files(directory, "^stage-")
+  current <- marks[as.integer(sub("^stage-[a-z]+-", "", marks)) > done]
+  so_far <- sprintf("%s of %s inputs done.", format(done, big.mark = ",", trim = TRUE),
+                    format(total, big.mark = ",", trim = TRUE))
+  if (any(startsWith(current, "stage-save"))) return(paste("Saving results.", so_far))
+  if (length(current)) return(paste("Matching.", so_far))
+  if (done == 0L) return(sprintf("Starting R in the background and opening the database, to match %s %s.",
+                                 format(total, big.mark = ",", trim = TRUE), if (total == 1L) "input" else "inputs"))
+  so_far
 }
 
 # Earlier DuckDB versions lack the connection-count table function. The
@@ -167,7 +183,8 @@
           shiny::tags$p("Uploads are limited to 100 MiB (set ", shiny::tags$code("options(shiny.maxRequestSize = ...)"),
                         " to change it). A path on this computer has no limit."))),
         bslib::card_body(
-          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "CSV file" = "csv"), inline = TRUE),
+          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "CSV file" = "csv"),
+              selected = "csv", inline = TRUE),
           shiny::conditionalPanel("input.batch_mode === 'csv'",
             ctl(shiny::fileInput, "batch_file", "Upload a CSV", accept = ".csv", width = "100%"),
             ctl(shiny::textInput, "batch_path", "Or a CSV on this computer", placeholder = "C:/data/addresses.csv")),
@@ -180,9 +197,11 @@
         bslib::card_body(
           shiny::uiOutput("batch_settings"),
           shiny::div(class = "g-row", style = "margin-top:6px;",
-            .app_locked(ctl(shiny::actionButton, "run_match", "Match addresses", icon = shiny::icon("play"),
-                            class = "btn-primary g-btn-go")),
+            .app_go("Starting\u2026", .app_locked(ctl(shiny::actionButton, "run_match", "Match addresses",
+                                                icon = shiny::icon("play"), class = "btn-primary g-btn-go"))),
             shiny::uiOutput("batch_cancel", inline = TRUE)),
+          # Filled by the browser the moment the button is pressed.
+          shiny::div(id = "batch_now", class = "g-hint", role = "status"),
           shiny::uiOutput("batch_progress"),
           shiny::div(class = "g-hint", shiny::textOutput("batch_status")),
           shiny::uiOutput("batch_notes"),
@@ -355,7 +374,12 @@
   }
 
   shiny::observeEvent(input$run_match, {
-    shiny::req(is.null(active()), current_con())
+    if (!is.null(active())) return()
+    status("")   # the last run's message goes
+    if (is.null(current_con())) {
+      shiny::showNotification("Open a database first, on the Home tab.", type = "warning")
+      return()
+    }
     directory <- tempfile("run-", tmpdir = root)
     job <- list(directory = directory, path = NULL, id = basename(directory), started = Sys.time())
     tryCatch({
@@ -385,7 +409,7 @@
       }
       status(if (is.null(job$worker))
         sprintf("Matching %s inputs. The app is busy until they are done.", format(job$total, big.mark = ","))
-        else sprintf("Matching 0 of %s inputs.", format(job$total, big.mark = ",")))
+        else .app_stage_text(directory, 0L, job$total))
       active(job)
     }, error = function(e) finish(job, error = e))
   })
@@ -415,8 +439,7 @@
         marks <- list.files(job$directory, "^done-")
         done <- if (length(marks)) max(as.integer(sub("done-", "", marks))) else 0L
         counter(list(done = done, total = job$total, started = job$started))
-        status(sprintf("Matched %s of %s inputs.", format(done, big.mark = ","),
-                       format(job$total, big.mark = ",")))
+        status(.app_stage_text(job$directory, done, job$total))
         shiny::invalidateLater(500, session)
       } else if (!isTRUE(job$shown)) {
         # Let the browser show that the batch has started before this process
@@ -435,6 +458,7 @@
   output$batch_progress <- shiny::renderUI({
     k <- counter()
     if (length(k)) {
+      shiny::invalidateLater(1000, session)   # keeps the time so far moving
       share <- if (k$total) 100 * k$done / k$total else 0
       secs <- as.numeric(difftime(Sys.time(), k$started, units = "secs"))
       rate <- if (secs > 0 && k$done) k$done / secs else NA
@@ -454,7 +478,8 @@
   output$batch_summary <- shiny::renderUI({
     run <- completed()
     if (is.null(run)) return(.app_empty("No batch has been matched yet",
-      shiny::tags$p("Paste some addresses above and press ", shiny::tags$b("Match addresses"), ". You will get:"),
+      shiny::tags$p("Choose a CSV above, or switch to Paste addresses, then press ", shiny::tags$b("Match addresses"),
+                    ". You will get:"),
       shiny::tags$ul(shiny::tags$li("a summary of what to do with them: how many to accept, check or review;"),
         shiny::tags$li("a table of every result with its action, confidence, level and match codes, filterable and searchable across all pages;"),
         shiny::tags$li("a map of the results, coloured by action;"),

@@ -135,9 +135,11 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
 
     open <- function(path, read_only = FALSE) {
       tryCatch({
-        app_state$con <- gnaf_connect(path, read_only = read_only)
+        # Also runs as the session starts, where reactive values cannot be read.
+        connection <- gnaf_connect(path, read_only = read_only)
+        app_state$con <- connection
         app_state$owns_connection <- TRUE
-        connection_info(list(connected = TRUE, path = path, status = gnaf_status(app_state$con),
+        connection_info(list(connected = TRUE, path = path, status = gnaf_status(connection),
                              read_only = read_only))
         TRUE
       }, error = function(e) {

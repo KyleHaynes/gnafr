@@ -1,3 +1,18 @@
+# gnafr (unreleased)
+
+## Geocoder app
+
+- Starting the app with a database (`gnaf_app(db_path = ...)`, as the quick
+  start does) opens it again. Before, it started with no database and you had
+  to press Open. ([#62](https://github.com/KyleHaynes/gnafr/issues/62))
+- The Batch page now opens ready for a CSV file. Pasting addresses is one
+  click away. ([#53](https://github.com/KyleHaynes/gnafr/issues/53))
+- Pressing Match addresses, Search, Build or Add the PLI now shows straight
+  away that the button was pressed, and it can't be pressed twice. A batch also
+  says what it is doing while you wait. ([#54](https://github.com/KyleHaynes/gnafr/issues/54))
+- In an opened Batch result, and in the other small tables, the headings now
+  line up with their columns. ([#59](https://github.com/KyleHaynes/gnafr/issues/59))
+
 # gnafr 2026.12.13.02
 
 ## Geocoder app

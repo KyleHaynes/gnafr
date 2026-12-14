@@ -20,6 +20,26 @@ test_that("app connections react to reconnects and release owned connections", {
   expect_false(DBI::dbIsValid(owned))
 })
 
+test_that("gnaf_app(db_path = ) opens the database as a session starts", {
+  path <- tempfile(fileext = ".duckdb")
+  con <- gnaf_connect(path)
+  gnaf_init(con)
+  gnaf_disconnect(con)
+  on.exit(unlink(path), add = TRUE)
+  opened <- FALSE
+  testthat::local_mocked_bindings(gnaf_status = function(con) {
+    opened <<- DBI::dbIsValid(con)
+    NULL
+  })
+  # Not testServer(): it lets the server read reactive values that a running
+  # app refuses to (#62).
+  server <- gnaf_app(db_path = path, mode = "work", run = FALSE)$serverFuncSource()
+  session <- shiny::MockShinySession$new()
+  on.exit(session$close(), add = TRUE)
+  shiny::withReactiveDomain(session, server(session$input, session$output, session))
+  expect_true(opened)
+})
+
 test_that("app sessions leave caller-owned connections open", {
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)
