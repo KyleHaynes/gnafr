@@ -56,6 +56,13 @@ rather not write R:
   a text comparison, and downloads of every
   row, the best match per address, only those that need a check, or your
   own rows with the best match added in `gnafr_` columns.
+* **Review**: a whole job, saved as a project file (see [gnaf_project]):
+  start it from a CSV or RDS file, geocode it in two passes, go through
+  the addresses that need a look one at a time (candidates side by side, a
+  map with Street View links, accept, choose, can't geocode, flag, exclude,
+  notes, undo and keyboard shortcuts), and export your rows with the
+  matches and every decision. Reopening a project puts you back where you
+  were.
 * **Database**: build the lookup from G-NAF and Queensland's PLI, add your
   own addresses or a named source, remove a source, rebuild indexes and
   clear the match cache.

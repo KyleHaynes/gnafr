@@ -15,6 +15,8 @@
 .APP_REVIEW_OUTCOMES <- list(
   accepted = list(label = "Accepted", tone = "good"),
   chosen = list(label = "Chosen", tone = "info"),
+  edited = list(label = "Edited and accepted", tone = "good"),
+  manual = list(label = "Placed by hand", tone = "info"),
   cant_geocode = list(label = "Can't geocode", tone = "bad"),
   automatic = list(label = "Accepted automatically", tone = "muted"),
   not_reviewed = list(label = "To review", tone = "warn"))
@@ -29,8 +31,17 @@
   " FROM best b LEFT JOIN (SELECT * FROM decisions",
   "   QUALIFY row_number() OVER (PARTITION BY gnafr_row ORDER BY decision_id DESC) = 1) d USING (gnafr_row)) s")
 
-# The filter on that state, from the page's controls.
-.app_review_where <- function(show = "todo", actions = character(), search = "") {
+# Ties and close calls, the rows most worth a person's choice.
+.APP_REVIEW_STATUS <- c("Tied" = "tied", "Close call" = "ambiguous")
+
+.APP_REVIEW_SORT <- c("Row order" = "row", "Lowest confidence first" = "confidence", "Suburb" = "suburb",
+                      "Ties first" = "ties")
+
+# The filter on that state, from the page's controls. `group` is a list of
+# `by` and `key` (rows in one group, see .project_group_sql()); `con` is
+# needed with it.
+.app_review_where <- function(show = "todo", actions = character(), search = "", status = character(),
+                              levels = character(), conf = NULL, suburbs = character(), group = NULL, con = NULL) {
   w <- switch(show %||% "todo",
     todo = "s.in_queue AND s.outcome IS NULL",
     queue = "s.in_queue",
@@ -42,6 +53,18 @@
   parts <- c(if (length(named)) sprintf("(s.matched AND s.action IN (%s))", paste(.sql_string(named), collapse = ", ")),
              if ("unmatched" %in% actions) "NOT s.matched")
   if (length(parts)) w <- c(w, paste0("(", paste(parts, collapse = " OR "), ")"))
+  status <- intersect(status, .APP_REVIEW_STATUS)
+  if (length(status)) w <- c(w, sprintf("(s.matched AND s.status IN (%s))", paste(.sql_string(status), collapse = ", ")))
+  levels <- intersect(levels, .LADDER_LEVELS)
+  if (length(levels)) w <- c(w, sprintf("(s.matched AND s.match_level IN (%s))", paste(.sql_string(levels), collapse = ", ")))
+  conf <- suppressWarnings(as.numeric(conf))
+  if (length(conf) == 2L && all(is.finite(conf)) && (conf[1L] > 0 || conf[2L] < 100))
+    w <- c(w, sprintf("(s.matched AND s.confidence BETWEEN %.0f AND %.0f)", min(conf), max(conf)))
+  suburbs <- suburbs[!is.na(suburbs) & nzchar(suburbs)]
+  if (length(suburbs)) w <- c(w, sprintf("s.locality_name IN (%s)", paste(.sql_string(suburbs), collapse = ", ")))
+  if (length(group$key) == 1L && !is.null(con))
+    w <- c(w, sprintf("s.gnafr_row IN (SELECT gnafr_row FROM (%s) WHERE key = %s)",
+                      .project_group_sql(con, group$by), .sql_string(group$key)))
   term <- trimws(search %||% "")
   if (nzchar(term)) {
     t <- .sql_string(tolower(term))
@@ -51,26 +74,70 @@
   paste(w, collapse = " AND ")
 }
 
-.app_review_queue <- function(con, where, page = 1L, size = .APP_REVIEW_PAGE) {
+# The queue's order, as SQL; row order breaks every tie.
+.app_review_order <- function(sort = "row") {
+  switch(.app_choice(sort %||% "row", .APP_REVIEW_SORT, "row"),
+    confidence = "s.matched NULLS FIRST, s.confidence NULLS FIRST, s.gnafr_row",
+    suburb = "s.locality_name NULLS LAST, s.gnafr_row",
+    ties = "CASE s.status WHEN 'tied' THEN 0 WHEN 'ambiguous' THEN 1 ELSE 2 END, s.gnafr_row",
+    "s.gnafr_row")
+}
+
+.app_review_queue <- function(con, where, page = 1L, size = .APP_REVIEW_PAGE, order = .app_review_order()) {
   from <- paste("FROM", .app_review_state_sql(), "WHERE", where)
   n <- as.numeric(DBI::dbGetQuery(con, paste("SELECT count(*) AS n", from))$n)
   pages <- max(1, ceiling(n / size))
   page <- min(max(1, page), pages)
   data <- DBI::dbGetQuery(con, sprintf(paste(
     "SELECT s.gnafr_row, s.matched, s.action, s.status, s.input_raw, s.address_label, s.outcome, s.flagged,",
-    "s.included, s.in_queue %s ORDER BY s.gnafr_row LIMIT %d OFFSET %.0f"), from, size, (page - 1) * size))
+    "s.included, s.in_queue %s ORDER BY %s LIMIT %d OFFSET %.0f"), from, order, size, (page - 1) * size))
   list(data = data, rows = n, page = page, pages = pages)
 }
 
-# The next (or previous) row after `from` that the filter shows. Wraps round
-# to the start (or end) when `wrap`.
-.app_review_step <- function(con, where, from, forward = TRUE, wrap = FALSE) {
-  from <- if (is.na(from)) if (forward) 0L else .Machine$integer.max else from
-  q <- function(cond, agg) DBI::dbGetQuery(con, sprintf("SELECT %s(s.gnafr_row) AS r FROM %s WHERE %s AND %s",
-                                                        agg, .app_review_state_sql(), where, cond))$r
-  r <- q(sprintf("s.gnafr_row %s %d", if (forward) ">" else "<", as.integer(from)), if (forward) "min" else "max")
-  if (is.na(r) && wrap) r <- q("TRUE", if (forward) "min" else "max")
-  as.integer(r)
+# The next (or previous) row after `from`, in the queue's order, that the
+# filter shows. Wraps round to the start (or end) when `wrap`. A row the
+# filter no longer shows (just decided) steps on by row number in row order,
+# and from the start otherwise.
+.app_review_step <- function(con, where, from, forward = TRUE, wrap = FALSE, order = .app_review_order()) {
+  if (identical(order, .app_review_order())) {
+    from <- if (is.na(from)) if (forward) 0L else .Machine$integer.max else from
+    q <- function(cond, agg) DBI::dbGetQuery(con, sprintf("SELECT %s(s.gnafr_row) AS r FROM %s WHERE %s AND %s",
+                                                          agg, .app_review_state_sql(), where, cond))$r
+    r <- q(sprintf("s.gnafr_row %s %d", if (forward) ">" else "<", as.integer(from)), if (forward) "min" else "max")
+    if (is.na(r) && wrap) r <- q("TRUE", if (forward) "min" else "max")
+    return(as.integer(r))
+  }
+  r <- DBI::dbGetQuery(con, sprintf(paste(
+    "WITH q AS (SELECT s.gnafr_row, row_number() OVER (ORDER BY %s) AS pos FROM %s WHERE %s),",
+    "here AS (SELECT pos FROM q WHERE gnafr_row = %s)",
+    "SELECT gnafr_row AS r FROM q WHERE (SELECT count(*) FROM here) = 0 OR pos %s (SELECT pos FROM here)",
+    "ORDER BY pos %s LIMIT 1"), order, .app_review_state_sql(), where,
+    if (is.na(from)) "NULL" else as.integer(from), if (forward) ">" else "<", if (forward) "ASC" else "DESC"))$r
+  if (!length(r) && wrap) r <- DBI::dbGetQuery(con, sprintf(
+    "SELECT s.gnafr_row AS r FROM %s WHERE %s ORDER BY %s %s LIMIT 1", .app_review_state_sql(), where, order,
+    if (forward) "" else "DESC"))$r
+  if (!length(r)) NA_integer_ else as.integer(r[1L])
+}
+
+# Counts for the quick filters: rows still to review that are tied, close
+# calls, unmatched, and only at street or suburb level.
+.app_review_quick_counts <- function(con) {
+  as.list(DBI::dbGetQuery(con, paste(
+    "SELECT count(*) FILTER (WHERE s.matched AND s.status = 'tied') AS tied,",
+    "  count(*) FILTER (WHERE s.matched AND s.status = 'ambiguous') AS ambiguous,",
+    "  count(*) FILTER (WHERE NOT s.matched) AS unmatched,",
+    "  count(*) FILTER (WHERE s.matched AND s.match_level IN ('STREET', 'LOCALITY')) AS approx",
+    "FROM", .app_review_state_sql(), "WHERE s.in_queue AND s.outcome IS NULL")))
+}
+
+# Every point the filter shows, for the map of what is left: each row's best
+# candidate.
+.app_review_points <- function(con, where, limit = 20000L) {
+  data.table::as.data.table(DBI::dbGetQuery(con, sprintf(paste(
+    "SELECT s.gnafr_row, s.action, s.status, s.input_raw, c.longitude, c.latitude FROM %s",
+    "JOIN candidates c ON c.gnafr_row = s.gnafr_row AND c.run_id = s.run_id AND c.match_rank = 1",
+    "WHERE %s AND s.matched AND c.longitude IS NOT NULL ORDER BY s.gnafr_row LIMIT %d"),
+    .app_review_state_sql(), where, as.integer(limit))))
 }
 
 # Everything shown for one record, read from the project only.
@@ -83,18 +150,62 @@
     "SELECT c.* FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row AND b.run_id = c.run_id",
     "WHERE c.gnafr_row = ? ORDER BY c.match_rank NULLS LAST")))
   history <- one("SELECT * FROM decisions WHERE gnafr_row = ? ORDER BY decision_id")
-  state <- if (nrow(history)) as.list(history[nrow(history), names(.PROJECT_BLANK)]) else .PROJECT_BLANK
-  list(row = as.integer(row), input = input, best = best, cands = cands, history = history, state = state)
+  # Projects made before a column was added lack it in old decisions.
+  state <- .PROJECT_BLANK
+  if (nrow(history)) for (k in intersect(names(state), names(history))) state[[k]] <- history[[k]][nrow(history)]
+  runs <- .project_row_runs(con, row)
+  list(row = as.integer(row), input = input, best = best, cands = cands, history = history, state = state, runs = runs)
 }
 
 # The candidate to show first: the one chosen, if it is still listed, or the best.
 .app_review_start_rank <- function(rec) {
   s <- rec$state
-  if (!is.null(s$outcome) && !is.na(s$outcome) && s$outcome %in% c("accepted", "chosen") && nrow(rec$cands)) {
+  if (!is.null(s$outcome) && !is.na(s$outcome) && s$outcome %in% c("accepted", "chosen", "edited") && nrow(rec$cands)) {
     hit <- which(rec$cands$address_detail_pid %in% s$address_detail_pid & rec$cands$matched %in% TRUE)
     if (length(hit)) return(rec$cands$match_rank[hit[1L]])
   }
   1L
+}
+
+# ---- Filters ----------------------------------------------------------------------
+
+.APP_REVIEW_FILTER_BLANK <- list(show = "todo", status = character(), actions = character(), search = "",
+                                 levels = character(), conf = c(0, 100), suburbs = character(), sort = "row",
+                                 group_by = "", group = "")
+
+# A filter with every field, each checked; anything unknown is left out.
+.app_review_filter <- function(f = list()) {
+  b <- .APP_REVIEW_FILTER_BLANK
+  chr <- function(x) { x <- as.character(unlist(if (is.null(x)) character() else x)); x[!is.na(x)] }
+  one <- function(x, default) { x <- chr(x); if (length(x)) x[1L] else default }
+  conf <- suppressWarnings(as.numeric(unlist(f$conf)))
+  list(show = .app_choice(one(f$show, b$show), .APP_REVIEW_SHOW, b$show),
+       status = intersect(chr(f$status), .APP_REVIEW_STATUS),
+       actions = intersect(chr(f$actions), names(.APP_GLOSSARY$action)),
+       search = one(f$search, ""),
+       levels = intersect(chr(f$levels), names(.APP_GLOSSARY$match_level)),
+       conf = if (length(conf) == 2L && all(is.finite(conf))) sort(pmin(pmax(conf, 0), 100)) else b$conf,
+       suburbs = chr(f$suburbs),
+       sort = .app_choice(one(f$sort, b$sort), .APP_REVIEW_SORT, b$sort),
+       group_by = { g <- one(f$group_by, ""); if (g %in% .PROJECT_GROUPS) g else "" },
+       group = one(f$group, ""))
+}
+.app_review_filter_read <- function(json) {
+  .app_review_filter(tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE), error = function(e) list()))
+}
+.app_review_filter_json <- function(f) {
+  as.character(jsonlite::toJSON(lapply(.app_review_filter(f), function(v) if (length(v) == 1L && !is.numeric(v)) v else I(v)),
+                                auto_unbox = TRUE))
+}
+.app_review_saved_read <- function(json) {
+  if (length(json) != 1L || is.na(json)) return(list())
+  x <- tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE), error = function(e) list())
+  x <- Filter(function(s) is.list(s) && length(s$name) == 1L && nzchar(s$name), x)
+  stats::setNames(lapply(x, function(s) .app_review_filter(s$filter)), vapply(x, function(s) as.character(s$name), ""))
+}
+.app_review_saved_json <- function(saved) {
+  as.character(jsonlite::toJSON(lapply(names(saved), function(k) list(name = k,
+    filter = jsonlite::fromJSON(.app_review_filter_json(saved[[k]]), simplifyVector = FALSE))), auto_unbox = TRUE))
 }
 
 # ---- Recent projects --------------------------------------------------------------
@@ -191,17 +302,20 @@
             .app_label("Geocode", .app_info(title = "Geocoding a project",
               shiny::tags$p("Two passes. First every row gets its best match, quickly and using the match cache. Then the rows that need a review (every one that is not Accept) get their runners-up, so you can choose between them."),
               shiny::tags$p("Each piece is saved as it finishes. If geocoding is stopped, press Geocode again to carry on: rows already done are not matched again."),
-              shiny::tags$p("The settings on the Settings page are used, and kept with the run."))),
+              shiny::tags$p("The settings on the Settings page are used, and kept with the run."),
+              shiny::tags$p("Geocode again matches once more every row nobody has decided, with the lookup and settings open now: use it after building a newer lookup or changing settings. Decisions already made stay as they are."))),
             shiny::div(class = "g-row", style = "align-items:flex-end;",
               shiny::div(style = "width:130px;", ctl(shiny::numericInput, "review_candidates", "Candidates", value = 5L, min = 2L, max = 25L)),
               shiny::div(style = "padding-bottom:1px;", .app_go("Starting\u2026", .app_locked(ctl(shiny::actionButton, "review_geocode",
                 "Geocode", icon = shiny::icon("play"), class = "btn-primary g-btn-go")))),
+              shiny::div(style = "padding-bottom:1px;", .app_locked(ctl(shiny::actionButton, "review_geocode_again",
+                "Geocode again\u2026", icon = shiny::icon("rotate"), class = "btn-sm btn-outline-secondary"))),
               shiny::uiOutput("review_cancel", inline = TRUE)),
             shiny::uiOutput("review_job")),
           shiny::div(
             .app_label("Export", .app_info(title = "The export",
               shiny::tags$p("Your rows, every column and in their order, with the match added in columns that start gnafr_: the address you accepted or chose, or the best match for rows not reviewed."),
-              shiny::tags$p("gnafr_decision says what happened to each row: accepted automatically, accepted, chosen, can't geocode or still to review. Notes, flags, who and when come too."),
+              shiny::tags$p("gnafr_decision says what happened to each row: automatic (accepted automatically), accepted, chosen, edited (found by searching again; gnafr_searched_for has the text searched), manual (placed by hand on the map, with its point and description and no G-NAF address), cant_geocode, or not_reviewed. Notes, flags, who and when come too."),
               shiny::tags$p("Rows marked Exclude are kept, with gnafr_include = FALSE, unless you tick Leave out excluded rows."))),
             shiny::div(class = "g-row", style = "align-items:flex-end;",
               shiny::div(style = "width:110px;", ctl(shiny::selectInput, "review_format", NULL, .GNAF_OUTPUT_FORMATS, selected = "csv")),
@@ -217,18 +331,40 @@
         bslib::card(bslib::card_body(class = "g-review-bar",
           shiny::div(class = "g-filters",
             shiny::div(style = "width:170px;", ctl(shiny::selectInput, "review_show", "Show", .APP_REVIEW_SHOW, selected = "todo")),
+            ctl(shiny::checkboxGroupInput, "review_status", "Problem", inline = TRUE, choices = .APP_REVIEW_STATUS),
             ctl(shiny::checkboxGroupInput, "review_actions", "Action", inline = TRUE,
                 choices = stats::setNames(names(.APP_GLOSSARY$action), vapply(.APP_GLOSSARY$action, `[[`, "", "label"))),
             shiny::div(style = "width:220px;", ctl(shiny::textInput, "review_search", "Find", placeholder = "Text or row number")),
             shiny::div(style = "padding-top:22px;", ctl(shiny::checkboxInput, "review_advance", "Move on after a decision", TRUE)),
             shiny::div(style = "padding-top:18px;margin-left:auto;", ctl(shiny::actionButton, "review_undo", "Undo",
               icon = shiny::icon("rotate-left"), class = "btn-sm btn-outline-secondary"))),
+          shiny::tags$details(class = "g-more-filters", shiny::tags$summary("More filters, order and saved filters"),
+            shiny::div(class = "g-filters",
+              shiny::div(style = "width:230px;", ctl(shiny::selectizeInput, "review_levels", "Match level", multiple = TRUE,
+                choices = stats::setNames(names(.APP_GLOSSARY$match_level), vapply(.APP_GLOSSARY$match_level, `[[`, "", "label")),
+                options = list(placeholder = "Any level", plugins = list("remove_button")))),
+              shiny::div(style = "width:220px;", ctl(shiny::sliderInput, "review_conf", "Confidence", min = 0, max = 100,
+                                                    value = c(0, 100), step = 1, ticks = FALSE)),
+              shiny::div(style = "width:230px;", ctl(shiny::selectizeInput, "review_suburbs", "Suburb", choices = NULL,
+                multiple = TRUE, options = list(placeholder = "Any suburb", plugins = list("remove_button")))),
+              shiny::div(style = "width:190px;", ctl(shiny::selectInput, "review_sort", "Order", .APP_REVIEW_SORT, selected = "row")),
+              shiny::div(style = "width:190px;", ctl(shiny::selectInput, "review_saved", "Saved filters", choices = c("(none)" = ""))),
+              shiny::div(class = "g-row", style = "padding-top:22px;gap:4px;",
+                ctl(shiny::actionButton, "review_save_filter", "Save…", icon = shiny::icon("bookmark"),
+                    class = "btn-sm btn-outline-secondary"),
+                ctl(shiny::actionButton, "review_delete_filter", NULL, icon = shiny::icon("trash"),
+                    class = "btn-sm btn-outline-secondary"),
+                ctl(shiny::actionButton, "review_clear_filters", "Clear filters", icon = shiny::icon("filter-circle-xmark"),
+                    class = "btn-sm btn-outline-secondary")))),
           shiny::uiOutput("review_counts"))),
         bslib::layout_columns(col_widths = c(3, 5, 4),
           bslib::card(class = "g-review-queue", .app_card_header("Queue", .app_info(title = "The queue",
-              shiny::tags$p("The rows the filter above shows, in row order. Click one to open it."),
-              shiny::tags$p("To review: rows that need a review and have no decision yet. Needs a review: every row whose best match is not Accept, decided or not."))),
-            bslib::card_body(shiny::uiOutput("review_queue"),
+              shiny::tags$p("The rows the filter above shows, in the order chosen. Click one to open it."),
+              shiny::tags$p("To review: rows that need a review and have no decision yet. Needs a review: every row whose best match is not Accept, decided or not."),
+              shiny::tags$p("Group by puts rows with the same problem together, biggest group first: the same written address, the same kind of tie (the tied candidates differ in the same way on the same street), or the same street and suburb. Open a group to work through it, and use Apply to all like this to decide the rest at once."))),
+            bslib::card_body(
+              ctl(shiny::selectInput, "review_group_by", NULL, c("No groups" = "", .PROJECT_GROUPS), width = "100%"),
+              shiny::uiOutput("review_queue"),
               shiny::div(class = "g-row", style = "justify-content:space-between;",
                 ctl(shiny::actionButton, "review_prev_page", NULL, icon = shiny::icon("chevron-left"), class = "btn-sm btn-outline-secondary"),
                 shiny::textOutput("review_page_text", inline = TRUE),
@@ -239,8 +375,13 @@
             bslib::card_body(shiny::uiOutput("review_record"))),
           bslib::card(full_screen = TRUE, .app_card_header("On the map", .app_info(title = "Map",
               shiny::tags$p("Each candidate's point, numbered. Click one to select it. Switch to Satellite in the corner to see which building a point lands on."),
+              shiny::tags$p("Everything the filter shows puts every row the filter shows on the map (its best match), so you can zoom into a troublesome area. Click a point to open its row."),
               shiny::tags$p("The links below open Street View and other maps at the selected point, in a new tab. They send only the point's coordinates, and only when you click one."))),
-            bslib::card_body(leaflet::leafletOutput("review_map", height = 420), shiny::uiOutput("review_links")))))),
+            bslib::card_body(
+              ctl(shiny::radioButtons, "review_map_mode", NULL, inline = TRUE,
+                  c("This record" = "record", "Everything the filter shows" = "all"), selected = "record"),
+              leaflet::leafletOutput("review_map", height = 420), shiny::uiOutput("review_map_note"),
+              shiny::uiOutput("review_links")))))),
     shiny::conditionalPanel("output.review_open === true && output.review_ready !== true",
       shiny::uiOutput("review_empty")))
 }
@@ -302,6 +443,69 @@
     }))
 }
 
+# Groups of rows with the same problem, biggest first.
+.app_review_groups_ui <- function(groups, limit = 200L) {
+  if (is.null(groups) || !nrow(groups)) return(.app_hint("No groups of two or more rows still to review."))
+  n <- function(x) format(x, big.mark = ",")
+  shown <- utils::head(groups, limit)
+  shiny::tagList(
+    shiny::div(class = "g-hint", style = "margin:0 0 6px;", sprintf("%s groups, biggest first.%s", n(nrow(groups)),
+      if (nrow(groups) > limit) sprintf(" The first %s are listed.", n(limit)) else "")),
+    shiny::div(class = "g-queue g-groups", role = "listbox",
+      lapply(seq_len(nrow(shown)), function(i) shiny::tags$button(type = "button", role = "option", class = "g-q-item",
+        `data-gnafr-review-group` = shown$key[i],
+        shiny::tags$span(class = "n", n(shown$to_review[i])),
+        shiny::tags$span(class = "t", shown$label[i]),
+        shiny::tags$span(class = "m g-hint", sprintf("%s to review of %s rows", n(shown$to_review[i]), n(shown$rows[i])))))))
+}
+
+# What a bulk step would do, row by row, before it is applied.
+.app_review_bulk_ui <- function(x, limit = 100L) {
+  if (is.null(x) || !nrow(x)) return(.app_hint("No other rows."))
+  n <- function(v) format(v, big.mark = ",")
+  changes <- sum(x$change)
+  shown <- utils::head(x, limit)
+  label <- function(o) vapply(o, function(k) (.APP_REVIEW_OUTCOMES[[k]] %||% list(label = k))$label, "")
+  shiny::tagList(
+    shiny::div(class = "g-hint", sprintf("%s of %s rows would change; the rest are left alone, for the reason shown.%s",
+                                        n(changes), n(nrow(x)), if (nrow(x) > limit) sprintf(" The first %s are listed.", n(limit)) else "")),
+    shiny::div(class = "g-kv-wrap", style = "max-height:360px;overflow:auto;", shiny::tags$table(class = "g-cands g-bulk",
+      shiny::tags$thead(shiny::tags$tr(shiny::tags$th("Row"), shiny::tags$th("Written"), shiny::tags$th("Now"),
+                                       shiny::tags$th("Would get"), shiny::tags$th("Why"))),
+      shiny::tags$tbody(lapply(seq_len(nrow(shown)), function(i) shiny::tags$tr(class = if (!shown$change[i]) "skip",
+        shiny::tags$td(shown$gnafr_row[i]), shiny::tags$td(.app_na(shown$input_raw[i], "")),
+        shiny::tags$td(label(shown$now[i])),
+        shiny::tags$td(if (shown$change[i]) .app_na(shown$address_label[i], "Can't geocode") else "—"),
+        shiny::tags$td(class = "g-hint", shown$how[i])))))))
+}
+
+.app_review_group_label <- function(groups, key) {
+  if (is.null(groups) || is.null(key)) return(key)
+  i <- match(key, groups$key)
+  if (is.na(i)) key else sprintf("%s (%s rows)", groups$label[i], format(groups$rows[i], big.mark = ","))
+}
+
+# What separates the candidates that put the best one in doubt.
+.app_review_tie_ui <- function(rec) {
+  t <- .project_rivals(rec$cands)
+  if (is.null(t)) return(NULL)
+  status <- .app_na(rec$best$status, "")
+  head <- if (t$tied) sprintf("Tied: %d addresses score %s.", length(t$ranks), t$confidence)
+          else sprintf("Close call: %d addresses score within %d points of each other.", length(t$ranks),
+                       as.integer(.LADDER$ambiguous_gap))
+  what <- if (length(t$differs)) paste0("They differ in ", paste(vapply(t$differs, function(k)
+    sprintf("%s (%s)", k, paste(t$values[[k]], collapse = " / ")), ""), collapse = "; "), ".")
+    else "They read the same: the same address recorded more than once."
+  far <- if (is.finite(t$metres)) {
+    if (t$metres < 30) "They are at the same spot, so for location it hardly matters which you pick."
+    else sprintf("They are up to %s apart.", if (t$metres >= 1000) sprintf("%.1f km", t$metres / 1000)
+                                             else sprintf("%.0f m", t$metres))
+  }
+  shiny::div(class = paste("g-tie", if (identical(status, "tied") || t$tied) "tied"),
+    shiny::tags$b(head), " ", what, " ", far,
+    shiny::tags$span(class = "g-hint", style = "margin:0;", sprintf(" Candidates %s.", paste(t$ranks, collapse = ", "))))
+}
+
 # The candidates as a table to click, with the selected and the chosen marked.
 .app_review_cands_ui <- function(cands, pick, chosen_pid = NA) {
   m <- cands[matched %in% TRUE]
@@ -321,6 +525,44 @@
         shiny::tags$td(.app_mini_meter(suppressWarnings(as.numeric(.app_val(r, "confidence"))))),
         shiny::tags$td(.app_term_badge("match_level", .app_val(r, "match_level"))))
     })))
+}
+
+# What a run found for a row, in words: geocoding, or a search and its text.
+.app_review_run_label <- function(runs) {
+  if (!nrow(runs)) return(character())
+  vapply(seq_len(nrow(runs)), function(i) {
+    n <- sprintf(" (%d found)", as.integer(runs$n[i]))
+    if (!identical(runs$pass[i], "search"))
+      return(paste0(if (identical(runs$pass[i], "best")) "Geocoding, best match" else "Geocoding, candidates", n))
+    o <- tryCatch(jsonlite::fromJSON(runs$options[i]), error = function(e) list())
+    how <- names(.PROJECT_SEARCHES)[match(o$how %||% "text", .PROJECT_SEARCHES)]
+    sprintf("%s: %s%s", .app_na(how, "Search"), o$text %||% "", n)
+  }, "")
+}
+
+# Searching again for the row, and going back to what another search or the
+# geocoding found.
+.app_review_search_ui <- function(rec, address_col = "") {
+  text <- .app_na(rec$state$edited_text, "")
+  if (!nzchar(text) && nzchar(address_col) && address_col %in% names(rec$input))
+    text <- .app_na(as.character(rec$input[[address_col]][1L]), "")
+  runs <- rec$runs
+  open <- !any(rec$cands$matched %in% TRUE)
+  shiny::tags$details(class = "g-review-search", open = if (open) NA,
+    shiny::tags$summary("Search again or place it by hand"),
+    shiny::div(class = "g-row", style = "align-items:flex-end;gap:6px;",
+      shiny::div(style = "flex:1;min-width:220px;", .app_input(shiny::textInput, "review_search_text", NULL, value = text,
+        width = "100%", placeholder = "Fix the address, or a G-NAF address ID"))),
+    shiny::div(class = "g-row", style = "align-items:flex-end;gap:6px;",
+      shiny::div(style = "width:250px;", .app_input(shiny::selectInput, "review_search_how", NULL, .PROJECT_SEARCHES)),
+      shiny::div(style = "padding-bottom:6px;", .app_input(shiny::actionButton, "review_search_go", "Search",
+        icon = shiny::icon("magnifying-glass"), class = "btn-sm btn-outline-primary")),
+      shiny::div(style = "padding-bottom:6px;", .app_input(shiny::actionButton, "review_manual", "Place on the map",
+        icon = shiny::icon("location-dot"), class = "btn-sm btn-outline-secondary"))),
+    if (any(runs$pass == "search")) shiny::div(class = "g-row", style = "align-items:flex-end;gap:6px;",
+      shiny::div(style = "flex:1;min-width:220px;", .app_input(shiny::selectInput, "review_run", "Candidates from",
+        stats::setNames(as.character(runs$run_id), .app_review_run_label(runs)),
+        selected = as.character(rec$best$run_id %||% runs$run_id[1L]), width = "100%"))))
 }
 
 .app_review_record_ui <- function(rec, pick, address_col = "", read_only = FALSE) {
@@ -353,10 +595,16 @@
                    class = "btn-sm btn-outline-primary"))),
     .app_label("Your row"), shiny::div(class = "g-kv-wrap", original),
     .app_label(sprintf("Candidates (%d)", nrow(matched))),
+    .app_review_tie_ui(rec),
     if (nrow(matched)) .app_review_cands_ui(cands, if (nrow(sel)) sel$match_rank else NA, s$address_detail_pid)
     else shiny::div(class = "alert alert-warning py-2 mb-2",
       shiny::tags$b("No match. "), (.app_term("match_status", .app_val(cands[1L], "match_status")) %||% list(short = ""))$short,
-      " Mark it can't geocode, flag it to come back to, or exclude it."),
+      " Search again with the address fixed, place it on the map, mark it can't geocode, flag it to come back to, or exclude it."),
+    if (identical(outcome, "manual")) shiny::div(class = "g-hint", sprintf("Placed by hand at %.6f, %.6f%s.",
+      s$latitude, s$longitude, if (!is.na(s$address_label)) paste0(": ", s$address_label) else "")),
+    if (identical(outcome, "edited")) shiny::div(class = "g-hint", "Found by searching for ",
+      shiny::tags$code(s$edited_text), "."),
+    if (!read_only) .app_review_search_ui(rec, address_col),
     if (nrow(sel)) shiny::tags$details(class = "g-review-parts",
       shiny::tags$summary(sprintf("Candidate %s, part by part", sel$match_rank)),
       .app_parts_table(sel, show_candidate = TRUE),
@@ -371,7 +619,9 @@
         btn("review_cant", "Can't geocode", "ban", "btn-sm btn-outline-danger")),
       btn("review_flag", if (isTRUE(s$flagged)) "Unflag" else "Flag", "flag"),
       btn("review_exclude", if (isFALSE(s$included)) "Include" else "Exclude", if (isFALSE(s$included)) "eye" else "eye-slash"),
-      if (!is.na(s$outcome)) btn("review_clear", "Clear decision", "eraser")),
+      if (!is.na(s$outcome)) btn("review_clear", "Clear decision", "eraser"),
+      if (isTRUE(s$outcome %in% c("accepted", "chosen", "edited", "cant_geocode")))
+        btn("review_bulk", "Apply to all like this…", "layer-group", "btn-sm btn-outline-primary")),
     if (!read_only) shiny::div(class = "g-row", style = "align-items:flex-end;margin-top:6px;",
       shiny::div(style = "flex:1;", .app_input(shiny::textInput, "review_note", "Note", value = .app_na(s$note, ""),
                                               width = "100%", placeholder = "Why, for whoever looks next")),
@@ -381,7 +631,9 @@
       shiny::tags$ol(lapply(rev(seq_len(nrow(history))), function(i) {
         h <- history[i, ]
         what <- switch(h$step, accept = if (identical(h$outcome, "chosen")) sprintf("chose %s", h$address_label)
+                                       else if (identical(h$outcome, "edited")) sprintf("searched again and accepted %s", h$address_label)
                                        else sprintf("accepted %s", h$address_label),
+                       manual = sprintf("placed it by hand%s", if (!is.na(h$address_label)) paste0(": ", h$address_label) else ""),
                        cant_geocode = paste0("can't geocode", if (!is.na(h$reason)) paste0(": ", h$reason)),
                        clear = "cleared the decision", flag = "flagged", unflag = "unflagged", exclude = "excluded",
                        include = "included", note = "changed the note", undo = "undid a step", h$step)
@@ -415,13 +667,28 @@
     project(NULL)
     current(NA_integer_)
   }
+  # The filter's controls, set from a saved filter.
+  apply_filter <- function(f) {
+    f <- .app_review_filter(f)
+    shiny::updateSelectInput(session, "review_show", selected = f$show)
+    shiny::updateCheckboxGroupInput(session, "review_status", selected = f$status)
+    shiny::updateCheckboxGroupInput(session, "review_actions", selected = f$actions)
+    shiny::updateTextInput(session, "review_search", value = f$search)
+    shiny::updateSelectizeInput(session, "review_levels", selected = f$levels)
+    shiny::updateSliderInput(session, "review_conf", value = f$conf)
+    shiny::updateSelectizeInput(session, "review_suburbs", selected = f$suburbs,
+                                choices = union(f$suburbs, shiny::isolate(suburb_choices())), server = TRUE)
+    shiny::updateSelectInput(session, "review_sort", selected = f$sort)
+    shiny::updateSelectInput(session, "review_group_by", selected = f$group_by)
+    group_key(if (nzchar(f$group)) f$group else NULL)
+  }
   restore <- function(p) {
     meta <- .project_meta(p)
-    show <- .app_choice(meta$review_show %||% "todo", .APP_REVIEW_SHOW, "todo")
-    actions <- tryCatch(jsonlite::fromJSON(meta$review_actions %||% "[]"), error = function(e) character())
-    shiny::updateSelectInput(session, "review_show", selected = show)
-    shiny::updateCheckboxGroupInput(session, "review_actions", selected = as.character(actions))
-    shiny::updateTextInput(session, "review_search", value = .app_na(meta$review_search %||% NA, ""))
+    f <- if (!is.na(meta$review_filter %||% NA)) .app_review_filter_read(meta$review_filter)
+         else .app_review_filter(list(show = meta$review_show %||% "todo", search = .app_na(meta$review_search %||% NA, ""),
+                                      actions = tryCatch(jsonlite::fromJSON(meta$review_actions %||% "[]"), error = function(e) character())))
+    apply_filter(f)
+    saved_filters(.app_review_saved_read(meta$review_saved %||% NA))
     row <- suppressWarnings(as.integer(meta$review_row %||% NA))
     if (is.na(row)) row <- .app_review_step(p$con, .app_review_where("todo"), NA, wrap = TRUE)
     if (is.na(row)) row <- .app_review_step(p$con, "TRUE", NA, wrap = TRUE)
@@ -588,29 +855,62 @@
     } else {
       job_text(sprintf("Geocoded in %s.", .app_duration(as.numeric(difftime(Sys.time(), job$started, units = "secs")))))
       code <- c(.app_r_lookups(job$options), .app_r_call("gnaf_project_geocode", c("project", "con",
-        sprintf("candidates = %dL", job$candidates), .app_match_args(job$options))))
-      record("Geocode the project", "Review", paste(code, collapse = "\n"),
-             why = "Matches every row not yet geocoded, then fetches candidates for the rows that need a review.")
+        sprintf("candidates = %dL", job$candidates), if (isTRUE(job$again)) "again = TRUE", .app_match_args(job$options))))
+      record(if (isTRUE(job$again)) "Geocode the project again" else "Geocode the project", "Review", paste(code, collapse = "\n"),
+             why = if (isTRUE(job$again)) "Matches again every row nobody has decided, then fetches candidates for the rows that need a review."
+                   else "Matches every row not yet geocoded, then fetches candidates for the rows that need a review.")
     }
     if (!is.null(p) && !p$read_only) .app_remember_project(p)
     if (is.na(shiny::isolate(current())) && !is.null(p)) restore(p)
     touch()
   }
-  shiny::observeEvent(input$review_geocode, {
-    if (!is.null(active()) || !is.null(busy_elsewhere())) return()
+  can_geocode <- function() {
+    if (!is.null(active()) || !is.null(busy_elsewhere())) return(FALSE)
     p <- project()
-    if (is.null(p)) return()
-    if (p$read_only) return(shiny::showNotification("The project is open read-only.", type = "warning"))
-    if (is.null(current_con())) return(shiny::showNotification("Open a lookup first, on the Home page.", type = "warning"))
-    pr <- gnaf_project_progress(p)
+    if (is.null(p)) return(FALSE)
+    if (p$read_only) { shiny::showNotification("The project is open read-only.", type = "warning"); return(FALSE) }
+    if (is.null(current_con())) {
+      shiny::showNotification("Open a lookup first, on the Home page.", type = "warning")
+      return(FALSE)
+    }
+    TRUE
+  }
+  shiny::observeEvent(input$review_geocode, {
+    if (!can_geocode()) return()
+    pr <- gnaf_project_progress(project())
     if (pr$to_geocode == 0 && pr$to_fetch == 0) return(shiny::showNotification("Every row is geocoded already.", type = "message"))
+    start_geocode(pr$to_geocode + pr$to_fetch)
+  })
+  shiny::observeEvent(input$review_geocode_again, {
+    if (!can_geocode()) return()
+    pr <- gnaf_project_progress(project())
+    n <- pr$undecided + pr$to_geocode
+    if (!n) return(shiny::showNotification("Every row has a decision, so there is nothing to geocode again.", type = "message"))
+    shiny::showModal(shiny::modalDialog(title = "Geocode again",
+      shiny::p(sprintf("This matches again the %s rows nobody has decided, with the lookup open now and the settings on the Settings page. Rows that need a review then get their candidates again.",
+                       format(n, big.mark = ","))),
+      shiny::p(sprintf("The %s rows with a decision (accepted, chosen, can't geocode and so on) are not touched. Flags, notes and exclusions stay. Earlier runs are kept in the project.",
+                       format(pr$decided, big.mark = ","))),
+      shiny::p("Use it after building a newer lookup or changing the settings."),
+      footer = shiny::tagList(shiny::modalButton("Cancel"),
+                              shiny::actionButton("review_geocode_again_ok", "Geocode again", class = "btn-primary")),
+      easyClose = TRUE))
+  })
+  shiny::observeEvent(input$review_geocode_again_ok, {
+    shiny::removeModal()
+    if (!can_geocode()) return()
+    pr <- gnaf_project_progress(project())
+    start_geocode(pr$undecided + pr$to_geocode, again = TRUE)
+  })
+  start_geocode <- function(total, again = FALSE) {
+    p <- project()
     tryCatch({
       opts <- match_options()
       opts$max_results <- NULL
       n <- suppressWarnings(as.integer(input$review_candidates))
       n <- if (length(n) == 1L && !is.na(n)) min(max(n, 2L), 25L) else 5L
       job <- list(id = basename(tempfile("geo-")), started = Sys.time(), options = opts, candidates = n,
-                  total = pr$to_geocode + pr$to_fetch, project = p$path)
+                  total = total, project = p$path, again = isTRUE(again))
       info <- connection_info()
       if (isTRUE(prefs()$background) && app_state$owns_connection && !identical(info$path, ":memory:") &&
           .app_exclusive_connection(current_con())) {
@@ -620,14 +920,14 @@
         release_connection()
         gnaf_project_close(p)
         job$worker <- .app_start_project_worker(job$project, job$lookup, job$lookup_read_only, opts, n,
-                                                prefs()$chunk_size, job$progress)
+                                                prefs()$chunk_size, job$progress, job$again)
         job_text("Starting R in the background and opening the lookup.")
       } else {
         job_text(sprintf("Geocoding %s rows. The app is busy until they are done.", format(job$total, big.mark = ",")))
       }
       active(job)
     }, error = function(e) finish(list(started = Sys.time()), e))
-  })
+  }
   shiny::observeEvent(input$review_cancel_btn, {
     job <- active()
     shiny::req(!is.null(job$worker))
@@ -658,7 +958,7 @@
       } else {
         .app_with_lookups(job$options, do.call(gnaf_project_geocode,
           c(list(shiny::isolate(project()), shiny::isolate(current_con()), candidates = job$candidates,
-                 chunk = shiny::isolate(prefs()$chunk_size)), job$options)))
+                 chunk = shiny::isolate(prefs()$chunk_size), again = isTRUE(job$again)), job$options)))
         finish(job)
       }
     }, error = function(e) finish(job, e))
@@ -676,34 +976,156 @@
 
   # ---- the queue ----
   search <- shiny::debounce(shiny::reactive(input$review_search %||% ""), 400)
-  where <- shiny::reactive(.app_review_where(input$review_show %||% "todo", input$review_actions, search()))
-  shiny::observeEvent(list(input$review_show, input$review_actions, search()), {
+  conf <- shiny::debounce(shiny::reactive({ v <- input$review_conf; if (is.null(v)) c(0, 100) else v }), 400)
+  group_key <- shiny::reactiveVal(NULL)    # the group open in the queue, by its key
+  saved_filters <- shiny::reactiveVal(list())
+  filt <- shiny::reactive(.app_review_filter(list(
+    show = input$review_show, status = input$review_status, actions = input$review_actions, search = search(),
+    levels = input$review_levels, conf = conf(), suburbs = input$review_suburbs, sort = input$review_sort,
+    group_by = input$review_group_by, group = group_key() %||% "")))
+  where_of <- function(f, con) .app_review_where(f$show, f$actions, f$search, f$status, f$levels, f$conf, f$suburbs,
+                                                 if (nzchar(f$group_by) && nzchar(f$group)) list(by = f$group_by, key = f$group), con)
+  where <- shiny::reactive({
+    con <- con_of()
+    shiny::req(con)
+    where_of(filt(), con)
+  })
+  order <- shiny::reactive(.app_review_order(filt()$sort))
+  shiny::observeEvent(filt(), {
     page(1L)
     p <- shiny::isolate(project())
-    if (!is.null(p) && !p$read_only) try(.project_set_meta(p, list(
-      review_show = input$review_show %||% "todo", review_search = search(),
-      review_actions = as.character(jsonlite::toJSON(as.character(input$review_actions %||% character()))))), silent = TRUE)
+    if (!is.null(p) && !p$read_only && DBI::dbIsValid(p$con))
+      try(.project_set_meta(p, list(review_filter = .app_review_filter_json(filt()))), silent = TRUE)
   }, ignoreInit = TRUE)
+  # A new grouping starts from its list of groups.
+  shiny::observeEvent(input$review_group_by, group_key(NULL), ignoreInit = TRUE)
+  shiny::observeEvent(input$review_group_pick, {
+    k <- input$review_group_pick$key
+    if (is.null(k) || !nzchar(k)) return(group_key(NULL))
+    group_key(k)
+    con <- con_of()
+    if (!is.null(con)) {
+      f <- filt()
+      f$group <- k
+      first <- .app_review_step(con, where_of(f, con), NA, TRUE, TRUE, order())
+      if (!is.na(first)) go(first)
+    }
+  })
+  # The suburbs in the project, for the suburb filter.
+  suburb_choices <- shiny::reactive({
+    changed()
+    con <- con_of()
+    if (is.null(con) || !DBI::dbIsValid(con)) return(character())
+    DBI::dbGetQuery(con, "SELECT DISTINCT locality_name FROM best WHERE locality_name IS NOT NULL ORDER BY 1")$locality_name
+  })
+  shiny::observeEvent(suburb_choices(), shiny::updateSelectizeInput(session, "review_suburbs",
+    choices = union(shiny::isolate(input$review_suburbs), suburb_choices()),
+    selected = shiny::isolate(input$review_suburbs), server = TRUE))
+  groups <- shiny::reactive({
+    changed()
+    p <- project()
+    by <- input$review_group_by %||% ""
+    shiny::req(p, DBI::dbIsValid(p$con), nzchar(by))
+    gnaf_project_groups(p, by, todo = TRUE)
+  })
   queue <- shiny::reactive({
     changed()
     con <- con_of()
     shiny::req(con, DBI::dbIsValid(con))
-    .app_review_queue(con, where(), page())
+    .app_review_queue(con, where(), page(), order = order())
   })
-  output$review_queue <- shiny::renderUI(.app_review_queue_ui(queue(), current()))
+  showing_groups <- shiny::reactive(nzchar(input$review_group_by %||% "") && is.null(group_key()))
+  output$review_queue <- shiny::renderUI({
+    if (showing_groups()) return(.app_review_groups_ui(groups()))
+    shiny::tagList(
+      if (!is.null(group_key())) shiny::div(class = "g-group-head",
+        shiny::tags$button(type = "button", class = "btn btn-sm btn-link p-0", `data-gnafr-review-group` = "",
+                           shiny::icon("chevron-left"), " All groups"),
+        shiny::div(class = "g-hint", style = "margin:2px 0 6px;", shiny::tags$b(.app_review_group_label(groups(), group_key())))),
+      .app_review_queue_ui(queue(), current()))
+  })
   output$review_page_text <- shiny::renderText({
+    if (showing_groups()) return("")
     q <- queue()
     sprintf("%s rows \u00b7 page %d of %d", format(q$rows, big.mark = ","), q$page, q$pages)
   })
   shiny::observeEvent(input$review_prev_page, page(max(1L, page() - 1L)))
   shiny::observeEvent(input$review_next_page, page(min(queue()$pages, page() + 1L)))
+  quick <- shiny::reactive({
+    changed()
+    con <- con_of()
+    shiny::req(con, DBI::dbIsValid(con))
+    .app_review_quick_counts(con)
+  })
   output$review_counts <- shiny::renderUI({
     pr <- progress()
     shiny::req(pr)
-    shiny::div(class = "g-hint", style = "margin:4px 0 0;", sprintf(
-      "Reviewed %s of %s that need a review%s.", format(pr$reviewed, big.mark = ","), format(pr$queue, big.mark = ","),
-      if (pr$to_fetch > 0) sprintf(" \u00b7 %s still need their candidates fetched (press the Geocode button)",
-                                   format(pr$to_fetch, big.mark = ",")) else ""))
+    q <- quick()
+    chip <- function(key, label, n, tip) if (n > 0) shiny::tags$button(type = "button", class = "g-quick",
+      `data-gnafr-review-quick` = key, `data-gnafr-tip` = tip, shiny::tags$b(format(n, big.mark = ",")), " ", label)
+    shiny::div(class = "g-row g-review-counts", style = "margin:4px 0 0;gap:6px;align-items:center;",
+      shiny::span(class = "g-hint", style = "margin:0;", sprintf(
+        "Reviewed %s of %s that need a review%s.", format(pr$reviewed, big.mark = ","), format(pr$queue, big.mark = ","),
+        if (pr$to_fetch > 0) sprintf(" \u00b7 %s still need their candidates fetched (press the Geocode button)",
+                                     format(pr$to_fetch, big.mark = ",")) else "")),
+      if (sum(unlist(q)) > 0) shiny::span(class = "g-hint", style = "margin:0 0 0 8px;", "Still to review:"),
+      chip("tied", "tied", q$tied, "Rows where two different addresses score the same. Click to show only these."),
+      chip("ambiguous", "close calls", q$ambiguous, "Rows where another address scored within 3 points. Click to show only these."),
+      chip("unmatched", "no match", q$unmatched, "Rows nothing matched. Click to show only these."),
+      chip("approx", "street or suburb only", q$approx, "Rows matched only to the street or the suburb. Click to show only these."))
+  })
+  # One click on a count shows just those rows, still to review.
+  shiny::observeEvent(input$review_quick, {
+    k <- input$review_quick$key %||% ""
+    f <- .APP_REVIEW_FILTER_BLANK
+    f$sort <- filt()$sort
+    if (k %in% .APP_REVIEW_STATUS) f$status <- k
+    if (k == "unmatched") f$actions <- "unmatched"
+    if (k == "approx") f$levels <- c("STREET", "LOCALITY")
+    apply_filter(f)
+  })
+  shiny::observeEvent(input$review_clear_filters, {
+    f <- .APP_REVIEW_FILTER_BLANK
+    f$sort <- filt()$sort
+    apply_filter(f)
+  })
+  # Saved filters, kept in the project.
+  shiny::observe({
+    s <- saved_filters()
+    shiny::updateSelectInput(session, "review_saved", choices = c("(none)" = "", stats::setNames(names(s), names(s))),
+                             selected = "")
+  })
+  shiny::observeEvent(input$review_saved, {
+    k <- input$review_saved %||% ""
+    if (nzchar(k) && !is.null(saved_filters()[[k]])) apply_filter(saved_filters()[[k]])
+  }, ignoreInit = TRUE)
+  shiny::observeEvent(input$review_save_filter, {
+    shiny::showModal(shiny::modalDialog(title = "Save this filter",
+      shiny::textInput("review_filter_name", "Name", placeholder = "e.g. Ties in Burpengary"),
+      shiny::div(class = "g-hint", "The filter, order and grouping are kept in the project, for anyone who opens it."),
+      footer = shiny::tagList(shiny::modalButton("Cancel"),
+                              shiny::actionButton("review_filter_name_ok", "Save", class = "btn-primary")),
+      easyClose = TRUE))
+  })
+  shiny::observeEvent(input$review_filter_name_ok, {
+    k <- trimws(input$review_filter_name %||% "")
+    if (!nzchar(k)) return(shiny::showNotification("Give the filter a name.", type = "warning"))
+    s <- saved_filters()
+    s[[k]] <- filt()
+    saved_filters(s)
+    p <- project()
+    if (!is.null(p) && !p$read_only) .project_set_meta(p, list(review_saved = .app_review_saved_json(s)))
+    shiny::removeModal()
+    shiny::showNotification(sprintf("Saved \"%s\".", k), type = "message", duration = 3)
+  })
+  shiny::observeEvent(input$review_delete_filter, {
+    k <- input$review_saved %||% ""
+    if (!nzchar(k)) return(shiny::showNotification("Choose a saved filter to delete.", type = "message", duration = 3))
+    s <- saved_filters()
+    s[[k]] <- NULL
+    saved_filters(s)
+    p <- project()
+    if (!is.null(p) && !p$read_only) .project_set_meta(p, list(review_saved = .app_review_saved_json(s)))
   })
 
   # ---- the record ----
@@ -731,11 +1153,17 @@
   })
   set_pick <- function(k) chosen_rank(list(row = shiny::isolate(current()), rank = as.integer(k)))
   shiny::observeEvent(input$review_go, go(suppressWarnings(as.integer(input$review_go))))
+  # The next row still to review: within what the filter shows, then anywhere.
+  next_todo <- function(con, from) {
+    todo <- .app_review_where("todo")
+    r <- .app_review_step(con, paste0("(", where(), ") AND ", todo), from, TRUE, wrap = TRUE, order = order())
+    if (is.na(r)) r <- .app_review_step(con, todo, from, TRUE, wrap = TRUE)
+    r
+  }
   step <- function(forward = TRUE, todo = FALSE) {
     con <- con_of()
     shiny::req(con)
-    w <- if (todo) .app_review_where("todo") else where()
-    r <- .app_review_step(con, w, current(), forward, wrap = todo)
+    r <- if (todo) next_todo(con, current()) else .app_review_step(con, where(), current(), forward, order = order())
     if (is.na(r)) shiny::showNotification(if (todo) "Nothing left to review." else
       if (forward) "That was the last row this filter shows." else "That was the first row this filter shows.",
       type = "message", duration = 3)
@@ -749,7 +1177,9 @@
     if (length(k) == 1L && !is.na(k)) set_pick(k)
   })
   shiny::observeEvent(input$review_map_marker_click, {
-    k <- suppressWarnings(as.integer(input$review_map_marker_click$id))
+    id <- as.character(input$review_map_marker_click$id %||% "")
+    if (startsWith(id, "row:")) return(go(suppressWarnings(as.integer(sub("^row:", "", id)))))
+    k <- suppressWarnings(as.integer(id))
     if (length(k) == 1L && !is.na(k)) set_pick(k)
   })
   output$review_record <- shiny::renderUI({
@@ -773,7 +1203,7 @@
     if (!ok) return()
     touch()
     if (move && !isFALSE(input$review_advance)) {
-      nxt <- .app_review_step(p$con, .app_review_where("todo"), row, TRUE, wrap = TRUE)
+      nxt <- next_todo(p$con, row)
       if (!is.na(nxt)) go(nxt) else shiny::showNotification("That was the last row to review.", type = "message")
     }
   }
@@ -793,6 +1223,143 @@
     go(rows[1L])
   }
   shiny::observeEvent(input$review_undo, undo())
+
+  # ---- searching again, and placing a point by hand ----
+  shiny::observeEvent(input$review_search_go, {
+    p <- project()
+    row <- current()
+    shiny::req(p, !is.na(row))
+    if (p$read_only) return(shiny::showNotification("The project is open read-only.", type = "warning"))
+    con <- current_con()
+    if (is.null(con)) return(shiny::showNotification("Open a lookup first, on the Home page.", type = "warning"))
+    text <- trimws(input$review_search_text %||% "")
+    how <- .app_choice(input$review_search_how, .PROJECT_SEARCHES, "text")
+    opts <- match_options()
+    opts$max_results <- NULL
+    n <- suppressWarnings(as.integer(input$review_candidates))
+    n <- if (length(n) == 1L && !is.na(n)) min(max(n, 2L), 25L) else 5L
+    found <- tryCatch(.app_with_lookups(opts, do.call(gnaf_project_search,
+                        c(list(p, con, row, text, how = how, candidates = n), if (how %in% c("text", "pid")) opts))),
+                      error = function(e) { shiny::showNotification(conditionMessage(e), type = "error"); NULL })
+    if (is.null(found)) return()
+    if (!nrow(found)) return(shiny::showNotification("Nothing found. The row is as it was.", type = "warning"))
+    record("Search again for one row", "Review", .app_r_call("gnaf_project_search", c("project", "con", as.character(row),
+      .app_r_value(text), if (how != "text") sprintf("how = \"%s\"", how))))
+    chosen_rank(list(row = row, rank = 1L))
+    touch()
+    shiny::showNotification(sprintf("Found %d. Accepting one records it as edited, with the text searched.", nrow(found)),
+                            type = "message", duration = 4)
+  })
+  shiny::observeEvent(input$review_run, {
+    p <- project()
+    r <- rec()
+    k <- suppressWarnings(as.integer(input$review_run))
+    shiny::req(p, !p$read_only, r, length(k) == 1L, !is.na(k))
+    if (identical(k, as.integer(r$best$run_id))) return()
+    ok <- tryCatch({ .project_use_run(p, r$row, k); TRUE },
+                   error = function(e) { shiny::showNotification(conditionMessage(e), type = "error"); FALSE })
+    if (ok) { chosen_rank(list(row = r$row, rank = 1L)); touch() }
+  }, ignoreInit = TRUE)
+  # Place on the map: the next click on the map is the point.
+  placing <- shiny::reactiveVal(NA_integer_)
+  shiny::observeEvent(input$review_manual, {
+    row <- current()
+    shiny::req(!is.na(row))
+    shiny::updateRadioButtons(session, "review_map_mode", selected = "record")
+    placing(row)
+    shiny::showNotification("Click the map where this address is. Switch to Satellite to see the buildings.",
+                            type = "message", duration = 6)
+  })
+  shiny::observeEvent(current(), if (!identical(placing(), current())) placing(NA_integer_), ignoreInit = TRUE)
+  shiny::observeEvent(input$review_manual_stop, {
+    placing(NA_integer_)
+    leaflet::clearGroup(leaflet::leafletProxy("review_map", session), "manual")
+  })
+  manual_point <- shiny::reactiveVal(NULL)
+  shiny::observeEvent(input$review_map_click, {
+    row <- placing()
+    if (is.na(row)) return()
+    pt <- c(input$review_map_click$lng, input$review_map_click$lat)
+    manual_point(pt)
+    leaflet::addMarkers(leaflet::clearGroup(leaflet::leafletProxy("review_map", session), "manual"),
+                        lng = pt[1L], lat = pt[2L], group = "manual")
+    r <- rec()
+    col <- .app_na(.project_meta(project(), "address_col"), "")
+    label <- if (nzchar(col) && col %in% names(r$input)) .app_na(as.character(r$input[[col]][1L]), "") else ""
+    shiny::showModal(shiny::modalDialog(title = sprintf("Place row %d here", row),
+      shiny::p(sprintf("Latitude %.6f, longitude %.6f.", pt[2L], pt[1L])),
+      shiny::textInput("review_manual_label", "Address or description", value = label, width = "100%"),
+      .app_hint("Saved as placed by hand: the export has this point and description, and no G-NAF address."),
+      footer = shiny::tagList(shiny::modalButton("Cancel"),
+                              shiny::actionButton("review_manual_ok", "Save the point", class = "btn-primary")),
+      easyClose = TRUE))
+  })
+  shiny::observeEvent(input$review_manual_ok, {
+    pt <- manual_point()
+    shiny::req(!is.null(pt), !is.na(placing()))
+    shiny::removeModal()
+    row <- placing()
+    placing(NA_integer_)
+    label <- input$review_manual_label %||% ""
+    decide("manual", point = pt, label = label, note = note_now(), move = TRUE)
+    record("Place a row by hand", "Review", .app_r_call("gnaf_project_decide", c("project", as.character(row), "\"manual\"",
+      sprintf("point = c(%.6f, %.6f)", pt[1L], pt[2L]), if (nzchar(label)) paste("label =", .app_r_value(label)))))
+  })
+
+  # ---- applying one decision to rows like it ----
+  bulk_row <- shiny::reactiveVal(NA_integer_)
+  shiny::observeEvent(input$review_bulk, {
+    p <- project()
+    row <- current()
+    shiny::req(p, !is.na(row))
+    sizes <- vapply(.PROJECT_GROUPS, function(by) {
+      g <- tryCatch(gnaf_project_bulk(p, row, by), error = function(e) NULL)
+      if (is.null(g)) 0L else nrow(g)
+    }, integer(1))
+    if (!any(sizes > 0L)) return(shiny::showNotification("No other row is like this one.", type = "message"))
+    bulk_row(row)
+    choices <- .PROJECT_GROUPS[sizes > 0L]
+    names(choices) <- sprintf("%s (%s other rows)", names(choices), format(sizes[sizes > 0L], big.mark = ","))
+    shiny::showModal(shiny::modalDialog(title = sprintf("Apply row %d's decision to rows like it", row), size = "l",
+      shiny::radioButtons("review_bulk_by", "Rows like this", choices, selected = choices[[1L]]),
+      shiny::checkboxInput("review_bulk_overwrite", "Also change rows that already have a decision made by hand", FALSE),
+      shiny::uiOutput("review_bulk_preview"),
+      footer = shiny::tagList(shiny::modalButton("Cancel"), shiny::uiOutput("review_bulk_go", inline = TRUE)),
+      easyClose = TRUE))
+  })
+  bulk_preview <- shiny::reactive({
+    p <- project()
+    row <- bulk_row()
+    by <- input$review_bulk_by %||% ""
+    shiny::req(p, !is.na(row), by %in% .PROJECT_GROUPS)
+    changed()
+    gnaf_project_bulk(p, row, by, overwrite = isTRUE(input$review_bulk_overwrite))
+  })
+  output$review_bulk_preview <- shiny::renderUI(.app_review_bulk_ui(bulk_preview()))
+  output$review_bulk_go <- shiny::renderUI({
+    n <- sum(bulk_preview()$change)
+    if (!n) return(shiny::tags$span(class = "g-hint", "Nothing would change."))
+    shiny::actionButton("review_bulk_ok", sprintf("Apply to %s rows", format(n, big.mark = ",")), class = "btn-primary",
+                        icon = shiny::icon("layer-group"))
+  })
+  shiny::observeEvent(input$review_bulk_ok, {
+    p <- project()
+    row <- bulk_row()
+    shiny::req(p, !is.na(row))
+    if (p$read_only) return(shiny::showNotification("The project is open read-only.", type = "warning"))
+    by <- input$review_bulk_by
+    over <- isTRUE(input$review_bulk_overwrite)
+    out <- tryCatch(gnaf_project_bulk(p, row, by, overwrite = over, apply = TRUE),
+                    error = function(e) { shiny::showNotification(conditionMessage(e), type = "error"); NULL })
+    shiny::removeModal()
+    if (is.null(out)) return()
+    n <- sum(out$change)
+    record("Apply a decision to rows like it", "Review", .app_r_call("gnaf_project_bulk", c("project", as.character(row),
+           sprintf("by = \"%s\"", by), if (over) "overwrite = TRUE", "apply = TRUE")))
+    touch()
+    shiny::showNotification(sprintf("Applied to %s rows. Undo takes them all back at once.", format(n, big.mark = ",")),
+                            type = "message")
+  })
   shiny::observeEvent(input$review_key, {
     k <- input$review_key
     switch(k$key %||% "",
@@ -823,10 +1390,12 @@
   # A record's view is set once, straight away, and shows all its candidates;
   # selecting another candidate only redraws the points.
   framed <- NA_integer_
+  map_all <- shiny::reactive(identical(input$review_map_mode, "all"))
   shiny::observe({
     shiny::req(map_ready())
     r <- rec()
-    if (identical(r$row, framed)) return()
+    # Over everything, the view stays where the reviewer put it.
+    if (map_all() || identical(r$row, framed)) return()
     m <- r$cands[matched %in% TRUE & is.finite(longitude) & is.finite(latitude)]
     if (!nrow(m)) return()
     proxy <- leaflet::leafletProxy("review_map", session)
@@ -842,6 +1411,13 @@
     k <- pick()
     m <- r$cands[matched %in% TRUE & is.finite(longitude) & is.finite(latitude)]
     proxy <- leaflet::clearGroup(leaflet::leafletProxy("review_map", session), "cands")
+    proxy <- leaflet::clearGroup(proxy, "manual")
+    s <- r$state
+    if (identical(s$outcome, "manual") && is.finite(s$longitude) && is.finite(s$latitude)) {
+      proxy <- leaflet::addMarkers(proxy, lng = s$longitude, lat = s$latitude, group = "manual",
+                                   label = paste("Placed by hand", if (!is.na(s$address_label)) paste0(": ", s$address_label) else ""))
+      if (!nrow(m)) leaflet::setView(proxy, s$longitude, s$latitude, zoom = 18)
+    }
     if (!nrow(m)) return()
     # Draw the selected candidate last so it sits on top when points coincide.
     m <- m[order(match_rank == k, -match_rank)]
@@ -855,11 +1431,49 @@
       label = as.character(m$match_rank), labelOptions = leaflet::labelOptions(noHide = TRUE, textOnly = TRUE,
         direction = "center", className = "g-map-num"))
   })
+  # Every row the filter shows, clustered, coloured by action. The view fits
+  # them when the mode is turned on or the filter changes.
+  all_points <- shiny::reactive({
+    shiny::req(map_all())
+    changed()
+    con <- con_of()
+    shiny::req(con, DBI::dbIsValid(con))
+    .app_review_points(con, where())
+  })
+  shiny::observe({
+    shiny::req(map_ready())
+    proxy <- leaflet::clearGroup(leaflet::leafletProxy("review_map", session), "all")
+    if (!map_all()) return()
+    pts <- all_points()
+    if (!nrow(pts)) return()
+    colour <- vapply(.app_na(pts$action, "review"), .app_action_colour, "")
+    leaflet::addCircleMarkers(proxy, lng = pts$longitude, lat = pts$latitude, layerId = paste0("row:", pts$gnafr_row),
+      group = "all", radius = 6, color = "#fff", weight = 1, fillColor = colour, fillOpacity = .85,
+      label = sprintf("Row %s: %s", pts$gnafr_row, .app_na(pts$input_raw, "")),
+      clusterOptions = leaflet::markerClusterOptions(disableClusteringAtZoom = 17, spiderfyOnMaxZoom = TRUE))
+  })
+  shiny::observeEvent(list(map_all(), where()), {
+    shiny::req(map_ready(), map_all())
+    pts <- all_points()
+    if (!nrow(pts)) return()
+    leaflet::fitBounds(leaflet::leafletProxy("review_map", session), min(pts$longitude), min(pts$latitude),
+                       max(pts$longitude), max(pts$latitude), options = list(padding = c(30, 30), maxZoom = 17))
+  })
+  output$review_map_note <- shiny::renderUI({
+    if (!is.na(placing())) return(shiny::div(class = "g-hint", shiny::tags$b("Click the map where this address is."),
+      " ", shiny::actionLink("review_manual_stop", "Stop placing")))
+    if (!map_all()) return(NULL)
+    n <- nrow(all_points())
+    shiny::div(class = "g-hint", if (n >= 20000L) "The first 20,000 rows the filter shows. Narrow the filter to see the rest."
+                               else sprintf("%s rows the filter shows. Click a point to open its row.", format(n, big.mark = ",")))
+  })
   output$review_links <- shiny::renderUI({
     r <- rec()
     sel <- r$cands[matched %in% TRUE & match_rank == pick()]
-    if (!nrow(sel)) return(.app_hint("No point to show: nothing matched."))
-    shiny::tagList(.app_map_links(as.numeric(sel$latitude[1L]), as.numeric(sel$longitude[1L])),
+    pt <- if (nrow(sel)) c(sel$latitude[1L], sel$longitude[1L])
+          else if (identical(r$state$outcome, "manual")) c(r$state$latitude, r$state$longitude)
+    if (is.null(pt)) return(.app_hint("No point to show: nothing matched."))
+    shiny::tagList(.app_map_links(as.numeric(pt[1L]), as.numeric(pt[2L])),
       shiny::div(class = "g-hint", "These links send only the point's coordinates to that site, and only when you click one."))
   })
 
@@ -896,23 +1510,26 @@
     close_project()
   })
   list(active = active, project = project, current = current, pick = pick, rec = rec, queue = queue,
-       progress = progress)
+       progress = progress, filt = filt, groups = groups, group_key = group_key, quick = quick,
+       all_points = all_points, saved_filters = saved_filters, bulk_preview = bulk_preview)
 }
 
 # ---- The background worker -------------------------------------------------------------
 
-.app_project_worker <- function(project_path, lookup_path, read_only, options, candidates, chunk, progress_file) {
+.app_project_worker <- function(project_path, lookup_path, read_only, options, candidates, chunk, progress_file,
+                                again = FALSE) {
   project <- gnaf_project_open(project_path)
   on.exit(gnaf_project_close(project))
   con <- gnaf_connect(lookup_path, read_only = read_only)
   on.exit(gnaf_disconnect(con), add = TRUE)
   report <- function(done, total, pass) writeLines(sprintf("%s %.0f %.0f", pass, done, total), progress_file)
   .app_with_lookups(options, do.call(gnaf_project_geocode,
-    c(list(project, con, candidates = candidates, chunk = chunk, progress = report), options)))
+    c(list(project, con, candidates = candidates, chunk = chunk, progress = report, again = again), options)))
   invisible(TRUE)
 }
 
-.app_start_project_worker <- function(project_path, lookup_path, read_only, options, candidates, chunk, progress_file) {
+.app_start_project_worker <- function(project_path, lookup_path, read_only, options, candidates, chunk, progress_file,
+                                      again = FALSE) {
   pkg <- getNamespaceInfo(asNamespace("gnafr"), "path")
   callr::r_bg(function(pkg, ...) {
     if (file.exists(file.path(pkg, "Meta", "package.rds"))) {
@@ -921,6 +1538,6 @@
       pkgload::load_all(pkg, quiet = TRUE)
     }
     utils::getFromNamespace(".app_project_worker", "gnafr")(...)
-  }, args = list(pkg, project_path, lookup_path, read_only, options, candidates, chunk, progress_file),
+  }, args = list(pkg, project_path, lookup_path, read_only, options, candidates, chunk, progress_file, again),
   supervise = TRUE)
 }

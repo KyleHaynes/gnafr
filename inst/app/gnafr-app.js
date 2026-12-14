@@ -382,6 +382,13 @@ document.addEventListener("click", function (e) {
     if (row) { e.preventDefault(); if (row.blur) row.blur(); send("review_go", row.getAttribute("data-gnafr-review-row")); return; }
     var rank = e.target.closest("[data-gnafr-review-rank]");
     if (rank && !e.target.closest("a")) { send("review_pick", rank.getAttribute("data-gnafr-review-rank")); return; }
+    var group = e.target.closest("[data-gnafr-review-group]");
+    if (group) {
+      e.preventDefault(); if (group.blur) group.blur();
+      send("review_group_pick", { key: group.getAttribute("data-gnafr-review-group"), nonce: Date.now() }); return;
+    }
+    var quick = e.target.closest("[data-gnafr-review-quick]");
+    if (quick) { e.preventDefault(); send("review_quick", { key: quick.getAttribute("data-gnafr-review-quick"), nonce: Date.now() }); return; }
     var open = e.target.closest("[data-gnafr-review-open]");
     if (open) {
       e.preventDefault();
@@ -397,6 +404,7 @@ document.addEventListener("click", function (e) {
   document.addEventListener("keydown", function (e) {
     var ws = document.getElementById("review_workspace");
     if (!ws || ws.offsetParent === null || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.body.classList.contains("modal-open")) return;
     var t = e.target;
     if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable ||
               (t.closest && t.closest(".leaflet-container, .selectize-control, .modal")))) return;

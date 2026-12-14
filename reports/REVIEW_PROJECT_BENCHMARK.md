@@ -49,3 +49,23 @@ Moving between records costs far less than drawing the page in the browser.
 
 - Projects much larger than 20,000 rows (for example 500,000).
 - The work computer (see #60), where matching is slower overall.
+
+## Steps 3, 4 and 6: filters, bulk decisions, searching again, geocoding again
+
+Measured 2026-12-14 on the home computer with the same 20,000 rows, lookup
+and settings (cache off, `candidates = 5`), comparing commit 519383b (before)
+with the working tree (after). Each run is a fresh R process that creates the
+project, runs both passes and exports a CSV. One warm-up of each, then three
+alternating runs.
+
+| Run | Before: both passes (s) | After: both passes (s) | Before: export (s) | After: export (s) |
+|----:|------------------------:|-----------------------:|-------------------:|------------------:|
+| 1   | 22.30 | 23.13 | 0.03 | 0.05 |
+| 2   | 22.08 | 22.61 | 0.05 | 0.05 |
+| 3   | 20.94 | 21.19 | 0.04 | 0.05 |
+| **Median** | **22.08** | **22.61 (+2.4%)** | **0.04** | **0.05** |
+
+Both give the same queue (1,546 rows). The change to geocoding is only which
+rows each pass picks, so the +2.4% is within the run-to-run spread (21-23 s).
+The export reads search runs only when a project has one; this project has
+none.

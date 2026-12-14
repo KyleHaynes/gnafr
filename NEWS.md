@@ -33,6 +33,16 @@
   a map, and export your rows with every decision. It saves as you go, so you
   can stop and pick up where you left off; in R, see `?gnaf_project`.
   ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- On the Review page you can now filter to ties and close calls, put rows with
+  the same problem together, and apply one decision to all the rows like it
+  in one step (one Undo takes it back). The map can show every row the filter
+  shows, and filters can be saved.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- When a row finds nothing or the wrong thing, you can fix the address and
+  search again, look up a G-NAF ID, list nearby house numbers or the same
+  street in other suburbs, or click the map to place it by hand. **Geocode
+  again** re-matches every row nobody has decided, for example after building
+  a newer lookup. ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
 
 ## Reading addresses
 

@@ -6,9 +6,12 @@
 \alias{gnaf_project_open}
 \alias{gnaf_project_close}
 \alias{gnaf_project_geocode}
+\alias{gnaf_project_search}
 \alias{gnaf_project_decide}
 \alias{gnaf_project_undo}
 \alias{gnaf_project_decisions}
+\alias{gnaf_project_groups}
+\alias{gnaf_project_bulk}
 \alias{gnaf_project_progress}
 \alias{gnaf_project_result}
 \alias{gnaf_project_export}
@@ -33,7 +36,18 @@ gnaf_project_geocode(
   candidates = 5L,
   chunk = 100000L,
   ...,
-  progress = NULL
+  progress = NULL,
+  again = FALSE
+)
+
+gnaf_project_search(
+  project,
+  con,
+  row,
+  text = NULL,
+  how = c("text", "pid", "street", "suburbs"),
+  candidates = 10L,
+  ...
 )
 
 gnaf_project_decide(
@@ -43,12 +57,25 @@ gnaf_project_decide(
   rank = 1L,
   reason = NULL,
   note = NULL,
-  who = .project_who()
+  who = .project_who(),
+  point = NULL,
+  label = NULL
 )
 
 gnaf_project_undo(project, who = .project_who())
 
 gnaf_project_decisions(project, rows = NULL)
+
+gnaf_project_groups(project, by = c("text", "tie", "street"), todo = TRUE)
+
+gnaf_project_bulk(
+  project,
+  row,
+  by = c("text", "tie", "street"),
+  overwrite = FALSE,
+  apply = FALSE,
+  who = .project_who()
+)
 
 gnaf_project_progress(project)
 
@@ -75,7 +102,9 @@ wins, otherwise the column whose values look most like addresses.}
 
 \item{name}{A name for the project. Defaults to the file's name.}
 
-\item{overwrite}{Replace an existing file at `path`.}
+\item{overwrite}{For `gnaf_project_create()`, replace an existing file at
+`path`. For `gnaf_project_bulk()`, also change rows that already have a
+decision; by default they are left alone.}
 
 \item{read_only}{Open the project without the right to change it.}
 
@@ -95,6 +124,21 @@ finishes, so at most one piece's work is lost if the run is stopped.}
 \item{progress}{Optional function called after each piece with
 `done`, `total` and `pass` (`"best"` or `"candidates"`).}
 
+\item{again}{Also match again every geocoded row that has no decision.}
+
+\item{row}{One `gnafr_row`: the row to search for, or whose decision is
+copied.}
+
+\item{text}{The address to search for, edited as needed; for `how = "pid"`,
+a G-NAF address ID. Defaults to the row's own address. The row's
+original text is never changed.}
+
+\item{how}{`"text"` matches `text` as an address. `"pid"` fetches one
+address by its ID. `"street"` lists addresses on the same street, nearest
+house number first (in the suburb or postcode written). `"suburbs"` lists
+the same street (and number, when written) in every suburb of the state,
+those in the postcode written first.}
+
 \item{rows}{`gnafr_row` numbers.}
 
 \item{decision}{What to record; see Decisions.}
@@ -106,6 +150,20 @@ finishes, so at most one piece's work is lost if the run is stopped.}
 \item{note}{A note to keep with the row.}
 
 \item{who}{Who made the decision. Defaults to the computer's user name.}
+
+\item{point}{For `"manual"`: the longitude and latitude.}
+
+\item{label}{For `"manual"`: what is at the point, such as an address.}
+
+\item{by}{How rows are grouped: `"text"` (the same written address),
+`"tie"` (the same kind of tie: the tied candidates differ in the same way,
+on the same street) or `"street"` (the same street, suburb and match
+level).}
+
+\item{todo}{Count only rows that need a review and have no decision yet.}
+
+\item{apply}{`FALSE` (the default) only shows what would change; `TRUE`
+records it, as one step that [gnaf_project_undo()] takes back at once.}
 
 \item{cols}{The match columns to add.}
 
@@ -147,20 +205,41 @@ Review tab is built on these functions.
   the best match for every row (fast, using the match cache). The second
   fetches runners-up (`candidates`) only for the rows that need a review:
   every row whose best match is not Accept. Rows already done are skipped,
-  so an interrupted run carries on where it stopped.
+  so an interrupted run carries on where it stopped. With `again = TRUE`
+  every row nobody has decided is matched again (after a newer lookup or
+  new settings); decisions are kept.
+* `gnaf_project_search()` searches again for one row: edited text, a G-NAF
+  address ID, nearby numbers on the street, or the street in other suburbs.
+* `gnaf_project_groups()` puts rows with the same problem together, and
+  `gnaf_project_bulk()` copies one row's decision to the rows like it.
 * `gnaf_project_decide()` records a review decision; `gnaf_project_undo()`
   takes back the last one. Decisions are never overwritten: each is added
   to a log, and the latest for a row counts.
 * `gnaf_project_result()` and `gnaf_project_export()` give your rows, in
   their order, with the match and the decision added in columns that start
   `gnafr_`.
+
+`gnaf_project_search()` searches again for one row and keeps what
+  it finds as a new run, which the row then shows; accepting one of them is
+  recorded as `edited`, with the text searched. Nothing is changed when
+  nothing is found.
+
+`gnaf_project_bulk()` copies one row's decision to the other rows
+  in its group (`by`). For an accepted or chosen address, each row gets the
+  candidate that is the same address (the same G-NAF ID, or another record
+  of it); failing that, its only candidate in the same suburb. Rows with
+  neither are left alone and say why. "Can't geocode" is copied with its
+  reason.
 }
 \section{Decisions}{
 
 \describe{
   \item{`"accept"`}{Use candidate `rank` (1, the best, unless given). The
     output's `gnafr_decision` says `accepted` for rank 1 and `chosen` for
-    another.}
+    another, and `edited` when the candidate came from
+    `gnaf_project_search()`.}
+  \item{`"manual"`}{A point placed by hand: `point = c(longitude,
+    latitude)` and, optionally, a `label` describing it.}
   \item{`"cant_geocode"`}{The row cannot be geocoded, with a `reason`. Its
     match columns are left empty in the output.}
   \item{`"clear"`}{Take back the choice, so the row is not reviewed again.}
@@ -180,9 +259,12 @@ Your columns first, then `gnafr_row`, then the match columns chosen
 when nothing matched), then:
 \describe{
   \item{`gnafr_decision`}{`automatic` (accepted without review),
-    `accepted`, `chosen`, `cant_geocode`, `not_reviewed` (needs a review
-    that has not happened) or `not_geocoded`.}
-  \item{`gnafr_reason`, `gnafr_note`}{Why it can't be geocoded; the note.}
+    `accepted`, `chosen`, `edited` (found by searching again), `manual`
+    (placed by hand: the point and label are given, the other match
+    columns are empty), `cant_geocode`, `not_reviewed` (needs a review that
+    has not happened) or `not_geocoded`.}
+  \item{`gnafr_reason`, `gnafr_searched_for`, `gnafr_note`}{Why it can't be
+    geocoded; the text searched for an `edited` row; the note.}
   \item{`gnafr_flagged`, `gnafr_include`}{The marks above.}
   \item{`gnafr_decided_by`, `gnafr_decided_at`}{Who made the latest
     decision, and when.}
@@ -207,6 +289,19 @@ gnaf_project_geocode(p, con)
 gnaf_project_progress(p)
 gnaf_project_decide(p, 17, "accept", rank = 2, note = "Unit 3 is the shop")
 gnaf_project_decide(p, 18, "cant_geocode", reason = "PO box")
+
+# Row 19 found nothing: fix the address and accept what it finds.
+gnaf_project_search(p, con, 19, "12 SMITH STREET, TOOWOOMBA QLD 4350")
+gnaf_project_decide(p, 19, "accept")
+# Row 20 is a farm gate: put it on the map by hand.
+gnaf_project_decide(p, 20, "manual", point = c(151.95, -27.56), label = "Farm gate")
+
+# Rows with the same written address as row 17 get the same answer.
+gnaf_project_bulk(p, 17, by = "text")               # preview
+gnaf_project_bulk(p, 17, by = "text", apply = TRUE)
+
+# After building a newer lookup: match again what nobody has decided.
+gnaf_project_geocode(p, con, again = TRUE)
 gnaf_project_export(p, "C:/jobs/clients-geocoded.csv")
 gnaf_project_close(p)
 }

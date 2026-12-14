@@ -383,3 +383,22 @@ ol.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direct
   border: 1px solid var(--bs-border-color, #e2e8f0); border-radius: 8px; background: transparent; color: inherit; }
 .g-recent-item:hover { border-color: var(--g-accent, #0f8a5f); }
 .g-recent-item code { font-size: .75rem; }
+
+/* Review, step 3: quick filters, groups, ties and bulk steps. */
+.g-quick { border: 1px solid var(--bs-border-color, #d8dee6); background: var(--bs-body-bg, #fff); border-radius: 999px;
+  padding: 1px 10px; font-size: .8rem; color: inherit; cursor: pointer; }
+.g-quick:hover { border-color: #7c3aed; background: #f5f0ff; }
+.g-more-filters { margin-top: 2px; }
+.g-more-filters > summary { font-size: .82rem; color: var(--g-muted, #64748b); cursor: pointer; margin-bottom: 4px; }
+.g-groups .g-q-item .n { font-weight: 700; }
+.g-group-head { margin-bottom: 2px; }
+.g-tie { border-left: 3px solid #7c3aed; background: #f5f0ff; padding: 6px 10px; border-radius: 4px; margin: 0 0 8px;
+  font-size: .85rem; }
+[data-bs-theme="dark"] .g-tie { background: rgba(124, 58, 237, .14); }
+.g-bulk tr.skip td { color: var(--g-muted, #64748b); }
+.g-bulk tbody tr { cursor: default; }
+
+/* Review: searching again and placing by hand */
+.g-review-search { margin: 6px 0 8px; border: 1px dashed var(--bs-border-color, #ccd); border-radius: 8px; padding: 4px 10px; }
+.g-review-search > summary { cursor: pointer; font-size: .9rem; color: var(--bs-secondary-color, #556); }
+.g-review-search[open] > summary { margin-bottom: 6px; }
