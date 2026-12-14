@@ -1,5 +1,11 @@
 # gnafr (unreleased)
 
+## Documentation
+
+- The README now explains the current match scores and points to this file
+  for release notes. The setup guides use the full G-NAF Standard download.
+  ([#67](https://github.com/KyleHaynes/gnafr/issues/67))
+
 ## Geocoder app
 
 - Starting the app with a database (`gnaf_app(db_path = ...)`, as the quick
@@ -256,7 +262,7 @@
 
 - Old cached results are no longer reused after the scoring rules changed.
   ([#8](https://github.com/KyleHaynes/gnafr/issues/8))
-- Loading the GNAF Core CSV now marks alias addresses as aliases and writes
+- Loading a flat G-NAF CSV now marks alias addresses as aliases and writes
   street types in full (STREET, not ST), so exact lookups find them.
   ([#10](https://github.com/KyleHaynes/gnafr/issues/10))
 - Our accuracy test now uses fixed test addresses and no longer counts some

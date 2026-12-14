@@ -409,24 +409,27 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </ul>
 </li>
   <li>
-<a href="#sec-scoring" id="toc-sec-scoring" class="nav-link" data-scroll-target="#sec-scoring"><span class="header-section-number">3.2</span> Scoring</a>
+<a href="#sec-scoring" id="toc-sec-scoring" class="nav-link" data-scroll-target="#sec-scoring"><span class="header-section-number">3.2</span> Weighted scoring and legacy ranking</a>
   <ul class="collapse">
-<li><a href="#postcode-default-weight-20" id="toc-postcode-default-weight-20" class="nav-link" data-scroll-target="#postcode-default-weight-20">Postcode (default weight 20)</a></li>
-  <li><a href="#suburb-locality-default-weight-15-and-street-name-default-weight-40" id="toc-suburb-locality-default-weight-15-and-street-name-default-weight-40" class="nav-link" data-scroll-target="#suburb-locality-default-weight-15-and-street-name-default-weight-40">Suburb / locality (default weight 15) and street name (default weight 40)</a></li>
+<li><a href="#postcode-default-weight-12" id="toc-postcode-default-weight-12" class="nav-link" data-scroll-target="#postcode-default-weight-12">Postcode (default weight 12)</a></li>
+  <li><a href="#suburb-locality-default-weight-12-and-street-name-default-weight-16" id="toc-suburb-locality-default-weight-12-and-street-name-default-weight-16" class="nav-link" data-scroll-target="#suburb-locality-default-weight-12-and-street-name-default-weight-16">Suburb / locality (default weight 12) and street name (default weight 16)</a></li>
   <li><a href="#street-type-default-weight-10" id="toc-street-type-default-weight-10" class="nav-link" data-scroll-target="#street-type-default-weight-10">Street type (default weight 10)</a></li>
-  <li><a href="#street-number-default-weight-10" id="toc-street-number-default-weight-10" class="nav-link" data-scroll-target="#street-number-default-weight-10">Street number (default weight 10)</a></li>
-  <li><a href="#flat-unit-default-weight-5" id="toc-flat-unit-default-weight-5" class="nav-link" data-scroll-target="#flat-unit-default-weight-5">Flat / unit (default weight 5)</a></li>
+  <li><a href="#street-number-default-weight-30" id="toc-street-number-default-weight-30" class="nav-link" data-scroll-target="#street-number-default-weight-30">Street number (default weight 30)</a></li>
+  <li><a href="#flat-unit-and-level-default-weight-20" id="toc-flat-unit-and-level-default-weight-20" class="nav-link" data-scroll-target="#flat-unit-and-level-default-weight-20">Flat / unit and level (default weight 20)</a></li>
+  <li><a href="#sec-street-gate" id="toc-sec-street-gate" class="nav-link" data-scroll-target="#sec-street-gate">Number and unit credit is conditional on the street</a></li>
   </ul>
 </li>
   <li>
 <a href="#sec-matching-paths" id="toc-sec-matching-paths" class="nav-link" data-scroll-target="#sec-matching-paths"><span class="header-section-number">3.3</span> Matching paths</a>
   <ul class="collapse">
-<li><a href="#exact-label-match" id="toc-exact-label-match" class="nav-link" data-scroll-target="#exact-label-match">1. Exact label match</a></li>
+<li><a href="#sec-exact-index" id="toc-sec-exact-index" class="nav-link" data-scroll-target="#sec-exact-index">0. Exact-label index</a></li>
+  <li><a href="#exact-label-match" id="toc-exact-label-match" class="nav-link" data-scroll-target="#exact-label-match">1. Exact label match</a></li>
   <li><a href="#match-cache" id="toc-match-cache" class="nav-link" data-scroll-target="#match-cache">2. Match cache</a></li>
   <li><a href="#postcode-path" id="toc-postcode-path" class="nav-link" data-scroll-target="#postcode-path">3. Postcode path</a></li>
   <li><a href="#state-path" id="toc-state-path" class="nav-link" data-scroll-target="#state-path">4. State path</a></li>
   <li><a href="#locality-fallback" id="toc-locality-fallback" class="nav-link" data-scroll-target="#locality-fallback">5. Locality fallback</a></li>
-  <li><a href="#street-only-fallback-opt-in-street_only_fallback-true" id="toc-street-only-fallback-opt-in-street_only_fallback-true" class="nav-link" data-scroll-target="#street-only-fallback-opt-in-street_only_fallback-true">6. Street-only fallback (opt-in: <code>street_only_fallback = TRUE</code>)</a></li>
+  <li><a href="#street-number-relaxed-fallback-default-street_number_fallback-true" id="toc-street-number-relaxed-fallback-default-street_number_fallback-true" class="nav-link" data-scroll-target="#street-number-relaxed-fallback-default-street_number_fallback-true">6. Street-number-relaxed fallback (default: <code>street_number_fallback = TRUE</code>)</a></li>
+  <li><a href="#street-only-fallback-opt-in-street_only_fallback-true" id="toc-street-only-fallback-opt-in-street_only_fallback-true" class="nav-link" data-scroll-target="#street-only-fallback-opt-in-street_only_fallback-true">7. Street-only fallback (opt-in: <code>street_only_fallback = TRUE</code>)</a></li>
   </ul>
 </li>
   <li><a href="#why-everything-runs-inside-duckdb" id="toc-why-everything-runs-inside-duckdb" class="nav-link" data-scroll-target="#why-everything-runs-inside-duckdb"><span class="header-section-number">3.4</span> Why everything runs inside DuckDB</a></li>
@@ -452,7 +455,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   
 
 
-</header><p>This chapter explains gnafr from the inside: how a raw string becomes structured components, how those components become a score, and how <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> decides which database rows are even worth scoring. Every number quoted here was read from the current source (<a href="../R/parse.R"><code>R/parse.R</code></a>, <a href="../R/score.R"><code>R/score.R</code></a>, <a href="../R/match.R"><code>R/match.R</code></a>) and, where practical, verified by actually running it — look for the executed code blocks.</p>
+</header><p>This chapter explains gnafr from the inside: how a raw string becomes structured components, how those components become a score, and how <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> decides which database rows are even worth scoring. Every number quoted here was read from the current source (<a href="../R/parse.R"><code>R/parse.R</code></a>, <a href="../R/score.R"><code>R/score.R</code></a>, <a href="../R/score_metrics.R"><code>R/score_metrics.R</code></a>, <a href="../R/gnaf_match.R"><code>R/gnaf_match.R</code></a>) and, where practical, verified by actually running it — look for the executed code blocks.</p>
 <div class="cell" data-layout-align="default">
 <div class="cell-output-display">
 <div>
@@ -495,7 +498,12 @@ flowchart LR
     H -- no --&gt; Z
     H -- yes &amp; locality parsed --&gt; I[Locality fallback&lt;br/&gt;fuzzy suburb → postcode]
 
-    I --&gt; J{Still unmatched &amp;&lt;br/&gt;street_only_fallback=TRUE?}
+    I --&gt; H2{Best score &lt;=&lt;br/&gt;fallback_threshold&lt;br/&gt;or unmatched?}
+    H2 -- no --&gt; J
+    H2 -- yes --&gt; I2[Street-number-relaxed fallback&lt;br/&gt;drop number filter, search by street name]
+    I2 --&gt; J
+
+    J{Still unmatched &amp;&lt;br/&gt;street_only_fallback=TRUE?}
 
     J -- no --&gt; Z
     J -- yes --&gt; K[Street-only fallback]
@@ -602,20 +610,21 @@ flowchart LR
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/address_parse.html">address_parse</a></span><span class="op">(</span><span class="st">"Mt Gravatt East"</span>, normalize <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">in_locality</span><span class="op">)</span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>    in_locality
-         &lt;char&gt;
-1: GRAVATT EAST</code></pre>
+<pre><code>          in_locality
+               &lt;char&gt;
+1: MOUNT GRAVATT EAST</code></pre>
 </div>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/address_parse.html">address_parse</a></span><span class="op">(</span><span class="st">"Mt Gravatt East"</span>, normalize <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">in_locality</span><span class="op">)</span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>    in_locality
-         &lt;char&gt;
-1: GRAVATT EAST</code></pre>
+<pre><code>       in_locality
+            &lt;char&gt;
+1: MT GRAVATT EAST</code></pre>
 </div>
 </div>
 <p>This matters because the suburb/street-name score is Jaro-Winkler <em>similarity</em>, not identity — <code>"MOUNT GRAVATT EAST"</code> vs <code>"MT GRAVATT EAST"</code> would still score well, but expanding it first means a correctly-typed-but-abbreviated suburb scores a perfect match instead of a near-miss.</p>
 </section></section><section id="sec-scoring" class="level2" data-number="3.2"><h2 data-number="3.2" class="anchored" data-anchor-id="sec-scoring">
-<span class="header-section-number">3.2</span> Scoring</h2>
+<span class="header-section-number">3.2</span> Weighted scoring and legacy ranking</h2>
+<p>The default ladder scorer ranks and filters results by <code>confidence</code>. The weighted components below help retrieve candidates and are available as <code>total_score</code> and individual component scores. With <code>scoring = "legacy"</code>, <code>total_score</code> determines the final ranking and the <code>min_score</code> threshold.</p>
 <p>Every (input, candidate) pair is scored on six components that sum to <code>total_score</code> (0–100). The same logic exists twice in the source — once as DuckDB SQL <code>CASE</code> expressions (<code>.score_sql_exprs()</code>, used by every matching path so scoring happens inside the database), and once as equivalent <code>data.table</code> vector operations (<code>.score_pairs()</code>, used for the exact-label fast path). <strong>The current default weights</strong> (<code>R/score.R</code>):</p>
 <div class="cell">
 <div class="cell-output-display">
@@ -629,40 +638,40 @@ flowchart LR
 <tr class="odd">
 <td style="text-align: left;">postcode</td>
 <td style="text-align: left;">postcode</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">suburb</td>
+<td style="text-align: left;">suburb</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">street_name</td>
+<td style="text-align: left;">street_name</td>
+<td style="text-align: right;">16</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">street_type</td>
+<td style="text-align: left;">street_type</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">number</td>
+<td style="text-align: left;">number</td>
+<td style="text-align: right;">30</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">flat</td>
+<td style="text-align: left;">flat</td>
 <td style="text-align: right;">20</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">suburb</td>
-<td style="text-align: left;">suburb</td>
-<td style="text-align: right;">15</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">street_name</td>
-<td style="text-align: left;">street_name</td>
-<td style="text-align: right;">40</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">street_type</td>
-<td style="text-align: left;">street_type</td>
-<td style="text-align: right;">10</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">number</td>
-<td style="text-align: left;">number</td>
-<td style="text-align: right;">10</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">flat</td>
-<td style="text-align: left;">flat</td>
-<td style="text-align: right;">5</td>
 </tr>
 </tbody>
 </table>
 </div>
 </div>
 <p>You can pass your own <code>weights</code> list to bias matching — e.g.&nbsp;toward street number for a number-sensitive workflow — but note this <strong>disables the match cache for that call</strong> (cached scores were computed under the default weights, so reusing them under different weights would silently misreport).</p>
-<section id="postcode-default-weight-20" class="level3"><h3 class="anchored" data-anchor-id="postcode-default-weight-20">Postcode (default weight 20)</h3>
-<p>Exact match scores full weight. Unlike every other component, postcode also has <strong>near-miss partial credit</strong> — a difference of 1, 2, or 3 scores 70%, 40%, 20% of the weight respectively; anything further scores 0.</p>
+<section id="postcode-default-weight-12" class="level3"><h3 class="anchored" data-anchor-id="postcode-default-weight-12">Postcode (default weight 12)</h3>
+<p>Exact match scores full weight. A difference of 1, 2, or 3 retains the existing 70%, 40%, 20% partial-credit tiers. Outside those tiers, a single adjacent digit transposition receives 40% when the leading digit is unchanged: <code>4067</code> versus <code>4076</code> scores 5/12. Other digit substitutions and swaps involving the leading digit receive zero. Postcodes are compared as four digits, preserving the leading zero in Northern Territory codes. Missing or invalid values receive zero.</p>
 <p>In practice this only ever fires on the <strong>locality fallback</strong> path (<a href="#sec-matching-paths" class="quarto-xref"><span>Section 3.3</span></a>): the primary postcode-path query joins <code>ON g.postcode = i.in_postcode</code>, so by construction every row it scores already has <code>score_postcode</code> at full weight. The partial-credit branches only become reachable once the locality fallback widens the join to nearby postcodes (±3) or to whatever postcode a fuzzy-matched locality name points at, regardless of how far off the stated postcode was:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="va">con</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_connect.html">gnaf_connect</a></span><span class="op">(</span><span class="st">":memory:"</span><span class="op">)</span></span>
@@ -673,25 +682,38 @@ flowchart LR
 <span>  locality_name <span class="op">=</span> <span class="st">"RED HILL"</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, postcode <span class="op">=</span> <span class="fl">4059L</span></span>
 <span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
-<span><span class="co"># Postcode typo'd by one digit (4058 vs 4059) — the number and street still</span></span>
+<span><span class="co"># Postcode typo'd by one digit (4058 vs 4059) — the number and street still</span>ll</span>
 <span><span class="co"># match exactly, so the locality fallback finds it and scores the postcode</span></span>
-<span><span class="co"># component at 70% of weight (round(20 * 0.7) = 14) instead of rejecting it.</span></span>
+<span><span class="co"># component at 70% of weight (round(12 * 0.7) = 8) instead of rejecting it.</span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match</a></span><span class="op">(</span><span class="st">"10 Musgrave Road, Red Hill QLD 4058"</span>, <span class="va">con</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span></span>
 <span>  , <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">total_score</span>, <span class="va">score_postcode</span>, <span class="va">address_label</span><span class="op">)</span></span>
 <span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>   matched total_score score_postcode                       address_label
     &lt;lgcl&gt;       &lt;int&gt;          &lt;int&gt;                              &lt;char&gt;
-1:    TRUE          94             14 10 MUSGRAVE ROAD, RED HILL QLD 4059</code></pre>
+1:    TRUE          96              8 10 MUSGRAVE ROAD, RED HILL QLD 4059</code></pre>
 </div>
 </div>
-</section><section id="suburb-locality-default-weight-15-and-street-name-default-weight-40" class="level3"><h3 class="anchored" data-anchor-id="suburb-locality-default-weight-15-and-street-name-default-weight-40">Suburb / locality (default weight 15) and street name (default weight 40)</h3>
-<p>Both are <code>round(weight * jaro_winkler_similarity(input, candidate))</code>, computed by DuckDB’s built-in <code>jaro_winkler_similarity()</code> for every matching path except the exact-label fast path, which uses <code>stringdist::stringdist(method = "jw", p = 0.1)</code> in R — the same metric, just evaluated on whichever side of the SQL/R boundary that path runs on. Street name carries by far the largest single weight of any component, reflecting that it’s the strongest discriminator between genuinely different addresses that happen to share a postcode and number.</p>
+</section><section id="suburb-locality-default-weight-12-and-street-name-default-weight-16" class="level3"><h3 class="anchored" data-anchor-id="suburb-locality-default-weight-12-and-street-name-default-weight-16">Suburb / locality (default weight 12) and street name (default weight 16)</h3>
+<p>Both combine two metrics with equal weight:</p>
+<ol type="1">
+<li>
+<strong>Jaro–Winkler</strong>, reshaped to suppress its unrelated-name noise floor: <code>J = 0.05 + 0.95 * clamp((JW - 0.6) / 0.4, 0, 1)^2</code>.</li>
+<li>
+<strong>Damerau–Levenshtein</strong>, which counts insertions, deletions, substitutions and adjacent transpositions: <code>E = 1 - distance / max(lengths)</code>.</li>
+</ol>
+<p>The credit fraction is <code>max(0.05, 0.5 * J + 0.5 * E^2)</code>. This balances common prefixes against edits across the whole name. The examples below are given as fractions of the component weight, since the weights themselves are tunable. For example, input <code>XILLIAM</code> earns about 68% of the name weight against <code>WILLIAM</code>, ahead of about 63% against <code>XILLIAMSON</code>. Under the previous rules the prefix-heavy candidate won, at roughly 73% versus 60%.</p>
+<p>Opposing whole-word directions (<code>NORTH</code>/<code>SOUTH</code> or <code>EAST</code>/<code>WEST</code>) halve the fraction. This applies independently to each name bucket: <code>MOUNT GRAVATT EAST</code> versus <code>MOUNT GRAVATT WEST</code> earns about 43% of the street-name weight, down from roughly 90% under the previous rules. Words such as <code>EASTON</code> are not directions. Names containing both opposites on an axis do not assert a single direction on that axis.</p>
+<p>Case and whitespace are normalised before comparison. Full credit requires equal, non-empty normalised text. Imperfect names are capped at one point below the rounded component weight (with a floor of zero), so integer rounding cannot turn a small difference into exact agreement. Missing or blank names receive zero.</p>
+<p>DuckDB uses its built-in metrics. R uses <code><a href="https://rdrr.io/pkg/fast.string/man/jaro_winkler.html">fast.string::jaro_winkler()</a></code> and <code>stringdist(..., method = "dl", useBytes = TRUE)</code> on UTF-8 text, matching DuckDB’s byte-based comparisons and length denominator. The candidate-pruning bound uses the same final name score, so it cannot discard a candidate whose edit evidence raises it above <code>min_score</code>.</p>
+<p>Metric references: <a href="https://duckdb.org/docs/lts/sql/functions/text">DuckDB text functions</a> and the <a href="https://markvanderloo.r-universe.dev/stringdist/doc/manual.html">stringdist manual</a>.</p>
+<p>For example, <code>24 ILLAWONG</code> must not receive the same street-name credit as <code>ILLAWONG</code>. The former can arise when a unit marker is misspelled and a unit number is mistaken for a street number. A unit marker is not required: <code>MY BUILDING NAME 3 24 ILLAWONG STREET</code> is parsed as building name <code>MY BUILDING NAME</code>, unit <code>3</code>, street number <code>24</code>, and street <code>ILLAWONG</code>. The vectorised and scalar parsers share this trailing-number-pair rule. Street-number candidate filtering therefore uses <code>24</code>, not the unit number. The parser also recovers unambiguous one-edit or adjacent-transposition variants of <code>UNIT</code>, <code>FLAT</code>, <code>APARTMENT</code>, and <code>SUITE</code> when followed by a unit number, a street number, and a street name. It preserves the original text in <code>input_raw</code>. A corrected marker can still produce a score of 100 when the standardised components agree exactly.</p>
+<p>Scores are weighted agreement measures, not calibrated probabilities or a guarantee of a unique address. The equal metric blend is a heuristic verified against regression examples, not fitted to labelled production matches. It raises some historical scores and lowers others; assess thresholds against labelled examples for your population. Versioned cache entries from previous scoring rules are ignored. <code>dev/benchmark_scoring.R</code> compares examples and scoring runtime with a Git revision without requiring a production database.</p>
 </section><section id="street-type-default-weight-10" class="level3"><h3 class="anchored" data-anchor-id="street-type-default-weight-10">Street type (default weight 10)</h3>
-<p>Not a similarity score — a three-tier exact comparison, because abbreviations are already canonicalised during parsing and at load time, so by the time scoring runs, “the same type” should mean <em>string-equal</em>, not merely similar:</p>
+<p>A three-tier comparison after mapping both sides through the street-type dictionary. <code>RD</code>/<code>ROAD</code> and <code>ST</code>/<code>STREET</code> receive full credit even when a stored candidate still contains an abbreviation. Distinct known types keep their existing disagreement tier:</p>
 <ul>
-<li>Both sides agree (or both are absent) → full weight</li>
-<li>Exactly one side has a type → 50% of weight</li>
+<li>Both sides present and equal → full weight</li>
+<li>Either side missing a type (including both) → 50% of weight</li>
 <li>Both sides have a type, but they disagree → 40% of weight</li>
 </ul>
 <p>That 40%-for-disagreement floor is deliberate: a wrong street type (<code>"Avenue"</code> typed where G-NAF has <code>"Drive"</code>) is a very common, low-stakes user error and shouldn’t fully cancel out an otherwise strong match.</p>
@@ -706,29 +728,76 @@ flowchart LR
 <span>  , <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">total_score</span>, <span class="va">score_street_type</span>, <span class="va">address_label</span><span class="op">)</span></span>
 <span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>   matched total_score score_street_type                                     address_label
-    &lt;lgcl&gt;       &lt;int&gt;             &lt;int&gt;                                            &lt;char&gt;
-1:    TRUE          94                 4 13-27 FAIRWAY DRIVE, CLEAR ISLAND WATERS QLD 4226</code></pre>
+<pre><code>   matched total_score score_street_type
+    &lt;lgcl&gt;       &lt;int&gt;             &lt;int&gt;
+1:    TRUE          85                 4
+                                       address_label
+                                              &lt;char&gt;
+1: 13-27 FAIRWAY DRIVE, CLEAR ISLAND WATERS QLD 4226</code></pre>
 </div>
 </div>
-</section><section id="street-number-default-weight-10" class="level3"><h3 class="anchored" data-anchor-id="street-number-default-weight-10">Street number (default weight 10)</h3>
-<p>Three tiers, mirrored identically in SQL and R:</p>
-<ul>
-<li>Exact match to <code>number_first</code> → full weight</li>
-<li>Falls within <code>number_first</code>–<code>number_last</code> (a ranged G-NAF record, e.g.&nbsp;<code>13-27</code>) → 70% of weight</li>
-<li>No match → 0</li>
-</ul>
+<p>Street directions also qualify this component: matching directions retain the street-type credit, a direction missing on one side halves it, and conflicting directions score zero. Codes such as <code>N</code> and <code>NTH</code> compare equal to <code>NORTH</code>.</p>
+</section><section id="street-number-default-weight-30" class="level3"><h3 class="anchored" data-anchor-id="street-number-default-weight-30">Street number (default weight 30)</h3>
+<p>Both input and candidate ranges are treated as inclusive intervals:</p>
+<table class="caption-top table">
+<thead><tr class="header">
+<th>Relationship</th>
+<th>Example input → candidate</th>
+<th style="text-align: right;">Fraction of number weight</th>
+</tr></thead>
+<tbody>
+<tr class="odd">
+<td>Exact number or interval</td>
+<td>
+<code>10–20</code> → <code>10–20</code>
+</td>
+<td style="text-align: right;">100%</td>
+</tr>
+<tr class="even">
+<td>Candidate contains input</td>
+<td>
+<code>12</code> → <code>10–20</code>
+</td>
+<td style="text-align: right;">70%</td>
+</tr>
+<tr class="odd">
+<td>Input contains candidate</td>
+<td>
+<code>10–20</code> → <code>12</code>
+</td>
+<td style="text-align: right;">50%</td>
+</tr>
+<tr class="even">
+<td>Partial overlap</td>
+<td>
+<code>10–20</code> → <code>18–25</code>
+</td>
+<td style="text-align: right;">30%</td>
+</tr>
+<tr class="odd">
+<td>Disjoint intervals or missing input number</td>
+<td>
+<code>10–20</code> → <code>30</code>
+</td>
+<td style="text-align: right;">0%</td>
+</tr>
+</tbody>
+</table>
+<p>An explicit street number takes precedence over a lot in both retrieval and number scoring. A lot identifier is used only when the input has no street number, and requires agreement after removing numeric zero padding (<code>007</code> equals <code>7</code>, and <code>007A</code> equals <code>7A</code>). Alphabetic suffixes and compound identifiers remain significant; <code>7A</code> does not equal <code>7B</code>. Candidate lot filtering uses the same normalisation as scoring. A <code>LOT 7</code> label cannot supply a fallback street number of <code>7</code>. <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match_features.html">gnaf_match_features()</a></code> checks lot conflicts independently even when a street number is present; a high agreement score is not a probability. The first point in a larger candidate range receives containment credit, rather than an exact score. Ranges do not imply odd/even parity, and matching returns existing records without creating synthetic addresses.</p>
+<p>A supplied number suffix must agree with the house-number token immediately before the candidate’s street name. This works with prefixes such as <code>UNIT 2 LEVEL 3 10A MAIN ROAD</code>; a unit numbered <code>10A</code> cannot substitute for house <code>10B</code>. An omitted input suffix halves number credit when the candidate supplies one. The database does not store house-number suffixes separately, so suffix matching still depends on a usable address label. The parser currently retains only the first endpoint’s suffix in a range.</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match</a></span><span class="op">(</span><span class="st">"15 Fairway Drive, Clear Island Waters QLD 4226"</span>, <span class="va">con</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span></span>
 <span>  , <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">total_score</span>, <span class="va">score_number</span>, <span class="va">address_label</span><span class="op">)</span></span>
 <span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>   matched total_score score_number                                     address_label
-    &lt;lgcl&gt;       &lt;int&gt;        &lt;int&gt;                                            &lt;char&gt;
-1:    TRUE          97            7 13-27 FAIRWAY DRIVE, CLEAR ISLAND WATERS QLD 4226</code></pre>
+<pre><code>   matched total_score score_number
+    &lt;lgcl&gt;       &lt;int&gt;        &lt;int&gt;
+1:    TRUE          91           21
+                                       address_label
+                                              &lt;char&gt;
+1: 13-27 FAIRWAY DRIVE, CLEAR ISLAND WATERS QLD 4226</code></pre>
 </div>
 </div>
-<p>A parsed numeric <strong>suffix</strong> (<code>"190A"</code>) is handled as its own rule layered on top: it only earns credit when the <em>candidate’s</em> <code>address_label</code> literally starts with <code>"&lt;number&gt;&lt;suffix&gt; "</code> — e.g.&nbsp;input <code>190A</code> only matches a G-NAF row whose label starts with <code>"190A "</code>, not merely a row whose <code>number_first</code> is <code>190</code>. This avoids treating <code>190A</code> and <code>190B</code> (almost certainly different physical units) as equivalent just because they share a numeric prefix.</p>
 <div class="callout callout-style-default callout-warning callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
@@ -739,7 +808,7 @@ flowchart LR
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>Unlike every other component, an unmatched street number doesn’t just <em>score</em> zero — in most paths, candidates whose number doesn’t satisfy the pre-filter (exact, in range, or the suffix label-prefix rule) are excluded from the SQL join entirely and never reach scoring at all. An input with a house number that simply isn’t in G-NAF for that street comes back <code>matched = FALSE</code>, <code>match_status = "no_candidate"</code> — not a low-scoring row you can raise by lowering <code>min_score</code>:</p>
+<p>Unlike every other component, an unmatched street number doesn’t just <em>score</em> zero — in the postcode, state and locality-fallback paths, candidates whose number doesn’t satisfy the pre-filter (intersecting numeric intervals, or a suffixed house number recovered from the candidate label) are excluded from the SQL join entirely and never reach scoring at all. Disabling every fallback below shows the gate in its raw form: an input with a house number that simply isn’t in G-NAF for that street comes back <code>matched = FALSE</code>, <code>match_status = "no_candidate"</code> — not a low-scoring row you can raise by lowering <code>min_score</code>:</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match</a></span><span class="op">(</span><span class="st">"999 Musgrave Road, Red Hill QLD 4059"</span>, <span class="fu"><a href="https://rdrr.io/r/base/eval.html">local</a></span><span class="op">(</span><span class="op">{</span></span>
 <span>  <span class="va">c2</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_connect.html">gnaf_connect</a></span><span class="op">(</span><span class="st">":memory:"</span><span class="op">)</span>; <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init</a></span><span class="op">(</span><span class="va">c2</span><span class="op">)</span></span>
@@ -749,40 +818,65 @@ flowchart LR
 <span>    locality_name <span class="op">=</span> <span class="st">"RED HILL"</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, postcode <span class="op">=</span> <span class="fl">4059L</span></span>
 <span>  <span class="op">)</span><span class="op">)</span></span>
 <span>  <span class="va">c2</span></span>
-<span><span class="op">}</span><span class="op">)</span>, min_score <span class="op">=</span> <span class="fl">0</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">match_status</span>, <span class="va">total_score</span><span class="op">)</span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span><span class="op">}</span><span class="op">)</span>, min_score <span class="op">=</span> <span class="fl">0</span>, street_number_fallback <span class="op">=</span> <span class="cn">FALSE</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">match_status</span>, <span class="va">total_score</span><span class="op">)</span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
 <pre><code>   matched match_status total_score
     &lt;lgcl&gt;       &lt;char&gt;       &lt;int&gt;
 1:   FALSE no_candidate          NA</code></pre>
 </div>
 </div>
-<p>The one exception is the <strong>street-only fallback</strong> (<a href="#sec-matching-paths" class="quarto-xref"><span>Section 3.3</span></a>), which exists precisely for this situation — it matches against number-free street records so an input can still resolve to the right street when its exact number isn’t (yet) in G-NAF.</p>
+<p>Two fallbacks exist precisely for this situation, on by default so it’s rarely seen in practice: the <strong>street-number-relaxed fallback</strong> (<a href="#sec-matching-paths" class="quarto-xref"><span>Section 3.3</span></a>) drops the number constraint and re-searches by street name whenever the best result so far is weak, letting the correct street compete on its own (honestly number-scored) merits — the same input above resolves under the defaults used everywhere else in this document. Because number and unit credit is scaled by street agreement (<a href="#sec-street-gate" class="quarto-xref"><span>Section 3.2.6</span></a>), a different street that merely shares the input’s number cannot outrank it:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match</a></span><span class="op">(</span><span class="st">"999 Musgrave Road, Red Hill QLD 4059"</span>, <span class="fu"><a href="https://rdrr.io/r/base/eval.html">local</a></span><span class="op">(</span><span class="op">{</span></span>
+<span>  <span class="va">c2</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_connect.html">gnaf_connect</a></span><span class="op">(</span><span class="st">":memory:"</span><span class="op">)</span>; <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init</a></span><span class="op">(</span><span class="va">c2</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">c2</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
+<span>    address_label <span class="op">=</span> <span class="st">"10 MUSGRAVE ROAD, RED HILL QLD 4059"</span>,</span>
+<span>    number_first <span class="op">=</span> <span class="fl">10L</span>, street_name <span class="op">=</span> <span class="st">"MUSGRAVE"</span>, street_type <span class="op">=</span> <span class="st">"ROAD"</span>,</span>
+<span>    locality_name <span class="op">=</span> <span class="st">"RED HILL"</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, postcode <span class="op">=</span> <span class="fl">4059L</span></span>
+<span>  <span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="va">c2</span></span>
+<span><span class="op">}</span><span class="op">)</span>, min_score <span class="op">=</span> <span class="fl">0</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span>, <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">match_status</span>, <span class="va">total_score</span>, <span class="va">score_number</span>, <span class="va">address_label</span><span class="op">)</span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>   matched match_status total_score score_number
+    &lt;lgcl&gt;       &lt;char&gt;       &lt;int&gt;        &lt;int&gt;
+1:    TRUE      matched          70            0
+                         address_label
+                                &lt;char&gt;
+1: 10 MUSGRAVE ROAD, RED HILL QLD 4059</code></pre>
 </div>
 </div>
-</section><section id="flat-unit-default-weight-5" class="level3"><h3 class="anchored" data-anchor-id="flat-unit-default-weight-5">Flat / unit (default weight 5)</h3>
-<p>Binary: full weight if both sides have no flat (or matching flat numbers), 0 otherwise — including when only one side has a flat number. A flat number on the input that the candidate doesn’t have at all is treated as a mismatch, not a “can’t tell” no-op, since a different unit at the same street number is a meaningfully different physical address.</p>
+<p>The <strong>street-only fallback</strong> (opt-in, <code>street_only_fallback = TRUE</code>) covers what the street-number-relaxed fallback can’t: it fires only once every number-aware path has come up completely empty, and matches against pre-built number-free alias records, so it can additionally recover a <em>misspelt</em> street name via those records’ own fuzzy resolution - useful when the street-number-relaxed fallback’s exact street-name join doesn’t find anything either.</p>
+</div>
+</div>
+</section><section id="flat-unit-and-level-default-weight-20" class="level3"><h3 class="anchored" data-anchor-id="flat-unit-and-level-default-weight-20">Flat / unit and level (default weight 20)</h3>
+<p>Flat and level identifiers are compared independently. Each earns full credit for agreement, half for a missing identifier on one side, and zero for conflict. When both dimensions occur on either side, 60% of the flat weight goes to units and 40% to levels. Otherwise the present dimension receives the whole weight. With both dimensions absent, the existing full credit is retained.</p>
+<p>For matching identifiers, <code>UNIT</code>, <code>APARTMENT</code> and <code>FLAT</code> are equivalent, as are <code>LEVEL</code> and <code>FLOOR</code>. Other conflicting supplied types halve that dimension’s credit. Case, surrounding whitespace and numeric zero padding are ignored: <code>003</code> equals <code>3</code>, and <code>003A</code> equals <code>3A</code>. Different digits, alphabetic suffixes and compound identifiers remain distinct. The combined component is rounded once, using the same rules in R and DuckDB.</p>
+<p>For input <code>UNIT 2 LEVEL 3</code>, unit 2 on level 3 scores 5, unit 2 with a missing level scores 4, and unit 2 on level 4 scores 3. These are heuristic agreement scores, not calibrated probabilities: even a high total can contain a unit conflict. Use component scores and labelled examples to set acceptance criteria.</p>
+</section><section id="sec-street-gate" class="level3"><h3 class="anchored" data-anchor-id="sec-street-gate">Number and unit credit is conditional on the street</h3>
+<p>A house number or unit only locates an address <em>within</em> a street. Agreement on either says nothing when the street itself is different, so <code>score_number</code> and <code>score_flat</code> are scaled by a <strong>street gate</strong>: 1 for the same street, falling with the same name similarity that drives <code>score_street_name</code>, and left at 1 when either street name is missing (there is nothing to gate on, so lot-only inputs are unaffected). A near-miss spelling keeps most of its number and unit credit; an unrelated street keeps almost none.</p>
+<p>Without the gate the components simply add up, so a <em>different</em> street that happens to share the input’s number and unit could collect the whole number-plus-flat weight and outrank the correct street whose number isn’t in G-NAF yet (for example because new development lags the release). With it, that wrong street falls far below the right one, which the street-number-relaxed fallback below retrieves and returns with an honestly low <code>score_number</code>. When several addresses on the right street tie, the one whose house number is nearest the input’s ranks first, then the lowest PID.</p>
+<p>The gate is part of the ranking score only. <code>total_score</code> is still the sum of its component columns, and <a href="./05-function-reference.html"><code>gnaf_match_features()</code></a> still reports raw agreement for each component. Two spellings of one street can differ slightly between R and DuckDB’s Jaro-Winkler, so the R twin of the scorer (used for exact-label matches and in tests) can differ by a point on a mis-spelt street; the DuckDB scores are the ones <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> ranks by. Cache algorithm version 19 ignores scores computed without the gate.</p>
+<p>The six public weights and score columns remain unchanged. Locality and alias fallback cutoffs scale with custom weights, and cache algorithm version 12 ignores scores computed by older versions.</p>
 </section></section><section id="sec-matching-paths" class="level2" data-number="3.3"><h2 data-number="3.3" class="anchored" data-anchor-id="sec-matching-paths">
 <span class="header-section-number">3.3</span> Matching paths</h2>
 <p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> tries, in order, stopping as soon as an input is satisfied:</p>
-<section id="exact-label-match" class="level3"><h3 class="anchored" data-anchor-id="exact-label-match">1. Exact label match</h3>
-<p>If the uppercased, trimmed input string equals a G-NAF <code>address_label</code> exactly, it’s scored and returned immediately — no parsing-driven join needed. Built for re-processing addresses gnafr (or G-NAF itself) already standardised. Implemented as a hash join against a registered temporary table rather than a giant SQL <code>IN (...)</code> list, which keeps it fast even for tens of thousands of inputs.</p>
+<section id="sec-exact-index" class="level3"><h3 class="anchored" data-anchor-id="sec-exact-index">0. Exact-label index</h3>
+<p>Before anything is parsed, each input is reduced to a <em>key</em> - upper case, commas and full stops removed, whitespace collapsed, spaces around <code>-</code> and <code>/</code> removed - and looked up in <code>gnaf_exact_index</code>. The index holds the same key for every <strong>principal</strong> address label, plus (unless built with <code>variants = FALSE</code>) the written variants users commonly type: the flat word shortened (<code>UNIT</code> as <code>U</code>, or <code>5/12</code> notation), the street type shortened (<code>STREET</code> as <code>ST</code>, <code>AVENUE</code> as <code>AVE</code>), and the state omitted. For <code>UNIT 50 11 ROLLESTON STREET, KEPERRA QLD 4054</code> that is twelve keys, among them <code>U 50 11 ROLLESTON ST KEPERRA 4054</code> and <code>50/11 ROLLESTON STREET KEPERRA QLD 4054</code>.</p>
+<p>An input whose key names exactly one address is answered on the spot. It is not parsed, standardised or scored: every component takes its full weight (imputed through the real scorer, so custom <code>weights</code> still work), <code>match_basis</code> is <code>exact_components</code>, and the <code>in_*</code> columns are the matched address’s own components. The index is conservative - it is used only for <code>max_results = 1</code> with the default alias handling, indexes principal rows only (so a street-synonym alias can never shadow the address that owns a label), drops any key that would name two addresses or that is also a custom address’s label, prefers a genuine label over a variant of some other address, and is ignored when <code>gnaf_addresses</code> no longer matches the table it was built from. Everything it does not answer continues down the paths below.</p>
+<p>On 1.4 million labels sampled from a QLD database this replaced roughly eleven minutes of parsing, scoring and exact-label lookup with under a minute, and it also returned the right PID more often (99.9% against 97.7%): the earlier route could pick a street-synonym alias sharing a real address’s label, and never reported lot-only labels as exact.</p>
+</section><section id="exact-label-match" class="level3"><h3 class="anchored" data-anchor-id="exact-label-match">1. Exact label match</h3>
+<p>If the standardised input string equals a G-NAF <code>address_label</code> exactly, it is scored. Further candidate search is skipped only when enough score-100 results fill <code>max_results</code> — no parsing-driven join needed. Built for re-processing addresses gnafr (or G-NAF itself) already standardised. Implemented as a hash join against a registered temporary table rather than a giant SQL <code>IN (...)</code> list, which keeps it fast even for tens of thousands of inputs.</p>
 </section><section id="match-cache" class="level3"><h3 class="anchored" data-anchor-id="match-cache">2. Match cache</h3>
 <p><code>gnaf_match_cache</code> stores <code>(input_standardised → address_detail_pid, scores)</code> for every result that previously scored at or above <code>cache_threshold</code> (default 95). Lookups join on <code>input_standardised</code> — the same building/flat/number/street/locality string <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> itself derives from the parsed input — so a future call with a <em>differently worded but equivalently parsed</em> address can still hit the cache. The cache is <strong>only consulted/written when <code>weights</code> are exactly the package defaults</strong>; non-default weights bypass it entirely for that call (see <a href="#sec-scoring">Scoring</a>).</p>
 </section><section id="postcode-path" class="level3"><h3 class="anchored" data-anchor-id="postcode-path">3. Postcode path</h3>
-<p>The hot path for the overwhelming majority of inputs: an equi-join on <code>g.postcode = i.in_postcode</code> against the full address table, restricted by the number pre-filter and a coarse <code>jaro_winkler_similarity(street_name) &gt;= 0.3</code> cutoff <em>before</em> scoring — both exist purely to keep the intermediate joined table small, since the actual scoring formula runs over whatever survives this filter. This is deliberately a cheap, exact equi-join: near-miss postcodes are not retrieved here at all (see the callout above) — that’s the locality fallback’s job.</p>
+<p>The hot path for the overwhelming majority of inputs: an equi-join on <code>g.postcode = i.in_postcode</code> against the full address table, restricted by the number pre-filter and a score upper bound before full component scoring. The rounded street score plus the maximum possible contribution from the other components must reach <code>min_score</code>. There is no fixed street-similarity floor: zero street weight really means street agreement contributes nothing. This remains deliberately a cheap, exact equi-join: near-miss postcodes are not retrieved here at all (see the callout above) — that’s the locality fallback’s job.</p>
 </section><section id="state-path" class="level3"><h3 class="anchored" data-anchor-id="state-path">4. State path</h3>
 <p>For inputs with no parseable postcode at all: the same query shape, joined on <code>g.state = i.in_state</code> instead. Necessarily slower and noisier (a state-wide scan instead of a postcode-blocked one), so it’s only used when there’s truly no postcode to block on.</p>
 </section><section id="locality-fallback" class="level3"><h3 class="anchored" data-anchor-id="locality-fallback">5. Locality fallback</h3>
-<p>Fires for any input whose best score so far is at or below <code>fallback_threshold</code> (default 90) — including inputs with <em>no</em> result yet — provided a locality (suburb) name was parsed. It discovers alternative postcodes to retry two ways, unioned together:</p>
-<ul>
-<li>
-<strong>Fuzzy locality match</strong>: <code>jaro_winkler_similarity(g.locality_name, parsed_locality) &gt;= 0.85</code> against <code>gnaf_locality_index</code> (a deduplicated <code>(locality_name, postcode, state)</code> table, ~3,000 rows for a single state — small enough to scan cheaply). This finds the right postcode regardless of <em>how</em> wrong the stated one was.</li>
-<li>
-<strong>Postcode offset</strong>: the stated postcode ± 1, 2, or 3. Catches near-miss typos whose locality didn’t fuzzy-match (itself misspelt, or simply absent from the input).</li>
-</ul>
-<p>Why 90 and not, say, 99? A clean correct match typically scores 95+. A <strong>coincidental</strong> match — same postcode and house number, completely unrelated street — can still reach the low-to-mid 80s (20 postcode + partial suburb/street credit + a lucky number match). 90 leaves enough margin to catch those coincidences and let the locality scan find the real candidate, without re-triggering on matches that are already correct.</p>
+<p>For postcode-bearing inputs, this runs when no candidate survives or the best postcode candidate is at or below <code>fallback_threshold</code> <strong>and</strong> has a weak locality component (less than 85% of its weight, rounded). It also handles inputs with a locality but neither postcode nor state. An already completed state search is not repeated through locality fallback.</p>
+<p>Exact locality names discover postcodes first. For noisy names, similarities of at least 0.85 qualify; the five best <strong>distinct postcodes</strong> are retained, ranked by their best locality similarity. Several aliases for one postcode occupy one slot. Explicit state limits the locality index search. Postcode offsets of ?1, ?2 and ?3 are used only when no locality-derived postcode was found, and the original postcode is excluded because it was already searched.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">con</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">con</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
 <span>  address_label <span class="op">=</span> <span class="st">"77 BROADWATER ROAD, MOUNT GRAVATT EAST QLD 4122"</span>,</span>
 <span>  number_first <span class="op">=</span> <span class="fl">77L</span>, street_name <span class="op">=</span> <span class="st">"BROADWATER"</span>, street_type <span class="op">=</span> <span class="st">"ROAD"</span>,</span>
 <span>  locality_name <span class="op">=</span> <span class="st">"MOUNT GRAVATT EAST"</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, postcode <span class="op">=</span> <span class="fl">4122L</span></span>
@@ -794,15 +888,51 @@ flowchart LR
 <span>  , <span class="fu">.</span><span class="op">(</span><span class="va">matched</span>, <span class="va">match_status</span>, <span class="va">total_score</span>, <span class="va">score_postcode</span>, <span class="va">score_suburb</span>, <span class="va">address_label</span><span class="op">)</span></span>
 <span><span class="op">]</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="cell-output cell-output-stdout">
-<pre><code>   matched match_status total_score score_postcode score_suburb                                   address_label
-    &lt;lgcl&gt;       &lt;char&gt;       &lt;int&gt;          &lt;int&gt;        &lt;int&gt;                                          &lt;char&gt;
-1:    TRUE      matched          80              0           15 77 BROADWATER ROAD, MOUNT GRAVATT EAST QLD 4122</code></pre>
+<pre><code>   matched match_status total_score score_postcode score_suburb
+    &lt;lgcl&gt;       &lt;char&gt;       &lt;int&gt;          &lt;int&gt;        &lt;int&gt;
+1:    TRUE      matched          88              0           12
+                                     address_label
+                                            &lt;char&gt;
+1: 77 BROADWATER ROAD, MOUNT GRAVATT EAST QLD 4122</code></pre>
 </div>
 </div>
-</section><section id="street-only-fallback-opt-in-street_only_fallback-true" class="level3"><h3 class="anchored" data-anchor-id="street-only-fallback-opt-in-street_only_fallback-true">6. Street-only fallback (opt-in: <code>street_only_fallback = TRUE</code>)</h3>
-<p>For inputs still unmatched after every other path. Matches only against <code>alias_type = 'street_only'</code> rows — synthetic, number-free address records derived from G-NAF by <a href="./05-function-reference.html#gnaf_build_street_aliases"><code>gnaf_build_street_aliases()</code></a> (or the official PSV alias tables via <a href="./05-function-reference.html#gnaf_load_psv"><code>gnaf_load_psv()</code></a>). Numbered inputs never match these rows through the ordinary paths above — the number pre-filter requires <code>number_first IS NULL</code> on the candidate side to match a number-bearing input, and street-only rows have no number — so this path exists specifically to give those inputs <em>something</em> once everything number-aware has failed. Typical cause: a brand new subdivision whose house numbers G-NAF hasn’t published yet, or an input that genuinely has no street number.</p>
+</section><section id="street-number-relaxed-fallback-default-street_number_fallback-true" class="level3"><h3 class="anchored" data-anchor-id="street-number-relaxed-fallback-default-street_number_fallback-true">6. Street-number-relaxed fallback (default: <code>street_number_fallback = TRUE</code>)</h3>
+<p>Every path above blocks candidates on the parsed street number (<a href="#sec-scoring" class="quarto-xref"><span>Section 3.2</span></a>’s “gate, not a soft score” callout) <em>before street name is ever scored</em>. So a real G-NAF row on the exact right street, at a number just not present in the loaded data, is invisible to paths 3-5 no matter how strong the rest of the match would be — the algorithm can only ever surface whatever <em>other</em> row happened to satisfy the number filter, including a coincidentally similar street name elsewhere.</p>
+<p>This path runs when the best result across paths 3-5 is still at or below <code>fallback_threshold</code>, or absent entirely. It drops the number constraint and joins on <code>street_name</code> instead (postcode-anchored when the input has one, state-anchored otherwise), so a real entry on the correct street becomes a scoreable candidate again - with an honestly low <code>score_number</code> - and the existing scoring formula decides whether it beats whatever else was found. Unlike street-only fallback below, the street-name join here is exact, not fuzzy: it targets “right street, wrong number,” not “misspelt street.”</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_disconnect.html">gnaf_disconnect</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/eval.html">local</a></span><span class="op">(</span><span class="op">{</span></span>
+<span>  <span class="va">c3</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_connect.html">gnaf_connect</a></span><span class="op">(</span><span class="st">":memory:"</span><span class="op">)</span>; <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init</a></span><span class="op">(</span><span class="va">c3</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">c3</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
+<span>    address_detail_pid <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="st">"WILLIAM_REAL"</span>, <span class="st">"HICKEY_DECOY"</span><span class="op">)</span>,</span>
+<span>    address_label <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="st">"23 WILLIAM STREET, PORTSMITH QLD 4870"</span>,</span>
+<span>                      <span class="st">"61 WILLIAM HICKEY STREET, REDLYNCH QLD 4870"</span><span class="op">)</span>,</span>
+<span>    number_first <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="fl">23L</span>, <span class="fl">61L</span><span class="op">)</span>,</span>
+<span>    street_name <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="st">"WILLIAM"</span>, <span class="st">"WILLIAM HICKEY"</span><span class="op">)</span>, street_type <span class="op">=</span> <span class="st">"STREET"</span>,</span>
+<span>    locality_name <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="st">"PORTSMITH"</span>, <span class="st">"REDLYNCH"</span><span class="op">)</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, postcode <span class="op">=</span> <span class="fl">4870L</span></span>
+<span>  <span class="op">)</span><span class="op">)</span></span>
+<span>  <span class="co"># 61 William Street doesn't exist in this data - only 23 does. Without this</span></span>
+<span>  <span class="co"># fallback, the number gate would instead surface "61 William Hickey</span></span>
+<span>  <span class="co"># Street" (a different street/suburb that merely shares one word and has a</span></span>
+<span>  <span class="co"># coincidentally matching number).</span></span>
+<span>  <span class="va">out</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match</a></span><span class="op">(</span><span class="st">"61 William Street, Portsmith QLD 4870"</span>, <span class="va">c3</span>, verbose <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span><span class="op">[</span></span>
+<span>    , <span class="fu">.</span><span class="op">(</span><span class="va">address_detail_pid</span>, <span class="va">total_score</span>, <span class="va">score_number</span>, <span class="va">score_street_name</span>, <span class="va">address_label</span><span class="op">)</span></span>
+<span>  <span class="op">]</span></span>
+<span>  <span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_disconnect.html">gnaf_disconnect</a></span><span class="op">(</span><span class="va">c3</span><span class="op">)</span></span>
+<span>  <span class="va">out</span></span>
+<span><span class="op">}</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>   address_detail_pid total_score score_number score_street_name
+               &lt;char&gt;       &lt;int&gt;        &lt;int&gt;             &lt;int&gt;
+1:       WILLIAM_REAL          70            0                16
+                           address_label
+                                  &lt;char&gt;
+1: 23 WILLIAM STREET, PORTSMITH QLD 4870</code></pre>
+</div>
+</div>
+</section><section id="street-only-fallback-opt-in-street_only_fallback-true" class="level3"><h3 class="anchored" data-anchor-id="street-only-fallback-opt-in-street_only_fallback-true">7. Street-only fallback (opt-in: <code>street_only_fallback = TRUE</code>)</h3>
+<p>For inputs still unmatched after every other path. Matches only against <code>alias_type = 'street_only'</code> rows — synthetic, number-free address records derived from G-NAF by <a href="./05-function-reference.html#gnaf_build_street_aliases"><code>gnaf_build_street_aliases()</code></a> (or the official PSV alias tables via <a href="./05-function-reference.html#gnaf_load_psv"><code>gnaf_load_psv()</code></a>). Its join filters only on postcode and <code>alias_type</code>, so street name is scored (fuzzily, same as every number-aware path) rather than filtered — meaning it can additionally recover a <em>misspelt</em> street name that the street-number-relaxed fallback’s exact join would miss. Typical cause: a brand new subdivision whose house numbers G-NAF hasn’t published yet, or an input that genuinely has no street number.</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_disconnect.html">gnaf_disconnect</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 </section></section><section id="why-everything-runs-inside-duckdb" class="level2" data-number="3.4"><h2 data-number="3.4" class="anchored" data-anchor-id="why-everything-runs-inside-duckdb">
 <span class="header-section-number">3.4</span> Why everything runs inside DuckDB</h2>
@@ -811,12 +941,14 @@ flowchart LR
 <li>
 <strong>No window-function aggregate before the score filter.</strong> Computing something like <code>COUNT(*) OVER (...)</code> before filtering on <code>total_score</code> would force DuckDB to fully materialise the join first, which is exactly the memory blow-up bulk matching is built to avoid.</li>
 <li>
-<strong>The street-name similarity pre-filter (<code>&gt;= 0.3</code>) runs in the <code>WHERE</code> clause</strong>, before scoring — it exists purely to shrink the candidate set, since a 0.3 Jaro-Winkler floor is cheap to compute and eliminates the bulk of irrelevant rows before the (more expensive, in aggregate) full scoring expression runs over them.</li>
+<strong>A conservative score upper bound precedes full scoring.</strong> Pruning respects <code>weights</code> and <code>min_score</code>, including fractional and zero weights. Number and geographic blocking still restrict candidate retrieval.</li>
+<li>
+<strong>Query failures are errors.</strong> A missing table or failed SQL query must not look like an ordinary unmatched address just because <code>verbose = FALSE</code>.</li>
 <li>
 <strong>Registered temp tables, not literal <code>IN (...)</code> lists</strong>, for the exact-label and cache lookups — <code>duckdb_register()</code> lets DuckDB hash-join against an R <code>data.table</code> directly, which scales far better than a 50,000-item SQL literal.</li>
 </ul></section><section id="the-database-schema" class="level2" data-number="3.5"><h2 data-number="3.5" class="anchored" data-anchor-id="the-database-schema">
 <span class="header-section-number">3.5</span> The database schema</h2>
-<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init()</a></code> creates two structurally identical tables — <code>gnaf_addresses</code> and <code>custom_addresses</code> — every G-NAF Core column plus the alias/source bookkeeping columns gnafr adds (<code>source</code>, <code>alias_type</code>, <code>alias_principal</code>, <code>principal_pid</code>, <code>primary_secondary</code>, <code>primary_pid</code>, <code>geocode_type</code>), three supporting structures, and runs any schema migrations needed for databases created by an older version of gnafr (every <code>ALTER TABLE ... ADD COLUMN IF NOT EXISTS</code> is safe to re-run):</p>
+<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init()</a></code> creates two structurally identical tables — <code>gnaf_addresses</code> and <code>custom_addresses</code> — address fields plus the alias and source bookkeeping columns gnafr adds (<code>source</code>, <code>alias_type</code>, <code>alias_principal</code>, <code>principal_pid</code>, <code>primary_secondary</code>, <code>primary_pid</code>, <code>geocode_type</code>), three supporting structures, and runs any schema migrations needed for databases created by an older version of gnafr (every <code>ALTER TABLE ... ADD COLUMN IF NOT EXISTS</code> is safe to re-run):</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -864,7 +996,7 @@ flowchart LR
 <li>
 <strong><code>street_only</code></strong> — derived locally by <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_build_street_aliases.html">gnaf_build_street_aliases()</a></code> from your own loaded <code>gnaf_addresses</code>: one row per unique <code>(street_name, street_type, street_suffix, locality_name, state, postcode)</code> combination, with <code>number_first</code> left <code>NULL</code>. PIDs are an MD5 of the key fields, so re-running without <code>overwrite = TRUE</code> is a no-op rather than a pile of duplicates.</li>
 <li>
-<strong><code>LOCALITY:SYN</code> / <code>STREET:SYN</code></strong> — loaded directly from G-NAF’s own official alias tables by <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code>, when working from the raw “Standard” PSV product rather than the simplified Core CSV. These catch a <em>recognised alternative</em> suburb or street name that G-NAF itself records as a synonym — something the locally derived <code>street_only</code> aliases can’t do, since they only ever drop the house number, never substitute a different name.</li>
+<strong><code>LOCALITY:SYN</code> / <code>STREET:SYN</code></strong> — loaded from the official G-NAF Standard alias tables by <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code>. These catch a <em>recognised alternative</em> suburb or street name that G-NAF itself records as a synonym — something the locally derived <code>street_only</code> aliases can’t do, since they only ever drop the house number, never substitute a different name.</li>
 <li>
 <strong><code>alias_principal</code> / <code>principal_pid</code></strong> and <strong><code>primary_secondary</code> / <code>primary_pid</code></strong> — not alias <em>rows</em>, but columns on every row (core or alias) that capture G-NAF’s own address relationships: whether a record is the canonical <code>PRINCIPAL</code> address or an <code>ALIAS</code> of one, and whether it’s the main <code>PRIMARY</code> dwelling or a <code>SECONDARY</code> sub-dwelling/unit, with a pointer back to the related PID in each case.</li>
 </ul>

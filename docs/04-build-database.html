@@ -401,14 +401,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
    
   <ul>
 <li><a href="#step-0-schema" id="toc-step-0-schema" class="nav-link active" data-scroll-target="#step-0-schema"><span class="header-section-number">4.1</span> Step 0 — Schema</a></li>
-  <li><a href="#step-1-load-g-naf-core" id="toc-step-1-load-g-naf-core" class="nav-link" data-scroll-target="#step-1-load-g-naf-core"><span class="header-section-number">4.2</span> Step 1 — Load G-NAF Core</a></li>
+  <li>
+<a href="#step-1-load-g-naf-standard" id="toc-step-1-load-g-naf-standard" class="nav-link" data-scroll-target="#step-1-load-g-naf-standard"><span class="header-section-number">4.2</span> Step 1 — Load G-NAF Standard</a>
+  <ul class="collapse">
+<li><a href="#optional-collapse-secondaries-at-the-primarys-coordinates" id="toc-optional-collapse-secondaries-at-the-primarys-coordinates" class="nav-link" data-scroll-target="#optional-collapse-secondaries-at-the-primarys-coordinates">Optional: collapse secondaries at the primary’s coordinates</a></li>
+  </ul>
+</li>
   <li><a href="#step-2-canonicalise-street-types-usually-a-no-op" id="toc-step-2-canonicalise-street-types-usually-a-no-op" class="nav-link" data-scroll-target="#step-2-canonicalise-street-types-usually-a-no-op"><span class="header-section-number">4.3</span> Step 2 — Canonicalise street types (usually a no-op)</a></li>
   <li><a href="#step-3-build-street-only-aliases" id="toc-step-3-build-street-only-aliases" class="nav-link" data-scroll-target="#step-3-build-street-only-aliases"><span class="header-section-number">4.4</span> Step 3 — Build street-only aliases</a></li>
   <li><a href="#step-4-rebuild-the-locality-search-index-usually-automatic" id="toc-step-4-rebuild-the-locality-search-index-usually-automatic" class="nav-link" data-scroll-target="#step-4-rebuild-the-locality-search-index-usually-automatic"><span class="header-section-number">4.5</span> Step 4 — Rebuild the locality search index (usually automatic)</a></li>
-  <li><a href="#step-5-optional-custom-addresses" id="toc-step-5-optional-custom-addresses" class="nav-link" data-scroll-target="#step-5-optional-custom-addresses"><span class="header-section-number">4.6</span> Step 5 (optional) — Custom addresses</a></li>
-  <li><a href="#step-6-verify" id="toc-step-6-verify" class="nav-link" data-scroll-target="#step-6-verify"><span class="header-section-number">4.7</span> Step 6 — Verify</a></li>
-  <li><a href="#alternative-ingestion-path-gnaf_load_psv" id="toc-alternative-ingestion-path-gnaf_load_psv" class="nav-link" data-scroll-target="#alternative-ingestion-path-gnaf_load_psv"><span class="header-section-number">4.8</span> Alternative ingestion path: <code>gnaf_load_psv()</code></a></li>
-  <li><a href="#keeping-a-database-current" id="toc-keeping-a-database-current" class="nav-link" data-scroll-target="#keeping-a-database-current"><span class="header-section-number">4.9</span> Keeping a database current</a></li>
+  <li><a href="#step-4b-exact-label-index-usually-automatic" id="toc-step-4b-exact-label-index-usually-automatic" class="nav-link" data-scroll-target="#step-4b-exact-label-index-usually-automatic"><span class="header-section-number">4.6</span> Step 4b — Exact-label index (usually automatic)</a></li>
+  <li><a href="#step-4c-optional-queensland-property-location-index" id="toc-step-4c-optional-queensland-property-location-index" class="nav-link" data-scroll-target="#step-4c-optional-queensland-property-location-index"><span class="header-section-number">4.7</span> Step 4c (optional) — Queensland Property Location Index</a></li>
+  <li><a href="#step-5-optional-custom-addresses" id="toc-step-5-optional-custom-addresses" class="nav-link" data-scroll-target="#step-5-optional-custom-addresses"><span class="header-section-number">4.8</span> Step 5 (optional) — Custom addresses</a></li>
+  <li><a href="#step-6-verify" id="toc-step-6-verify" class="nav-link" data-scroll-target="#step-6-verify"><span class="header-section-number">4.9</span> Step 6 — Verify</a></li>
+  <li><a href="#keeping-a-database-current" id="toc-keeping-a-database-current" class="nav-link" data-scroll-target="#keeping-a-database-current"><span class="header-section-number">4.10</span> Keeping a database current</a></li>
   </ul></nav>
     </div>
 <!-- main -->
@@ -429,7 +435,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   
 
 
-</header><p>This chapter walks through <a href="../build_gnaf_database.R"><code>build_gnaf_database.R</code></a>, the reference build pipeline shipped in the package repository. Every step below is something gnafr actually does (or can do) to turn a raw G-NAF download into a database that <a href="./05-function-reference.html#gnaf_match"><code>gnaf_match()</code></a> matches well against. It’s written to run top-to-bottom on a fresh database; each stage explains <em>why</em> it’s there, not just what it does.</p>
+</header><p>This chapter walks through <a href="../dev/build_gnaf_database.R"><code>build_gnaf_database.R</code></a>, the reference build pipeline shipped in the package repository. Every step below is something gnafr actually does (or can do) to turn a raw G-NAF download into a database that <a href="./05-function-reference.html#gnaf_match"><code>gnaf_match()</code></a> matches well against. It’s written to run top-to-bottom on a fresh database; each stage explains <em>why</em> it’s there, not just what it does.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>The quick path: <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_build_db.html">gnaf_build_db()</a></code>
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>Use <code>gnaf_build_db(con, "G-NAF …/Standard", states = "QLD")</code> to initialise the database, load the G-NAF Standard files and build street-only aliases. The walkthrough below shows the same steps for when you want to customise the build.</p>
+</div>
+</div>
 <p>All paths below are placeholders — adjust them to wherever you’ve downloaded G-NAF and want the DuckDB file to live. Every chunk in this chapter is <code>eval: false</code>: it references files that don’t exist in this build environment, but is otherwise exactly what you’d run.</p>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb1"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html">library</a></span><span class="op">(</span><span class="va">gnafr</span><span class="op">)</span></span>
@@ -441,30 +460,16 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_init.html">gnaf_init</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p>Creates <code>gnaf_addresses</code> / <code>custom_addresses</code> (every G-NAF Core column — see below), the locality search index, and the match cache. <strong>Always call this first</strong>, even on a database you’ve built before — every <code>CREATE</code> is <code>IF NOT EXISTS</code>, and any columns added to the schema since the database was first built are migrated in via <code>ALTER TABLE ADD COLUMN IF NOT EXISTS</code>. It’s how older databases pick up schema changes without a rebuild.</p>
-</section><section id="step-1-load-g-naf-core" class="level2" data-number="4.2"><h2 data-number="4.2" class="anchored" data-anchor-id="step-1-load-g-naf-core">
-<span class="header-section-number">4.2</span> Step 1 — Load G-NAF Core</h2>
+<p>Creates <code>gnaf_addresses</code> and <code>custom_addresses</code>, the locality search index, and the match cache. <strong>Always call this first</strong>, even on a database you’ve built before — every <code>CREATE</code> is <code>IF NOT EXISTS</code>, and any columns added to the schema since the database was first built are migrated in via <code>ALTER TABLE ADD COLUMN IF NOT EXISTS</code>. It’s how older databases pick up schema changes without a rebuild.</p>
+</section><section id="step-1-load-g-naf-standard" class="level2" data-number="4.2"><h2 data-number="4.2" class="anchored" data-anchor-id="step-1-load-g-naf-standard">
+<span class="header-section-number">4.2</span> Step 1 — Load G-NAF Standard</h2>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"C:/temp/gnaf.qld.csv"</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="va">standard_dir</span> <span class="op">&lt;-</span> <span class="st">"C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"</span></span>
+<span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv</a></span><span class="op">(</span><span class="va">con</span>, <span class="va">standard_dir</span>, state <span class="op">=</span> <span class="st">"QLD"</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load()</a></code> reads the CSV straight into DuckDB with <code>read_csv()</code> — the file is never pulled into R, so this scales to state-sized files without RAM pressure. It captures every column G-NAF Core publishes, not just the ones obviously needed for address-string matching:</p>
-<ul>
-<li>
-<strong><code>PRIMARY_SECONDARY</code> / <code>PRIMARY_PID</code></strong> — distinguishes a main dwelling from its sub-dwellings (units/secondaries), and points a secondary back at its primary record. Without this, <code>"10 EXAMPLE ST"</code> and <code>"UNIT 2 10 EXAMPLE ST"</code> are just two unrelated rows with no way to relate them.</li>
-<li>
-<strong><code>ALIAS_PRINCIPAL</code> / <code>PRINCIPAL_PID</code></strong> — flags alias address records and maps them back to the principal (canonical) record they’re an alias of.</li>
-<li>
-<strong><code>DATE_CREATED</code>, <code>LEGAL_PARCEL_ID</code>, <code>MB_CODE</code>, <code>GEOCODE_TYPE</code></strong> — free (already in the source file) and useful for downstream filtering/auditing — e.g.&nbsp;excluding very recently created records, or joining to ABS Mesh Block data via <code>MB_CODE</code> — without a second load.</li>
-</ul>
-<p>Loading is <strong>idempotent</strong> on <code>ADDRESS_DETAIL_PID</code> (<code>ON CONFLICT DO NOTHING</code>), so re-running this on a database that already has the same file loaded is a safe no-op, not a pile of duplicates. Pass a vector of paths to load several states in one call, or <code>overwrite = TRUE</code> to wipe and reload from scratch.</p>
-<div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="co"># Multiple states in one call</span></span>
-<span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load</a></span><span class="op">(</span><span class="va">con</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html">c</a></span><span class="op">(</span><span class="st">"C:/temp/gnaf.qld.csv"</span>, <span class="st">"C:/temp/gnaf.nsw.csv"</span><span class="op">)</span><span class="op">)</span></span>
-<span></span>
-<span><span class="co"># Wipe and reload</span></span>
-<span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"C:/temp/gnaf.qld.csv"</span>, overwrite <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-</div>
-<p>All the standard G-NAF Core columns land in <code>gnaf_addresses</code>; the ones gnafr’s parser and scorer rely on directly:</p>
+<p>DuckDB reads and joins the pipe-delimited tables directly. The <code>gnaf_addresses</code> rows carry coordinates, parcel and mesh block fields, and links between aliases and principal addresses or secondary and primary addresses. The loader uses the official alias tables to load recognised locality and street name variants.</p>
+<p>Pass <code>state = c("QLD", "NSW")</code> to load several states. Repeating a load skips existing address PIDs. Use <code>overwrite = TRUE</code> to replace G-NAF rows for the requested states.</p>
+<p>The fields used directly for matching include:</p>
 <table class="caption-top table">
 <colgroup>
 <col style="width: 50%">
@@ -528,12 +533,20 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </td>
 </tr>
 </tbody>
-</table></section><section id="step-2-canonicalise-street-types-usually-a-no-op" class="level2" data-number="4.3"><h2 data-number="4.3" class="anchored" data-anchor-id="step-2-canonicalise-street-types-usually-a-no-op">
+</table>
+<section id="optional-collapse-secondaries-at-the-primarys-coordinates" class="level3"><h3 class="anchored" data-anchor-id="optional-collapse-secondaries-at-the-primarys-coordinates">Optional: collapse secondaries at the primary’s coordinates</h3>
+<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_build_db.html">gnaf_build_db()</a></code> and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code> accept <code>collapse_same_coordinates</code>, which defaults to <code>FALSE</code>. Enable it to reduce lookup rows:</p>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv</a></span><span class="op">(</span><span class="va">con</span>, <span class="va">standard_dir</span>, state <span class="op">=</span> <span class="st">"QLD"</span>, collapse_same_coordinates <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p>A secondary is removed only when its linked GNAF primary exists and both finite coordinates match exactly. Its aliases are also removed; the primary and its aliases remain. Unrelated addresses sharing a point, secondaries with different or missing coordinates, missing primary links, and custom addresses are retained. The loader applies it within each requested state’s load transaction, before rebuilding indexes and clearing the match cache.</p>
+<p>The smaller table may speed up matching, but loses unit-level detail and can change scores or coverage. Reload the source files with the option off to restore removed records. Use <code>gnaf_match(return_primary = TRUE)</code> instead when you want to preserve the full lookup table and just return primary address fields.</p>
+</section></section><section id="step-2-canonicalise-street-types-usually-a-no-op" class="level2" data-number="4.3"><h2 data-number="4.3" class="anchored" data-anchor-id="step-2-canonicalise-street-types-usually-a-no-op">
 <span class="header-section-number">4.3</span> Step 2 — Canonicalise street types (usually a no-op)</h2>
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_canonicalize_street_types.html">gnaf_canonicalize_street_types</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p>Free-text addresses mix abbreviated and full street types (<code>"RD"</code> vs <code>"ROAD"</code>, <code>"AV"</code> vs <code>"AVENUE"</code>), and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code>’s street-type score (<a href="03-theory.html#sec-scoring" class="quarto-xref"><span>Section 3.2</span></a>) expects both sides of a comparison to use the same convention to award full credit. <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load()</a></code> already canonicalises <code>STREET_TYPE</code> inline at insert time, so immediately after Step 1 this is a no-op.</p>
+<p>Free-text addresses mix abbreviated and full street types (<code>"RD"</code> vs <code>"ROAD"</code>, <code>"AV"</code> vs <code>"AVENUE"</code>), and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code>’s street-type score (<a href="03-theory.html#sec-scoring" class="quarto-xref"><span>Section 3.2</span></a>) expects both sides of a comparison to use the same convention to award full credit. <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code> already canonicalises <code>STREET_TYPE</code> inline at insert time, so immediately after Step 1 this is a no-op.</p>
 <p>It earns its place in the pipeline for one reason: it’s the fix for any database built <em>before</em> that inline canonicalisation existed. Running it here makes the script idempotent regardless of how old the underlying database is, instead of silently leaving stale street types behind after an upgrade.</p>
 </section><section id="step-3-build-street-only-aliases" class="level2" data-number="4.4"><h2 data-number="4.4" class="anchored" data-anchor-id="step-3-build-street-only-aliases">
 <span class="header-section-number">4.4</span> Step 3 — Build street-only aliases</h2>
@@ -548,11 +561,23 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div class="cell">
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_rebuild_locality_index.html">gnaf_rebuild_locality_index</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load()</a></code>, <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code>, and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add()</a></code> all rebuild <code>gnaf_locality_index</code> for you after they finish, so this is normally nothing to think about. It exists as a callable step because <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code>’s <a href="./03-theory.html#sec-matching-paths">locality fallback</a> (mistyped or wrong postcode, but a recognisable suburb name) runs a Jaro-Winkler scan over this ~3,000-row index rather than the full multi-million-row address table — that’s the whole reason it’s fast. The only time you need to call it yourself is after bulk deletes/updates run <em>outside</em> gnafr’s own load functions (e.g.&nbsp;raw <code><a href="https://dbi.r-dbi.org/reference/dbExecute.html">DBI::dbExecute()</a></code> <code>DELETE</code>s) — rare enough to be worth calling explicitly here as cheap insurance.</p>
-</section><section id="step-5-optional-custom-addresses" class="level2" data-number="4.6"><h2 data-number="4.6" class="anchored" data-anchor-id="step-5-optional-custom-addresses">
-<span class="header-section-number">4.6</span> Step 5 (optional) — Custom addresses</h2>
+<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code> and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add()</a></code> rebuild <code>gnaf_locality_index</code> for you after they finish, so this is normally nothing to think about. It exists as a callable step because <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code>’s <a href="./03-theory.html#sec-matching-paths">locality fallback</a> (mistyped or wrong postcode, but a recognisable suburb name) runs a Jaro-Winkler scan over this ~3,000-row index rather than the full multi-million-row address table — that’s the whole reason it’s fast. The only time you need to call it yourself is after bulk deletes/updates run <em>outside</em> gnafr’s own load functions (e.g.&nbsp;raw <code><a href="https://dbi.r-dbi.org/reference/dbExecute.html">DBI::dbExecute()</a></code> <code>DELETE</code>s) — rare enough to be worth calling explicitly here as cheap insurance.</p>
+</section><section id="step-4b-exact-label-index-usually-automatic" class="level2" data-number="4.6"><h2 data-number="4.6" class="anchored" data-anchor-id="step-4b-exact-label-index-usually-automatic">
+<span class="header-section-number">4.6</span> Step 4b — Exact-label index (usually automatic)</h2>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">con</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_rebuild_exact_index.html">gnaf_rebuild_exact_index</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code> also builds <code>gnaf_exact_index</code>, a table that maps each principal address’s label (and a few common written variants of it) to its PID. <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> looks every input up in it before parsing anything, so a batch that is mostly clean G-NAF-style addresses skips the parser and the scorer for nearly all of its rows - see <a href="./03-theory.html#sec-exact-index">Exact-label index</a>. Building it takes about ten seconds per three million addresses. Call it yourself for a database built before the index existed, or after changing <code>gnaf_addresses</code> outside gnafr’s load functions; a stale index is detected and ignored rather than trusted, and <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> falls back to the full pipeline.</p>
+</section><section id="step-4c-optional-queensland-property-location-index" class="level2" data-number="4.7"><h2 data-number="4.7" class="anchored" data-anchor-id="step-4c-optional-queensland-property-location-index">
+<span class="header-section-number">4.7</span> Step 4c (optional) — Queensland Property Location Index</h2>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_pli.html">gnaf_load_pli</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"C:/Users/me/Downloads/DP_PROP_LOCATION_INDEX_QLD.zip"</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p>G-NAF lags new development, and the Queensland Government’s Property Location Index (PLI) holds addresses G-NAF does not yet have. <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_pli.html">gnaf_load_pli()</a></code> adds the ones missing from G-NAF (compared by label), wrangled the way this chapter’s loaders wrangle G-NAF, and prints how many were already in G-NAF and how many were added. Run it after the steps above, and again with <code>overwrite = TRUE</code> whenever you reload G-NAF or download a newer PLI. The full guide is <code>Adding PLI.md</code> in the repository root.</p>
+</section><section id="step-5-optional-custom-addresses" class="level2" data-number="4.8"><h2 data-number="4.8" class="anchored" data-anchor-id="step-5-optional-custom-addresses">
+<span class="header-section-number">4.8</span> Step 5 (optional) — Custom addresses</h2>
+<div class="cell">
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add</a></span><span class="op">(</span><span class="va">con</span>, <span class="fu">data.table</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/data.table/man/data.table.html">data.table</a></span><span class="op">(</span></span>
 <span>  number_first  <span class="op">=</span> <span class="fl">1</span>,</span>
 <span>  street_name   <span class="op">=</span> <span class="st">"EXAMPLE"</span>,</span>
 <span>  street_type   <span class="op">=</span> <span class="st">"STREET"</span>,</span>
@@ -561,60 +586,24 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span>  postcode      <span class="op">=</span> <span class="fl">4999</span></span>
 <span><span class="op">)</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p>Anything not in G-NAF — a brand-new subdivision G-NAF hasn’t published yet, a PO box, an internal site code — can be added to a separate <code>custom_addresses</code> table via <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add()</a></code>. It’s unioned into <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> transparently (<code>include_custom = TRUE</code>, the default), scored with the exact same logic as G-NAF rows, and kept in its own table specifically so it’s never confused with or overwritten by a future <code>gnaf_load(overwrite = TRUE)</code>.</p>
+<p>Anything not in G-NAF — a brand-new subdivision G-NAF hasn’t published yet, a PO box, an internal site code — can be added to a separate <code>custom_addresses</code> table via <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_add.html">gnaf_add()</a></code>. It’s unioned into <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_match.html">gnaf_match()</a></code> transparently (<code>include_custom = TRUE</code>, the default), scored with the exact same logic as G-NAF rows, and kept in its own table specifically so it’s never confused with or overwritten by a future <code>gnaf_load_psv(overwrite = TRUE)</code>.</p>
 <p>Left commented out in the reference script since it’s data-specific, not a universal build step — uncomment and adapt when you actually have custom records to add.</p>
-</section><section id="step-6-verify" class="level2" data-number="4.7"><h2 data-number="4.7" class="anchored" data-anchor-id="step-6-verify">
-<span class="header-section-number">4.7</span> Step 6 — Verify</h2>
+</section><section id="step-6-verify" class="level2" data-number="4.9"><h2 data-number="4.9" class="anchored" data-anchor-id="step-6-verify">
+<span class="header-section-number">4.9</span> Step 6 — Verify</h2>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_status.html">gnaf_status</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_status.html">gnaf_status</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/sample_gnaf.html">sample_gnaf</a></span><span class="op">(</span><span class="va">con</span>, n <span class="op">=</span> <span class="fl">5</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_disconnect.html">gnaf_disconnect</a></span><span class="op">(</span><span class="va">con</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p><code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_status.html">gnaf_status()</a></code> confirms both tables exist and reports row counts at a glance — the cheapest possible sanity check that Step 1 actually loaded what you expected. <code><a href="https://rdrr.io/pkg/gnafr/man/sample_gnaf.html">sample_gnaf()</a></code> pulls a few random rows so you can eyeball that columns landed where expected (street types canonicalised, <code>PRIMARY_SECONDARY</code>/<code>PRINCIPAL_PID</code> populated, etc.) before trusting the database with real matching.</p>
-</section><section id="alternative-ingestion-path-gnaf_load_psv" class="level2" data-number="4.8"><h2 data-number="4.8" class="anchored" data-anchor-id="alternative-ingestion-path-gnaf_load_psv">
-<span class="header-section-number">4.8</span> Alternative ingestion path: <code>gnaf_load_psv()</code>
-</h2>
-<p>Everything above starts from the G-NAF Core CSV — the simplified, single-file product Geoscape publishes. If you instead have the full raw G-NAF PSV product (the <code>"Standard"</code> directory with <code>ADDRESS_DETAIL</code>, <code>ADDRESS_ALIAS</code>, <code>STREET_LOCALITY_ALIAS</code>, <code>LOCALITY_ALIAS</code>, etc.), <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code> is a richer <em>alternative</em> to Steps 1 and 3 combined:</p>
+</section><section id="keeping-a-database-current" class="level2" data-number="4.10"><h2 data-number="4.10" class="anchored" data-anchor-id="keeping-a-database-current">
+<span class="header-section-number">4.10</span> Keeping a database current</h2>
+<p>To replace an older G-NAF release, point <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_build_db.html">gnaf_build_db()</a></code> at the new <code>Standard</code> directory and select the states to refresh.</p>
 <div class="cell">
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv</a></span><span class="op">(</span><span class="va">con</span>, <span class="st">"C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="downlit sourceCode r code-with-copy"><code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/gnafr/man/gnaf_build_db.html">gnaf_build_db</a></span><span class="op">(</span><span class="va">con</span>, <span class="va">new_standard_dir</span>, states <span class="op">=</span> <span class="st">"QLD"</span>, overwrite <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p>It derives real locality-name and street-name alias records (<code>alias_type</code> <code>"LOCALITY:SYN"</code> / <code>"STREET:SYN"</code>) directly from G-NAF’s own official alias tables, rather than the number-stripped <code>street_only</code> aliases Step 3 builds. That catches inputs using a <em>recognised alternative suburb or street name</em> G-NAF itself records as a synonym — something Step 3’s street-only derivation can’t do, since it only ever drops the house number, never substitutes a different name.</p>
-<div class="callout callout-style-default callout-important callout-titled">
-<div class="callout-header d-flex align-content-center">
-<div class="callout-icon-container">
-<i class="callout-icon"></i>
-</div>
-<div class="callout-title-container flex-fill">
-<span class="screen-reader-only">Important</span>CSV vs PSV are alternatives, not complements
-</div>
-</div>
-<div class="callout-body-container callout-body">
-<p>Each path loads its own complete set of <code>source = 'gnaf'</code> rows — running both against the same database duplicates everything. Pick one:</p>
-<ul>
-<li>
-<strong>Prefer <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load()</a></code></strong> (Steps 1+3 above) when the simplified Core CSV is all you have, or you don’t need locality/street synonym coverage.</li>
-<li>
-<strong>Prefer <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load_psv.html">gnaf_load_psv()</a></code></strong> when you have the full raw product and want that extra alias coverage out of the box.</li>
-</ul>
-</div>
-</div>
-</section><section id="keeping-a-database-current" class="level2" data-number="4.9"><h2 data-number="4.9" class="anchored" data-anchor-id="keeping-a-database-current">
-<span class="header-section-number">4.9</span> Keeping a database current</h2>
-<p>G-NAF is republished quarterly. The whole pipeline above is written to be safely re-run end to end on an existing database:</p>
-<ol type="1">
-<li>
-<code>gnaf_init(con)</code> — picks up any schema changes from a newer gnafr version.</li>
-<li>
-<code>gnaf_load(con, new_extract_path, overwrite = FALSE)</code> — new/changed PIDs are inserted; existing ones are left alone (no destructive overwrite by default).</li>
-<li>
-<code>gnaf_canonicalize_street_types(con)</code> — a no-op unless the database predates inline canonicalisation.</li>
-<li>
-<code>gnaf_build_street_aliases(con)</code> — only inserts aliases for combinations that didn’t already have one.</li>
-<li>
-<code>gnaf_status(con)</code> — confirm the row count moved in the direction you expected.</li>
-</ol>
-<p>There’s deliberately no step that deletes anything by default — <code>overwrite = TRUE</code> on <code><a href="https://rdrr.io/pkg/gnafr/man/gnaf_load.html">gnaf_load()</a></code> is an explicit, opt-in choice for a full rebuild, not the default refresh path.</p>
+<p>The build replaces G-NAF rows for the requested states, rebuilds their matching lookups and reports row counts. If you load the Queensland PLI onto the same database, rerun that import with <code>overwrite = TRUE</code> after refreshing G-NAF.</p>
 
 
 </section></main><!-- /main --><script id="quarto-html-after-body" type="application/javascript">

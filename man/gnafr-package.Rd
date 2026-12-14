@@ -28,7 +28,6 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 }
 \item \strong{Data loading}
 \itemize{
-\item \code{\link[=gnaf_load]{gnaf_load()}} - load GNAF data from CSV
 \item \code{\link[=gnaf_load_psv]{gnaf_load_psv()}} - load GNAF data from PSV files
 \item \code{\link[=gnaf_build_street_aliases]{gnaf_build_street_aliases()}} - street-only fallback rows
 \item \code{\link[=gnaf_canonicalize_street_types]{gnaf_canonicalize_street_types()}} - canonicalise street types

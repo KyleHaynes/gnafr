@@ -14,7 +14,6 @@
         gnaf_build_db = "build DB from raw G-NAF extract"
     ),
     "Data loading" = list(
-        gnaf_load                      = "load GNAF data from CSV",
         gnaf_load_psv                  = "load GNAF data from PSV files",
         gnaf_build_street_aliases      = "street-only fallback rows",
         gnaf_canonicalize_street_types = "canonicalise street types",

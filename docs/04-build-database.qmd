@@ -10,11 +10,9 @@ against. It's written to run top-to-bottom on a fresh database; each stage expla
 ::: {.callout-tip}
 ## The quick path: `gnaf_build_db()`
 
-If you have the full **G-NAF Standard** product, the one-liner
-`gnaf_build_db(con, "G-NAF …/Standard", states = "QLD")` runs the schema, load, and
-street-alias steps for you. The walkthrough below shows that same pipeline step by
-step — useful when you want to customise it, or when you're working from the simpler
-**G-NAF Core** CSV via [`gnaf_load()`](05-function-reference.qmd#gnaf_load).
+Use `gnaf_build_db(con, "G-NAF …/Standard", states = "QLD")` to initialise the
+database, load the G-NAF Standard files and build street-only aliases. The
+walkthrough below shows the same steps for when you want to customise the build.
 :::
 
 All paths below are placeholders — adjust them to wherever you've downloaded G-NAF
@@ -36,52 +34,32 @@ con <- gnaf_connect("C:/temp/gnaf.duckdb")
 gnaf_init(con)
 ```
 
-Creates `gnaf_addresses` / `custom_addresses` (every G-NAF Core column — see below),
+Creates `gnaf_addresses` and `custom_addresses`,
 the locality search index, and the match cache. **Always call this first**, even on a
 database you've built before — every `CREATE` is `IF NOT EXISTS`, and any columns
 added to the schema since the database was first built are migrated in via `ALTER
 TABLE ADD COLUMN IF NOT EXISTS`. It's how older databases pick up schema changes
 without a rebuild.
 
-## Step 1 — Load G-NAF Core
+## Step 1 — Load G-NAF Standard
 
 ```{r}
 #| eval: false
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
+standard_dir <- "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"
+gnaf_load_psv(con, standard_dir, state = "QLD")
 ```
 
-`gnaf_load()` reads the CSV straight into DuckDB with `read_csv()` — the file is
-never pulled into R, so this scales to state-sized files without RAM pressure. It
-captures every column G-NAF Core publishes, not just the ones obviously needed for
-address-string matching:
+DuckDB reads and joins the pipe-delimited tables directly. The
+`gnaf_addresses` rows carry coordinates, parcel and mesh block fields, and links
+between aliases and principal addresses or secondary and primary addresses. The
+loader uses the official alias tables to load recognised locality and street
+name variants.
 
-- **`PRIMARY_SECONDARY` / `PRIMARY_PID`** — distinguishes a main dwelling from its
-  sub-dwellings (units/secondaries), and points a secondary back at its primary
-  record. Without this, `"10 EXAMPLE ST"` and `"UNIT 2 10 EXAMPLE ST"` are just two
-  unrelated rows with no way to relate them.
-- **`ALIAS_PRINCIPAL` / `PRINCIPAL_PID`** — flags alias address records and maps them
-  back to the principal (canonical) record they're an alias of.
-- **`DATE_CREATED`, `LEGAL_PARCEL_ID`, `MB_CODE`, `GEOCODE_TYPE`** — free (already in
-  the source file) and useful for downstream filtering/auditing — e.g. excluding very
-  recently created records, or joining to ABS Mesh Block data via `MB_CODE` — without
-  a second load.
+Pass `state = c("QLD", "NSW")` to load several states. Repeating a load skips
+existing address PIDs. Use `overwrite = TRUE` to replace G-NAF rows for the
+requested states.
 
-Loading is **idempotent** on `ADDRESS_DETAIL_PID` (`ON CONFLICT DO NOTHING`), so
-re-running this on a database that already has the same file loaded is a safe no-op,
-not a pile of duplicates. Pass a vector of paths to load several states in one call,
-or `overwrite = TRUE` to wipe and reload from scratch.
-
-```{r}
-#| eval: false
-# Multiple states in one call
-gnaf_load(con, c("C:/temp/gnaf.qld.csv", "C:/temp/gnaf.nsw.csv"))
-
-# Wipe and reload
-gnaf_load(con, "C:/temp/gnaf.qld.csv", overwrite = TRUE)
-```
-
-All the standard G-NAF Core columns land in `gnaf_addresses`; the ones gnafr's
-parser and scorer rely on directly:
+The fields used directly for matching include:
 
 | Column | Example |
 |---|---|
@@ -96,20 +74,19 @@ parser and scorer rely on directly:
 
 ### Optional: collapse secondaries at the primary's coordinates
 
-All three entry points (`gnaf_build_db()`, `gnaf_load_psv()`, and `gnaf_load()`)
-accept `collapse_same_coordinates = FALSE`. Enable it to reduce lookup rows:
+`gnaf_build_db()` and `gnaf_load_psv()` accept `collapse_same_coordinates`,
+which defaults to `FALSE`. Enable it to reduce lookup rows:
 
 ```{r}
 #| eval: false
-gnaf_load(con, "C:/temp/gnaf.qld.csv", collapse_same_coordinates = TRUE)
+gnaf_load_psv(con, standard_dir, state = "QLD", collapse_same_coordinates = TRUE)
 ```
 
 A secondary is removed only when its linked GNAF primary exists and both finite
 coordinates match exactly. Its aliases are also removed; the primary and its
 aliases remain. Unrelated addresses sharing a point, secondaries with different
 or missing coordinates, missing primary links, and custom addresses are retained.
-The CSV loader applies this after the complete file batch, including previously
-loaded GNAF rows. The PSV loader applies it within each requested state's load
+The loader applies it within each requested state's load
 transaction, before rebuilding indexes and clearing the match cache.
 
 The smaller table may speed up matching, but loses unit-level detail and can
@@ -127,7 +104,7 @@ gnaf_canonicalize_street_types(con)
 Free-text addresses mix abbreviated and full street types (`"RD"` vs `"ROAD"`,
 `"AV"` vs `"AVENUE"`), and `gnaf_match()`'s street-type score (@sec-scoring) expects
 both sides of a comparison to use the same convention to award full credit.
-`gnaf_load()` already canonicalises `STREET_TYPE` inline at insert time, so
+`gnaf_load_psv()` already canonicalises `STREET_TYPE` inline at insert time, so
 immediately after Step 1 this is a no-op.
 
 It earns its place in the pipeline for one reason: it's the fix for any database
@@ -167,7 +144,7 @@ It's idempotent: derived PIDs are an MD5 of the key fields, so re-running withou
 gnaf_rebuild_locality_index(con)
 ```
 
-`gnaf_load()`, `gnaf_load_psv()`, and `gnaf_add()` all rebuild
+`gnaf_load_psv()` and `gnaf_add()` rebuild
 `gnaf_locality_index` for you after they finish, so this is normally nothing to
 think about. It exists as a callable step because `gnaf_match()`'s [locality
 fallback](03-theory.qmd#sec-matching-paths) (mistyped or wrong postcode, but a
@@ -184,7 +161,7 @@ be worth calling explicitly here as cheap insurance.
 gnaf_rebuild_exact_index(con)
 ```
 
-`gnaf_load()` and `gnaf_load_psv()` also build `gnaf_exact_index`, a table that maps
+`gnaf_load_psv()` also builds `gnaf_exact_index`, a table that maps
 each principal address's label (and a few common written variants of it) to its PID.
 `gnaf_match()` looks every input up in it before parsing anything, so a batch that is
 mostly clean G-NAF-style addresses skips the parser and the scorer for nearly all of
@@ -227,7 +204,7 @@ an internal site code — can be added to a separate `custom_addresses` table vi
 `gnaf_add()`. It's unioned into `gnaf_match()` transparently (`include_custom =
 TRUE`, the default), scored with the exact same logic as G-NAF rows, and kept in its
 own table specifically so it's never confused with or overwritten by a future
-`gnaf_load(overwrite = TRUE)`.
+`gnaf_load_psv(overwrite = TRUE)`.
 
 Left commented out in the reference script since it's data-specific, not a universal
 build step — uncomment and adapt when you actually have custom records to add.
@@ -248,51 +225,16 @@ cheapest possible sanity check that Step 1 actually loaded what you expected.
 expected (street types canonicalised, `PRIMARY_SECONDARY`/`PRINCIPAL_PID` populated,
 etc.) before trusting the database with real matching.
 
-## Alternative ingestion path: `gnaf_load_psv()`
+## Keeping a database current
 
-Everything above starts from the G-NAF Core CSV — the simplified, single-file
-product Geoscape publishes. If you instead have the full raw G-NAF PSV product (the
-`"Standard"` directory with `ADDRESS_DETAIL`, `ADDRESS_ALIAS`,
-`STREET_LOCALITY_ALIAS`, `LOCALITY_ALIAS`, etc.), `gnaf_load_psv()` is a richer
-*alternative* to Steps 1 and 3 combined:
+To replace an older G-NAF release, point `gnaf_build_db()` at the new
+`Standard` directory and select the states to refresh.
 
 ```{r}
 #| eval: false
-gnaf_load_psv(con, "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard")
+gnaf_build_db(con, new_standard_dir, states = "QLD", overwrite = TRUE)
 ```
 
-It derives real locality-name and street-name alias records (`alias_type`
-`"LOCALITY:SYN"` / `"STREET:SYN"`) directly from G-NAF's own official alias tables,
-rather than the number-stripped `street_only` aliases Step 3 builds. That catches
-inputs using a *recognised alternative suburb or street name* G-NAF itself records as
-a synonym — something Step 3's street-only derivation can't do, since it only ever
-drops the house number, never substitutes a different name.
-
-::: {.callout-important}
-## CSV vs PSV are alternatives, not complements
-Each path loads its own complete set of `source = 'gnaf'` rows — running both against
-the same database duplicates everything. Pick one:
-
-- **Prefer `gnaf_load()`** (Steps 1+3 above) when the simplified Core CSV is all you
-  have, or you don't need locality/street synonym coverage.
-- **Prefer `gnaf_load_psv()`** when you have the full raw product and want that extra
-  alias coverage out of the box.
-:::
-
-## Keeping a database current
-
-G-NAF is republished quarterly. The whole pipeline above is written to be safely
-re-run end to end on an existing database:
-
-1. `gnaf_init(con)` — picks up any schema changes from a newer gnafr version.
-2. `gnaf_load(con, new_extract_path, overwrite = FALSE)` — new/changed PIDs are
-   inserted; existing ones are left alone (no destructive overwrite by default).
-3. `gnaf_canonicalize_street_types(con)` — a no-op unless the database predates
-   inline canonicalisation.
-4. `gnaf_build_street_aliases(con)` — only inserts aliases for combinations that
-   didn't already have one.
-5. `gnaf_status(con)` — confirm the row count moved in the direction you expected.
-
-There's deliberately no step that deletes anything by default — `overwrite = TRUE`
-on `gnaf_load()` is an explicit, opt-in choice for a full rebuild, not the default
-refresh path.
+The build replaces G-NAF rows for the requested states, rebuilds their matching
+lookups and reports row counts. If you load the Queensland PLI onto the same
+database, rerun that import with `overwrite = TRUE` after refreshing G-NAF.

@@ -37,9 +37,8 @@ remaining addresses, so unit-level match scores and coverage may change.}
 Invisibly, the total number of GNAF rows now in the database.
 }
 \description{
-Uses DuckDB's native CSV reader for maximum speed. The GNAF CSV must contain
-at minimum the columns produced by the standard GNAF Core download. All
-GNAF Core columns are captured, including \code{DATE_CREATED},
+Compatibility loader for flat G-NAF CSV files. It reads directly into
+DuckDB and captures address fields including \code{DATE_CREATED},
 \code{LEGAL_PARCEL_ID}, \code{MB_CODE}, \code{ALIAS_PRINCIPAL},
 \code{PRINCIPAL_PID} (alias-to-principal address mapping), and
 \code{PRIMARY_SECONDARY} / \code{PRIMARY_PID} (main-dwelling vs.

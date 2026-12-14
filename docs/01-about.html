@@ -417,34 +417,7 @@ ul.task-list li input[type="checkbox"] {
 <section id="what-is-g-naf" class="level2" data-number="1.1">
 <h2 data-number="1.1" class="anchored" data-anchor-id="what-is-g-naf"><span class="header-section-number">1.1</span> What is G-NAF?</h2>
 <p>The <strong>Geocoded National Address File (G-NAF)</strong> is Australia’s authoritative address dataset, published by <a href="https://geoscape.com.au/data/g-naf/">Geoscape Australia</a>. It contains every physical address in Australia — around 15 million records — each with a unique persistent identifier, structured components (unit, street number, street name and type, locality, state, postcode), and a geocoded latitude/longitude.</p>
-<p>G-NAF is distributed in two forms:</p>
-<table class="caption-top table">
-<colgroup>
-<col style="width: 33%">
-<col style="width: 33%">
-<col style="width: 33%">
-</colgroup>
-<thead>
-<tr class="header">
-<th>Format</th>
-<th>What it is</th>
-<th>When to use it</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><strong>G-NAF Core CSV</strong></td>
-<td>A single, simplified, flattened CSV per state/national extract.</td>
-<td>Default choice — smaller, simpler, and what most pipelines need.</td>
-</tr>
-<tr class="even">
-<td><strong>G-NAF Standard PSV</strong></td>
-<td>The full raw product: dozens of pipe-delimited (<code>.psv</code>) tables (<code>ADDRESS_DETAIL</code>, <code>ADDRESS_ALIAS</code>, <code>STREET_LOCALITY_ALIAS</code>, <code>LOCALITY_ALIAS</code>, …) as Geoscape ships it internally.</td>
-<td>When you want official locality/street <em>alias</em> records (recognised alternative suburb or street names) in addition to the core data.</td>
-</tr>
-</tbody>
-</table>
-<p>gnafr can load either (<a href="./05-function-reference.html#gnaf_load"><code>gnaf_load()</code></a> for Core CSV, <a href="./05-function-reference.html#gnaf_load_psv"><code>gnaf_load_psv()</code></a> for the raw PSV product) — see <a href="./04-build-database.html">Building a good lookup table</a> for how to choose.</p>
+<p>Use the <strong>G-NAF Standard</strong> download to build a gnafr database. Its pipe-delimited tables cover addresses, coordinates and official aliases for recognised alternative suburb and street names. See <a href="./04-build-database.html">Building a good lookup table</a>.</p>
 </section>
 <section id="what-problem-does-gnafr-solve" class="level2" data-number="1.2">
 <h2 data-number="1.2" class="anchored" data-anchor-id="what-problem-does-gnafr-solve"><span class="header-section-number">1.2</span> What problem does gnafr solve?</h2>
@@ -452,7 +425,7 @@ ul.task-list li input[type="checkbox"] {
 <p>gnafr is built to take a <strong>character vector of free-text addresses</strong> — however messy — and return, for each one:</p>
 <ul>
 <li>the <strong>best matching G-NAF record(s)</strong>, with full structured fields and coordinates</li>
-<li>a <strong>transparent 0–100 confidence score</strong>, broken down by component (postcode, suburb, street name, street type, number, flat), so you can decide what’s trustworthy and what needs a human to look at it</li>
+<li>a <strong>0–100 ladder confidence score</strong> with the match level and a suggested action, plus the individual address component scores for investigation</li>
 <li>a record of <em>why</em> nothing matched, when nothing did</li>
 </ul>
 <p>It is explicitly designed for <strong>bulk</strong> use — hundreds of thousands of addresses in a single call — not just single-address lookups, and for <strong>production reuse</strong>: the same DuckDB file persists between R sessions, is queried directly by SQL instead of being pulled into R, and remembers high-confidence matches in a cache so repeat input is free the second time.</p>
@@ -462,7 +435,8 @@ ul.task-list li input[type="checkbox"] {
 <ul>
 <li><strong>Bulk matching</strong> — a single <code>gnaf_match()</code> call batches all the SQL it needs, rather than looping per address.</li>
 <li><strong>DuckDB backend</strong> — embedded (no server to run), columnar, and fast enough to scan millions of rows per query; the database file survives restarts.</li>
-<li><strong>Confidence scoring</strong> — every match carries <code>total_score</code> plus six per-component scores, so callers can set their own bar for “trustworthy” per use case.</li>
+<li><strong>Confidence scoring</strong> — ladder <code>confidence</code> orders matches by agreement with the input. <code>match_level</code> and <code>action</code> help identify results to review.</li>
+<li><strong>Exact-label index</strong> — inputs that are already G-NAF labels (or a common written variant of one) are resolved by a single indexed lookup, before parsing, which makes large batches of clean addresses many times faster.</li>
 <li><strong>Multi-path fallback matching</strong> — exact label lookup, a persistent match cache, postcode-blocked matching, a state-level fallback for addresses with no postcode, a locality (suburb-name) fallback for wrong/garbled postcodes, and an optional street-only fallback for addresses whose specific house number isn’t in G-NAF yet. See <a href="./03-theory.html#sec-matching-paths">How matching works</a> for the full design.</li>
 <li><strong>Custom addresses</strong> — addresses that aren’t (yet) in G-NAF — new subdivisions, PO boxes, internal site codes — can be added to a separate table and are matched alongside G-NAF transparently.</li>
 <li><strong><code>data.table</code> throughout</strong> — every in-memory result is a <code>data.table</code>; large joins and vectorised scoring stay fast even outside the database.</li>
@@ -486,46 +460,42 @@ ul.task-list li input[type="checkbox"] {
 <td>Connection, schema (<code>gnaf_init</code>), locality index, street-alias derivation, street-type canonicalisation, status/sampling.</td>
 </tr>
 <tr class="even">
-<td><code>load.R</code></td>
-<td>Loading G-NAF Core CSVs (<code>gnaf_load</code>).</td>
-</tr>
-<tr class="odd">
-<td><code>load_psv.R</code></td>
+<td><code>gnaf_load_psv.R</code></td>
 <td>Loading the raw G-NAF Standard PSV product, including official alias tables (<code>gnaf_load_psv</code>).</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>parse.R</code></td>
 <td>Turns a raw address string into structured components (<code>address_parse</code>). The parsing engine — see <a href="./03-theory.html#sec-parsing">Theory: parsing</a>.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>score.R</code></td>
 <td>The scoring formula, expressed both as R (<code>data.table</code>) and as generated DuckDB SQL, so identical logic runs in-process or in-database.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>match.R</code></td>
 <td><code>gnaf_match()</code> — orchestrates parsing, the match cache, and the five matching paths; combines and ranks results.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>cache.R</code></td>
 <td>The persistent match cache: status, sampling, history, rollback, clearing.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>custom.R</code></td>
 <td>Adding/removing custom (non-G-NAF) addresses.</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>app.R</code></td>
 <td>The Shiny geocoder app.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>simulate.R</code></td>
 <td>Synthetic address generation for testing (<code>address_perturb_sample</code>).</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>spatial_helpers.R</code></td>
 <td><code>sf</code>-based point-in-polygon lookups and heatmap plotting.</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>utils.R</code></td>
 <td>Shared internals (street-type maps, alias-type SQL helpers, etc).</td>
 </tr>

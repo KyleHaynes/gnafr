@@ -1,5 +1,13 @@
 # Working guidance for Codex
 
+## Branches, issues and releases
+
+Follow the repository workflow in [CLAUDE.md](CLAUDE.md), including its branch,
+issue, pull request, NEWS and version instructions. Work on `development`,
+commit only the files for your task and push to `origin/development`. Add the
+resolved issue to the open `development` → `main` pull request with a closing
+keyword. Kyle handles merges into `main`.
+
 ## Geocoding quality and speed
 
 The aim is to improve geocoding quality continuously while preserving fast

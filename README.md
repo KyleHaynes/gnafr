@@ -5,7 +5,7 @@ Fast, fuzzy Australian address matching against the [Geocoded National Address F
 
 - **Bulk matching** — 100k+ addresses in a single call
 - **Fuzzy matching** — handles abbreviations, typos, missing fields, and messy real-world strings
-- **Agreement scoring** — transparent 0–100 score with per-component breakdown
+- **Agreement scoring** — 0–100 confidence, match level and a review action
 - **Custom addresses** — add your own records and match them alongside G-NAF
 
 [Documentation](https://kylehaynes.github.io/gnafr) · [Guides and reports](#guides-and-reports) · [Release notes](NEWS.md)
@@ -19,48 +19,15 @@ geocodes a few addresses and opens the geocoder app.
 [Edge-case register](reports/EDGE_CASE_REGISTER.md): investigated formats,
 confirmed fixes, unresolved issues, and quality/performance measurements over time.
 
-## What's new
-
-- Review a whole file in the app: geocode it as a project, go through the addresses that need a look one by one, and export your rows with every decision; pick up where you left off. In R: `?gnaf_project`. [#57](https://github.com/KyleHaynes/gnafr/issues/57)
-- Batch takes RDS files as well as CSV, lets you pick the address column, and gives your own rows back with the matches added. [#56](https://github.com/KyleHaynes/gnafr/issues/56)
-- The geocoder app writes everything you do as an R script you can run again, and has an Options panel you can save. [#37](https://github.com/KyleHaynes/gnafr/issues/37)
-- The geocoder app is rebuilt: every result explains itself, single searches show the working, and batches get a summary, filters and a map. [#20](https://github.com/KyleHaynes/gnafr/issues/20)
-- Each match gets a 0–100 confidence and a suggested action: accept or check. [#13](https://github.com/KyleHaynes/gnafr/issues/13)
-- Addresses missing a street type, suburb or commas match far more often. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
-- Clean addresses are matched straight away, with no guesswork. [#12](https://github.com/KyleHaynes/gnafr/issues/12)
-- G-NAF and the Queensland PLI build one lookup, keeping both map points. [#16](https://github.com/KyleHaynes/gnafr/issues/16)
-- Bulk matching is 2 to 4 times faster. [#28](https://github.com/KyleHaynes/gnafr/issues/28)
-- Building a database works on 32 GB computers. [#30](https://github.com/KyleHaynes/gnafr/issues/30)
-- Large batches match about twice as fast again: 700,000 addresses in about 5 minutes. [#32](https://github.com/KyleHaynes/gnafr/issues/32)
-- Near matches that are often wrong, and lots without a house number, now ask for a check ([why lots need a check](reports/LOT_ONLY_ADDRESSES.md)). [#35](https://github.com/KyleHaynes/gnafr/issues/35)
-- A wrong suburb or street type is only fixed without a check when it is clearly a slip ([examples](reports/SUBURB_AND_STREET_TYPE_FIXES.md)). [#34](https://github.com/KyleHaynes/gnafr/issues/34)
-- Fast matches are checked against what you wrote before they are accepted, and `gnaf_check_lookups()` checks a database's lookups ([how](reports/FAST_LOOKUP_SAFETY.md)). [#39](https://github.com/KyleHaynes/gnafr/issues/39)
-- Loading the Queensland PLI adds far fewer duplicates and links nothing to the wrong address. [#33](https://github.com/KyleHaynes/gnafr/issues/33)
-- More wrong matches are caught before they are accepted: a street spelled two ways, a lot typed as LT, or another building ([how](reports/FAST_LOOKUP_SAFETY.md)). [#42](https://github.com/KyleHaynes/gnafr/issues/42)
-- This release matches 100,000 addresses 5 times faster than 0.0.4 and finds the right address more often: 99.0% against 97.5% ([comparison](reports/RELEASE_BENCHMARK_2026-12-13.md)). [#19](https://github.com/KyleHaynes/gnafr/issues/19)
-- Unit numbers that start with a letter, such as `B407` or `LG02`, keep their letters, and a unit or lot-on-plan must agree in full before a match is accepted. [#43](https://github.com/KyleHaynes/gnafr/issues/43)
-- Units written after the street, `Unit 3 at 25`, and floors such as `2nd Floor` are read correctly. [#17](https://github.com/KyleHaynes/gnafr/issues/17)
-- A real street is no longer swapped for a similar one without a check (Mary Street stays Mary Street). [#46](https://github.com/KyleHaynes/gnafr/issues/46)
-- The geocoder app asks whether you are doing real work or testing; testing never uses or fills the match cache. [#47](https://github.com/KyleHaynes/gnafr/issues/47)
-- Units in brackets, `L2 U3`, `Unit 3 A`, copied web text and `Lot 7 RP12345` are read correctly, and corners or two addresses go to review. [#49](https://github.com/KyleHaynes/gnafr/issues/49)
-
----
-
 ## Installation
 
 ```r
 devtools::install_github("KyleHaynes/gnafr")
 ```
 
-That installs the latest release on `main`. Releases are dated: version
-`2026.12.13` is the one merged on 13 December 2026, and its changes are under
-that heading in [NEWS.md](NEWS.md) and on the
-[releases page](https://github.com/KyleHaynes/gnafr/releases). To install a
-particular release, name its tag; to try work not yet released, name the
-`development` branch:
+That installs the latest release on `main`. To try the development version:
 
 ```r
-devtools::install_github("KyleHaynes/gnafr@v2026.12.13")
 devtools::install_github("KyleHaynes/gnafr@development")
 ```
 
@@ -70,20 +37,11 @@ To see which version you have:
 packageVersion("gnafr")
 ```
 
-The package lives only at <https://github.com/KyleHaynes/gnafr> (it was once
-`KyleHaynes/anthropic_address`, and old links redirect there). There are no
-other copies to keep in step.
-
----
-
 ## Getting G-NAF data
 
-G-NAF is published by [Geoscape](https://geoscape.com.au/data/g-naf/) in two forms:
-
-- **G-NAF Standard** (recommended) — the full pipe-delimited product: `ADDRESS_DETAIL`, `ADDRESS_ALIAS`, `STREET_LOCALITY_ALIAS`, `LOCALITY_ALIAS`, and more. Use this to get official locality/street *alias* records and the complete set of published columns.
-- **G-NAF Core** — a simplified, flattened CSV per state/national extract. Smaller and simpler if you don't need the official alias tables.
-
-gnafr can load either: `gnaf_build_db()` / `gnaf_load_psv()` for Standard, `gnaf_load()` for Core.
+Download **G-NAF Standard** from [Geoscape](https://geoscape.com.au/data/g-naf/).
+The `Standard` directory contains the pipe-delimited address tables and official
+locality and street aliases. Pass that directory to `gnaf_build_db()`.
 
 ---
 
@@ -118,20 +76,6 @@ gnaf_rebuild_exact_index(con)
 gnaf_rebuild_det_keys(con)
 ```
 
-### Using G-NAF Core instead
-
-With the G-NAF Core CSV rather than the Standard PSV files, use `gnaf_load()`:
-
-```r
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
-```
-
-`gnaf_load()` reads the CSV straight into DuckDB — the file is never pulled into
-R. Pass a vector of paths for multiple states; `overwrite = TRUE` wipes and
-reloads. The two paths are alternatives: pick one per database.
-
----
-
 ### Smaller lookup tables for shared primary/secondary coordinates
 
 Pass `collapse_same_coordinates = TRUE` when loading to remove GNAF secondaries
@@ -140,16 +84,14 @@ whose linked primary has exactly the same longitude and latitude:
 ```r
 gnaf_build_db(con, "C:/temp/gnaf/Standard", states = "QLD",
               collapse_same_coordinates = TRUE)
-# For Core CSV instead:
-gnaf_load(con, "C:/temp/gnaf.qld.csv", collapse_same_coordinates = TRUE)
 ```
 
 The option also works on `gnaf_load_psv()` and defaults to `FALSE`. It removes
 aliases of collapsed secondaries, preserves the primary and its aliases, and
 leaves custom addresses and records with missing links or coordinates untouched.
 Coordinates must match exactly; unrelated addresses at the same point are retained.
-CSV loading applies it to all loaded GNAF rows; PSV loading applies it to each
-requested state. Indexes are rebuilt and the match cache is cleared automatically.
+Loading applies it to each requested state. Indexes are rebuilt and the match
+cache is cleared automatically.
 
 This reduces the rows searched by matching, potentially improving lookup speed,
 but gives up unit-level detail and can change match scores or coverage. Reload the
@@ -204,28 +146,15 @@ gnaf_match(c(NA, "77 broadwater rd mount gravatt east 4122"), con,
            address_detail_pid = c("GAQLD156789012", NA))
 ```
 
-Candidate retrieval uses six weighted components. Set `scoring = "legacy"`
-to also use their sum for final ranking and filtering.
-
-| Bucket | Default weight | Comparison |
-|---|---:|---|
-| Postcode | 12 | Exact, existing numeric proximity tiers, limited adjacent-digit transposition credit |
-| Suburb | 12 | Equal blend of reshaped Jaro–Winkler and squared normalised Damerau–Levenshtein similarity; opposing directions halve credit |
-| Street name | 16 | Same name metrics; full credit requires equal normalised text |
-| Street type | 10 | Canonical abbreviations, missing/conflicting type tiers, explicit direction checks |
-| Number | 30 | Exact numbers, interval overlap, suffix checks; zero-padded lot identifiers normalised |
-| Flat | 20 | Separate unit/level agreement, canonical types and zero-padding normalisation |
-
-See the [weighted scoring formulas](docs/03-theory.qmd#sec-scoring) and the
-[ladder scoring notes](reports/MATCHING_PERFORMANCE.md#ladder-scoring-12-december-2026).
-Both scores measure agreement.
+See the [ladder scoring notes](reports/MATCHING_PERFORMANCE.md#ladder-scoring-12-december-2026)
+and the [reference for legacy scoring](https://kylehaynes.github.io/gnafr/03-theory.html#sec-scoring).
 
 Key arguments:
 
 | Argument | Default | Effect |
 |---|---|---|
 | `max_results` | `1` | Return up to N candidates per input, ranked best first. |
-| `min_score` | `60` | Cutoff on `confidence` with ladder scoring, or `total_score` with legacy scoring. |
+| `min_score` | `60` | Minimum ladder `confidence` for a returned match. |
 | `include_aliases` | `TRUE` | Include locality/street synonyms and official G-NAF alias records. |
 | `resolve_principal` | `FALSE` | Add `principal_*` columns resolving alias matches back to their canonical address. |
 | `return_principal` | `FALSE` | Return the full non-alias address linked by `principal_pid`. |
@@ -494,7 +423,7 @@ selection.)
 
 Re-using a single connection across multiple `gnaf_match` calls is faster than reconnecting each time. For Shiny apps or API services, keep `con` in a global or module-level variable.
 
-### If `gnaf_load()` / `gnaf_load_psv()` crashes the R session
+### If loading G-NAF crashes the R session
 
 If R exits during a bulk load, check DuckDB's memory and temporary disk
 settings before retrying.
@@ -538,7 +467,7 @@ Other things worth ruling out on a machine that crashes:
 | Task | Functions |
 |---|---|
 | Connect & setup | `gnaf_connect()`, `gnaf_disconnect()`, `gnaf_init()`, `gnaf_status()`, `sample_gnaf()` |
-| Load G-NAF | `gnaf_build_db()`, `gnaf_load_psv()` (Standard), `gnaf_load()` (Core CSV), `gnaf_load_pli()` (Queensland PLI, see [Adding PLI.md](Adding%20PLI.md)) |
+| Load G-NAF | `gnaf_build_db()`, `gnaf_load_psv()` (Standard), `gnaf_load_pli()` (Queensland PLI, see [Adding PLI.md](Adding%20PLI.md)) |
 | Match | `gnaf_match()`, `gnaf_text_scores()`, `gnaf_match_features()`, `gnaf_match_diagnostics()` |
 | Parse | `address_parse()` |
 | Custom addresses | `gnaf_add()`, `gnaf_remove_custom()` |
