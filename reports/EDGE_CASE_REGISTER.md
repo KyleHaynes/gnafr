@@ -52,6 +52,7 @@ that were stopped instead of treating them as passes.
 | EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Released in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
 | EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Not harmful; no fix needed | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows; never in the self-test sample (it takes main records only). Removing them changed none of 30,000 results. [Regression test](../tests/testthat/test-compound-address-forms.R) |
 | EC-016 | Free text in the middle of an address (building name, `ATTN`, `C/O`): `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 THE PINICLE PARKLAND BVD` | Confirmed; not fixed | [Issue 64](https://github.com/KyleHaynes/gnafr/issues/64). All probed forms return no match; no regression test yet. See the 2026-12-14 log entry |
+| EC-017 | A suburb ending in `EST` read as the street type ESTATE: `57 GOVERNMENT STREET BURPENGARY EST QLD 4508` | Confirmed; fix tried, not applied | [Issue 66](https://github.com/KyleHaynes/gnafr/issues/66). No lookup street has type ESTATE. Adding `EST` to the suburb-word list fixes all three probed forms; no regression test yet. See the 2026-12-14 log entry |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -284,6 +285,35 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
 - Cause: the extra words stay in the parsed street name; with words between the
   two numbers the house number is lost, or the unit is read as the house number.
 - Timing and wider accuracy: not measured. No code changed.
+
+### 2026-12-14 — EC-017 `EST` read as a street type ([Issue 66](https://github.com/KyleHaynes/gnafr/issues/66))
+
+- Status: confirmed; a fix was tried in a scratch session only. Reported by
+  Kyle.
+- State: `development` at 8179404. Lookup `C:/temp/claude_pli/gnaf_only.duckdb`
+  (G-NAF, no PLI), read-only, default settings, cache off.
+- Target: `GAQLD155224577_LA427307`, `57 GOVERNMENT STREET, BURPENGARY EAST QLD
+  4508`. It is one of six locality aliases of `GAQLD155224577` (principal:
+  Deception Bay; also Bellmere, Burpengary, Mango Hill, Narangba).
+- Failed (no match): `57 GOVERNMENT STREET BURPENGARY EST QLD 4508`, the same
+  with `ST`, and without `QLD`. Parse: street `GOVERNMENT STREET BURPENGARY`,
+  type ESTATE, no locality.
+- Correct today (controls): with a comma after STREET (accept, 97, through the
+  locality spelling check); `BURPENGARY EAST` (accept, 99); `BURPENGARY`
+  (accept, 99, Burpengary alias); `BURPENGRY EAST`, `BURPENGARY EASR` (accept,
+  97).
+- Cause: `EST` maps to ESTATE in `street_types.csv`. `ESTATE` is in
+  `.LOCALITY_COLLISION_WORDS`, but the check compares the raw word, so `EST`
+  is not caught. No street in this lookup has type ESTATE; six localities end
+  in ESTATE.
+- Tried: adding `EST` to `.LOCALITY_COLLISION_WORDS` (namespace override, not
+  committed). All three failing forms become accept, 97, at the right record.
+  `12 SMITH EST QLD 4000` and `5 RIVER EST, BRISBANE QLD 4000` (no earlier
+  street type) parse as before. Only 2 of the 20,000 inputs sampled for the
+  review benchmark contain the word `EST`.
+- Related, not fixed: `57 GOVERNMENT STREET BURPENGARY E QLD 4508` goes to
+  review as Deception Bay (85); a trailing `E` is not read as EAST.
+- Timing and wider accuracy: not measured.
 
 ## Existing tools and deeper reports
 
