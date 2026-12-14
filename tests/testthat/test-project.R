@@ -1,15 +1,6 @@
 # Review projects (#57): a dataset geocoded, reviewed and exported from its
 # own DuckDB file.
 
-.project_test_rows <- function() data.frame(
-  id = 1:5,
-  addr = c("10 TEST RD, BRISBANE QLD 4000",     # 1 accept: no review needed
-           "11 TEST ROAD, BRISBANE QLD 4000",   # 2 review: 10 and 12 tie on the street
-           "zzz nowhere",                       # 3 no match
-           "TEST ROAD, BRISBANE QLD 4000",      # 4 review: no number
-           "12 TEST ROAD, BRISBANE QLD 4000"),  # 5 accept
-  stringsAsFactors = FALSE)
-
 .project_test_setup <- function(env = parent.frame()) {
   lookup <- tempfile(fileext = ".duckdb")
   path <- tempfile(fileext = ".duckdb")

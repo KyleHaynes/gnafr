@@ -370,3 +370,40 @@ document.addEventListener("click", function (e) {
     }
   };
 })();
+
+// ---- Review: the queue, candidates, recent projects and the keys.
+(function () {
+  function send(id, value) {
+    if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue(id, value, { priority: "event" });
+  }
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest) return;
+    var row = e.target.closest("[data-gnafr-review-row]");
+    if (row) { e.preventDefault(); if (row.blur) row.blur(); send("review_go", row.getAttribute("data-gnafr-review-row")); return; }
+    var rank = e.target.closest("[data-gnafr-review-rank]");
+    if (rank && !e.target.closest("a")) { send("review_pick", rank.getAttribute("data-gnafr-review-rank")); return; }
+    var open = e.target.closest("[data-gnafr-review-open]");
+    if (open) {
+      e.preventDefault();
+      var box = document.getElementById("review_path");
+      if (box) { box.value = open.getAttribute("data-gnafr-review-open"); if (window.jQuery) jQuery(box).trigger("change"); }
+      send("review_recent_open", { path: open.getAttribute("data-gnafr-review-open"), nonce: Date.now() });
+    }
+  });
+  // Keys work only while the review workspace is on screen and nothing is
+  // being typed.
+  var keys = { Enter: "accept", j: "next", ArrowRight: "next", k: "prev", ArrowLeft: "prev", n: "todo",
+               x: "cant", f: "flag", e: "exclude", u: "undo" };
+  document.addEventListener("keydown", function (e) {
+    var ws = document.getElementById("review_workspace");
+    if (!ws || ws.offsetParent === null || e.ctrlKey || e.metaKey || e.altKey) return;
+    var t = e.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable ||
+              (t.closest && t.closest(".leaflet-container, .selectize-control, .modal")))) return;
+    if (/^[1-9]$/.test(e.key)) { e.preventDefault(); send("review_key", { key: "pick", rank: +e.key, nonce: Date.now() }); return; }
+    var what = keys[e.key] || keys[e.key.toLowerCase && e.key.toLowerCase()];
+    if (!what) return;
+    e.preventDefault();
+    send("review_key", { key: what, nonce: Date.now() });
+  });
+})();

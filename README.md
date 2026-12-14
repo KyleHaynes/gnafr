@@ -21,6 +21,8 @@ confirmed fixes, unresolved issues, and quality/performance measurements over ti
 
 ## What's new
 
+- Review a whole file in the app: geocode it as a project, go through the addresses that need a look one by one, and export your rows with every decision; pick up where you left off. In R: `?gnaf_project`. [#57](https://github.com/KyleHaynes/gnafr/issues/57)
+- Batch takes RDS files as well as CSV, lets you pick the address column, and gives your own rows back with the matches added. [#56](https://github.com/KyleHaynes/gnafr/issues/56)
 - The geocoder app writes everything you do as an R script you can run again, and has an Options panel you can save. [#37](https://github.com/KyleHaynes/gnafr/issues/37)
 - The geocoder app is rebuilt: every result explains itself, single searches show the working, and batches get a summary, filters and a map. [#20](https://github.com/KyleHaynes/gnafr/issues/20)
 - Each match gets a 0–100 confidence and a suggested action: accept or check. [#13](https://github.com/KyleHaynes/gnafr/issues/13)

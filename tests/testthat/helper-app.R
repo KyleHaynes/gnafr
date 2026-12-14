@@ -17,3 +17,14 @@
     street_number_fallback = TRUE, include_custom = TRUE, include_aliases = TRUE,
     scoring = "ladder", sources = TRUE, cache = FALSE)
 }
+
+# Five rows for review projects: two accepts, two reviews and one no match.
+.project_test_rows <- function() data.frame(
+  id = 1:5,
+  addr = c("10 TEST RD, BRISBANE QLD 4000",     # 1 accept: no review needed
+           "11 TEST ROAD, BRISBANE QLD 4000",   # 2 review: 10 and 12 tie on the street
+           "zzz nowhere",                       # 3 no match
+           "TEST ROAD, BRISBANE QLD 4000",      # 4 review: no number
+           "12 TEST ROAD, BRISBANE QLD 4000"),  # 5 accept
+  stringsAsFactors = FALSE)
+

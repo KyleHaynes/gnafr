@@ -22,6 +22,11 @@
   columns. A new download gives your whole file back, in its own order, with
   the best match added in columns starting `gnafr_`, as CSV, RDS or Parquet.
   ([#56](https://github.com/KyleHaynes/gnafr/issues/56))
+- A new **Review** page takes a file from start to finish: geocode it, go
+  through the addresses that need a look one at a time with the candidates on
+  a map, and export your rows with every decision. It saves as you go, so you
+  can stop and pick up where you left off; in R, see `?gnaf_project`.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
 
 # gnafr 2026.12.13.02
 

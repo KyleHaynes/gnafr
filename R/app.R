@@ -17,6 +17,13 @@
 #'   a text comparison, and downloads of every
 #'   row, the best match per address, only those that need a check, or your
 #'   own rows with the best match added in `gnafr_` columns.
+#' * **Review**: a whole job, saved as a project file (see [gnaf_project]):
+#'   start it from a CSV or RDS file, geocode it in two passes, go through
+#'   the addresses that need a look one at a time (candidates side by side, a
+#'   map with Street View links, accept, choose, can't geocode, flag, exclude,
+#'   notes, undo and keyboard shortcuts), and export your rows with the
+#'   matches and every decision. Reopening a project puts you back where you
+#'   were.
 #' * **Database**: build the lookup from G-NAF and Queensland's PLI, add your
 #'   own addresses or a named source, remove a source, rebuild indexes and
 #'   clear the match cache.
@@ -87,6 +94,7 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
     bslib::nav_panel("Home", value = "home", icon = shiny::icon("house"), .app_home_ui(db_path)),
     bslib::nav_panel("Single search", value = "search", icon = shiny::icon("magnifying-glass"), .app_inspect_ui()),
     bslib::nav_panel("Batch", value = "batch", icon = shiny::icon("table-list"), .app_batch_ui()),
+    bslib::nav_panel("Review", value = "review", icon = shiny::icon("list-check"), .app_review_ui()),
     bslib::nav_panel("Database", value = "database", icon = shiny::icon("database"), .app_database_ui()),
     bslib::nav_panel("Settings", value = "settings", icon = shiny::icon("sliders"), .app_settings_ui()),
     bslib::nav_panel("R script", value = "script", icon = shiny::icon("code"), .app_script_ui()),
@@ -159,9 +167,14 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
       if (open(trimws(db_path))) record_connect(trimws(db_path), FALSE)
     }
 
-    batch <- NULL
+    batch <- review <- NULL
+    busy <- shiny::reactive({
+      a <- if (!is.null(batch)) batch$active()
+      b <- if (!is.null(review)) review$active()
+      a %||% b
+    })
     shiny::observeEvent(input$connect, {
-      shiny::req(is.null(batch$active()), nzchar(trimws(input$db_path %||% "")))
+      shiny::req(is.null(busy()), nzchar(trimws(input$db_path %||% "")))
       batch$clear()
       inspection(NULL)
       release_connection()
@@ -183,9 +196,18 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
     db_path_now <- shiny::reactive(connection_info()$path)
 
     batch <- .app_batch_server(input, output, session, current_con, app_state,
-                               connection_info, release_connection, match_options, prefs, record)
-    database <- .app_database_server(input, output, session, current_con, connection_info, batch$active, record)
-    inspection <- .app_inspect_server(input, output, session, current_con, batch$active, match_options, db_path_now,
+                               connection_info, release_connection, match_options, prefs, record,
+                               busy_elsewhere = function() if (!is.null(review)) review$active())
+    open_lookup <- function(path, read_only = FALSE) {
+      ok <- open(path, read_only)
+      if (ok) record_connect(path, read_only)
+      ok
+    }
+    review <- .app_review_server(input, output, session, current_con, connection_info, open_lookup, release_connection,
+                                 app_state, batch$active, match_options, prefs, record)
+    shiny::observe(session$sendCustomMessage("gnafr-busy", !is.null(busy())))
+    database <- .app_database_server(input, output, session, current_con, connection_info, busy, record)
+    inspection <- .app_inspect_server(input, output, session, current_con, busy, match_options, db_path_now,
                                       prefs, record)
 
     # Options that set a starting value on another page.
@@ -282,7 +304,7 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
   actions <- .APP_GLOSSARY$action
   shiny::div(class = "g-page",
     shiny::div(class = "g-page-head", shiny::div(shiny::h2("Australian address matching"),
-      shiny::p("Match addresses against the Geocoded National Address File (G-NAF) and other sources you load, and see exactly why each one matched. Everything runs on this computer: no address leaves it."))),
+      shiny::p("Match addresses against the Geocoded National Address File (G-NAF) and other sources you load, and see exactly why each one matched. Everything runs on this computer: no address leaves it. Map backgrounds are fetched from the internet, and the Street View and map links on the Review page send a point's coordinates (never an address), only when you click one."))),
     bslib::layout_columns(col_widths = c(5, 7),
       bslib::card(class = "g-accent-card", .app_card_header("Open a lookup", .app_info(title = "The lookup",
           shiny::tags$p("gnafr matches against a DuckDB file built from G-NAF. Open one you have built, or type a new file name and build it on the Database page."),
@@ -299,6 +321,8 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
            "search", "Single search"),
       step("table-list", "Match a list", "Paste addresses or use a CSV of any size. Get a summary, filter the results, map them and download them.",
            "batch", "Batch"),
+      step("list-check", "Review a whole file", "Geocode a file as a project, go through the addresses that need a look one by one, and export your rows with every decision. Pick up where you left off.",
+           "review", "Review"),
       step("database", "Build or extend the lookup", "Load G-NAF and Queensland's PLI, add your own addresses, and look after the indexes.",
            "database", "Database"),
       step("circle-question", "Learn what the results mean", "Every label, code and column explained in plain words.",

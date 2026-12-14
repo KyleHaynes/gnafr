@@ -353,7 +353,8 @@
 
 .app_batch_server <- function(input, output, session, current_con, app_state,
                               connection_info, release_connection, match_options,
-                              prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL) {
+                              prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL,
+                              busy_elsewhere = function() NULL) {
   active <- shiny::reactiveVal(NULL)
   completed <- shiny::reactiveVal(NULL)
   notes <- shiny::reactiveVal(NULL)
@@ -373,7 +374,6 @@
                class = "btn-outline-danger")
   })
   counter <- shiny::reactiveVal(list())
-  shiny::observe(session$sendCustomMessage("gnafr-busy", !is.null(active())))
 
   # The file named on the page, read once and shown, so its columns can be
   # picked before matching. An upload wins over a typed path.
@@ -442,6 +442,10 @@
 
   shiny::observeEvent(input$run_match, {
     if (!is.null(active())) return()
+    if (!is.null(busy_elsewhere())) {
+      shiny::showNotification("A review project is geocoding. Wait for it to finish.", type = "warning")
+      return()
+    }
     status("")   # the last run's message goes
     if (is.null(current_con())) {
       shiny::showNotification("Open a database first, on the Home tab.", type = "warning")
