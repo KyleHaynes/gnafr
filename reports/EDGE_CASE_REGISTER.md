@@ -51,6 +51,7 @@ that were stopped instead of treating them as passes.
 | EC-013 | A lot written as a whole old address, and a number taken from inside a word: `LOT 16 PARK AVENUE 22 CRYSTAL REEF DRIVE`; `LEASE J SP215795 186 KLINGNER ROAD` read as house 15795 | Released in 2026.12.13.01 | [Issue 43](https://github.com/KyleHaynes/gnafr/issues/43), [parser tests](../tests/testthat/test-parse.R). The old-address pattern needs a unit word or a number straight after the old street: 0 false and 493 true hits in Queensland G-NAF labels. Limit: `LOT 50 FISHERMANS POCKET NO 1 ROAD` still parses oddly (unchanged from 0.0.6) |
 | EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Released in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
 | EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Not harmful; no fix needed | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows; never in the self-test sample (it takes main records only). Removing them changed none of 30,000 results. [Regression test](../tests/testthat/test-compound-address-forms.R) |
+| EC-016 | Free text in the middle of an address (building name, `ATTN`, `C/O`): `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 THE PINICLE PARKLAND BVD` | Confirmed; not fixed | [Issue 64](https://github.com/KyleHaynes/gnafr/issues/64). All probed forms return no match; no regression test yet. See the 2026-12-14 log entry |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -262,6 +263,27 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   Accepted as a different address: 0. Matching took 18.4 s.
 - Not comparable with the 99.717% / 40 s runs above, which ran without the two
   fast lookups (see the EC-015 entry).
+
+### 2026-12-14 — EC-016 free text inside an address ([Issue 64](https://github.com/KyleHaynes/gnafr/issues/64))
+
+- Status: confirmed, not fixed. Reported by Kyle from real writing habits; the
+  names in the examples are made up.
+- State: `development` at efdaef3. Reference `gnafx.duckdb` (Queensland G-NAF
+  November 2026 + PLI, built by `quick_start.R`), read-only, one-slip keys
+  current, default settings, cache off.
+- Target: `GAQLD163127137`, `UNIT 6019 6 PARKLAND BOULEVARD, BRISBANE CITY QLD
+  4000`. `6` and `6A` without a unit are also in the data. No record holds a
+  building name, so words such as `THE PINICLE` cannot be checked against it.
+- Failed (no match): `6019 6 THE PINICLE PARKLAND BVD`, `U 6019 THE PINICLE 6
+  PARKLAND BVD`, `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 ATTN: JOHN
+  SMITH PARKLAND BVD`, and `C/O`, `UNIT ... ATTN ...` and comma-separated
+  variants, each followed by `BRISBANE CITY 4000`.
+- Correct today (controls): `UNIT 6019 6`, `6019/6` and `6019 6` forms (accept,
+  100), and `ATTN JOHN SMITH UNIT 6019 6 ...` (accept, 98, words read as a
+  building name).
+- Cause: the extra words stay in the parsed street name; with words between the
+  two numbers the house number is lost, or the unit is read as the house number.
+- Timing and wider accuracy: not measured. No code changed.
 
 ## Existing tools and deeper reports
 
