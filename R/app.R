@@ -8,8 +8,8 @@
 #'   its confidence was worked out point by point, the checks that apply, and
 #'   every source's point on a map. The same search is shown as R code.
 #' * **Batch**: paste addresses or use a CSV. In the background, a batch is
-#'   matched 100,000 addresses at a time, with progress, and can be
-#'   cancelled. With a connection passed in (`con =`) or background jobs
+#'   matched in pieces (100,000 addresses unless changed under Settings), with
+#'   progress, and can be cancelled. With a connection passed in (`con =`) or background jobs
 #'   off, it is matched in one go and the app waits until it finishes. Results come with a
 #'   summary (how many to accept, check or review), a table that filters,
 #'   searches and sorts across every page, a map, how each input was read,
@@ -19,7 +19,8 @@
 #'   own addresses or a named source, remove a source, rebuild indexes and
 #'   clear the match cache.
 #' * **Settings**: every [gnaf_match()] option, explained, with presets and the
-#'   equivalent R call.
+#'   equivalent R call, and how batches run (in the background, and the piece
+#'   size).
 #' * **R script**: everything done in the app (searches, batches, downloads
 #'   and database changes) written as R code that does the same thing. Steps
 #'   can be removed or given notes, and the script copied or downloaded and
@@ -31,7 +32,7 @@
 #'
 #' The gear in the header opens **Options**: table spacing and text size, the
 #' Batch columns and their order, default rows per page and sort, map
-#' background and point limits, background batches, and what the R script
+#' background and point limits, and what the R script
 #' records. Options and match settings can be saved as your defaults, in
 #' `tools::R_user_dir("gnafr", "config")` (or the file named by
 #' `options(gnafr.app_options_file = ...)`), and are put back each time the

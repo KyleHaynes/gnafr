@@ -13,14 +13,15 @@
 
 # ---- 1. Install the latest release -----------------------------------------
 # install.packages("remotes")
-remotes::install_github("KyleHaynes/gnafr")
+# remotes::install_github("KyleHaynes/gnafr")
 library(gnafr)
+library(data.table)
 
 # ---- 2. Say where things are -----------------------------------------------
-gnaf_dir <- "C:/data/G-NAF NOVEMBER 2026/Standard"   # the Standard folder
-pli_file <- "C:/data/DP_PROP_LOCATION_INDEX_QLD.zip"
-db_path  <- "C:/data/gnaf.duckdb"                    # a new file; it is created
-states   <- "all"                                    # or "QLD", c("QLD", "NSW")
+gnaf_dir <- "C:/temp/G-NAF/G-NAF NOVEMBER 2026/Standard"   # the Standard folder
+pli_file <- "C:/temp/DP_PROP_LOCATION_INDEX_QLD.zip"
+db_path  <- "C:/temp/gnafx.duckdb"                    # a new file; it is created
+states   <- "QLD"                                    # or "QLD", c("QLD", "NSW")
 
 # ---- 3. Build the lookup (once; all states take a while) -------------------
 con <- gnaf_connect(db_path)

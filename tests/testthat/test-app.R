@@ -144,6 +144,37 @@ test_that("a background file job retains global row IDs and releases the lookup"
   expect_length(list.files(pieces, "^matches-.*\\.parquet$"), 2L)
   expect_identical(list.files(pieces, "^done-"), c("done-000000002", "done-000000003"))
   expect_equal(.app_page(con, pieces, "matches", 2L, 2L)$data$input_id, 3L)
+
+  # The piece size reaches the background process, and changes no answer.
+  sized <- tempfile()
+  dir.create(sized)
+  on.exit(unlink(sized, recursive = TRUE), add = TRUE)
+  gnaf_disconnect(con)
+  worker2 <- .app_start_worker(path, rows, list(normalize = TRUE, verbose = FALSE), sized,
+                               read_only = TRUE, chunk = 1L)
+  on.exit(if (worker2$is_alive()) worker2$kill(), add = TRUE)
+  worker2$wait(60000)
+  expect_equal(worker2$get_result(), 0L)
+  expect_length(list.files(sized, "^matches-.*\\.parquet$"), 3L)
+  con <- gnaf_connect(path)
+  all_rows <- function(d) .app_page(con, d, "matches", 1L, 10L)$data[, .(input_id, address_detail_pid, match_status)]
+  expect_equal(all_rows(sized), all_rows(parts))
+})
+
+test_that("background running and piece size are set on the Settings page", {
+  settings <- as.character(.app_settings_ui())
+  options_panel <- as.character(htmltools::as.tags(.app_options_ui()))
+  for (id in c("opt_background", "opt_chunk_size")) {
+    expect_match(settings, id, fixed = TRUE)
+    expect_false(grepl(id, options_panel, fixed = TRUE))
+  }
+  expect_identical(.app_prefs(list())$chunk_size, 100000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = 5))$chunk_size, 1000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = NA))$chunk_size, 100000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = 25000))$chunk_size, 25000L)
+  expect_identical(.app_input_kinds()[["opt_chunk_size"]], "numeric")
+  expect_match(as.character(.app_chunk_hint(1e5)), "1 piece", fixed = TRUE)
+  expect_match(as.character(.app_chunk_hint(10000)), "10 pieces", fixed = TRUE)
 })
 
 test_that("a borrowed connection matches more than 64 inputs in one call", {

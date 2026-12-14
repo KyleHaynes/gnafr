@@ -5,8 +5,8 @@
 # by the tables, summary, map and downloads, so browsing the last batch is safe
 # while the next one runs.
 
-# Inputs per background piece. Each call has a fixed cost of a few seconds, so
-# pieces are large.
+# Inputs per background piece, unless changed on the Settings page. Each call
+# has a fixed cost of a few seconds, so pieces are large.
 .APP_BATCH_CHUNK <- 100000L
 
 .app_batch_input <- function(mode, addresses, pids, path = NULL) {
@@ -96,19 +96,20 @@
            error = function(e) FALSE)
 }
 
-.app_start_worker <- function(path, rows, options, directory, read_only = FALSE) {
+.app_start_worker <- function(path, rows, options, directory, read_only = FALSE,
+                              chunk = .APP_BATCH_CHUNK) {
   # callr starts a clean R session. Resolve the same installed package (or
   # source checkout when launched through load_all) used by this Shiny app.
   pkg <- getNamespaceInfo(asNamespace("gnafr"), "path")
-  callr::r_bg(function(pkg, path, rows, options, directory, read_only) {
+  callr::r_bg(function(pkg, path, rows, options, directory, read_only, chunk) {
     if (file.exists(file.path(pkg, "Meta", "package.rds"))) {
       loadNamespace("gnafr", lib.loc = dirname(pkg))
     } else {
       pkgload::load_all(pkg, quiet = TRUE)
     }
     worker <- utils::getFromNamespace(".app_batch_worker", "gnafr")
-    worker(path, rows, options, directory, read_only)
-  }, args = list(pkg, path, rows, options, directory, read_only),
+    worker(path, rows, options, directory, read_only, chunk)
+  }, args = list(pkg, path, rows, options, directory, read_only, chunk),
   supervise = TRUE, stdout = if (isTRUE(options$verbose)) "" else NULL,
   stderr = if (isTRUE(options$verbose)) "" else NULL)
 }
@@ -400,7 +401,8 @@
         job$path <- path
         job$read_only <- isTRUE(info$read_only)
         release_connection()
-        job$worker <- .app_start_worker(path, rows, options, directory, job$read_only)
+        job$worker <- .app_start_worker(path, rows, options, directory, job$read_only,
+                                        chunk = prefs()$chunk_size)
       } else {
         # External pointers and in-memory databases belong to this process.
         # Match the whole batch and leave the caller's connection open.

@@ -5,6 +5,10 @@
 - Starting the app with a database (`gnaf_app(db_path = ...)`, as the quick
   start does) opens it again. Before, it started with no database and you had
   to press Open. ([#62](https://github.com/KyleHaynes/gnafr/issues/62))
+- Running batches in the background can now be switched on or off on the
+  Settings page, where you can also set how many addresses are matched at a
+  time, with tips on speed, progress and your computer's limits.
+  ([#65](https://github.com/KyleHaynes/gnafr/issues/65))
 - The Batch page now opens ready for a CSV file. Pasting addresses is one
   click away. ([#53](https://github.com/KyleHaynes/gnafr/issues/53))
 - Pressing Match addresses, Search, Build or Add the PLI now shows straight

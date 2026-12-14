@@ -1,5 +1,39 @@
 # 2026-12-14: Why is matching slower at work? A home vs work benchmark
-#
+# ----------------------------------------------------------------------
+# Claude msg (which is somewhat repeated after this section.)
+# Likely causes
+# A 6x gap on hardware that is otherwise about the same usually means the computer is waiting on something, not computing slower. Most likely first:
+
+# Security software. Each app batch starts a fresh R process, loads DuckDB's large library, reads the 7 GB database and writes Parquet files to your temp folder. Corporate security tools slow exactly those steps.
+# Fixed cost per call. At home every gnaf_match() call costs about 5 s whatever the batch size, mostly whole-table work (#15). If that work is what slows at work, small app batches suffer most, which fits what you saw.
+# CPU held back by a power plan, battery or heat, or fewer threads actually used.
+# Network folders. Work computers often redirect Documents (which is ~ in R), R's library or the temp folder to a network drive. DuckDB 2.0 keeps files in ~/.duckdb.
+# App settings.
+# Testing mode with the quick lookups switched off.
+# Batches running inside the app's own R session instead of in the background. Security software that blocks starting R in the background would cause this.
+# Different versions of R, duckdb or data.table from a company package mirror.
+# A low DuckDB memory cap. gnafr's default is half the free memory, so on a busy work computer DuckDB may spill to disk.
+# What the script does
+# Nothing is cached: cache = FALSE, and every match runs in a new R process with the database opened fresh. Each test runs 3 times and the median is reported. Results save after every test, so an interrupted run keeps what it finished.
+
+# A. The computer: CPU, power plan, battery, recognised security software, whether those folders are on a network drive, and package versions. It also logs CPU use and CPU speed every 2 s.
+# B. The basics without gnafr: plain R, small and large file speed in the database and temp folders, starting R, and DuckDB on its own with 1 thread and with all of them.
+# C. gnaf_match() at 100, 1k, 10k and 100k addresses with default settings. It works out the fixed cost per call and the cost per address.
+# D. Settings at 10k addresses: threads, memory cap, spill folder, read-only, DuckDB's progress bar, quick lookups off, the app's own background batch, and matching inside your IDE session.
+# E. Step-by-step logs at 10k and 100k, to compare where the time goes.
+# How to run it
+# At home: close the app and any R session using the database, then run the script with machine <- "home" (about 25 minutes).
+# It creates 100,000 perturbed addresses from your database and saves everything to C:/temp/gnafr_bench.
+# At work: copy that whole folder across, so both computers match exactly the same addresses. Get the script from GitHub's development branch and set machine <- "work".
+# If work really is 6x slower, 3 repeats could take about 2 hours. Set reps <- 1 for a first pass (about 40 minutes).
+# Compare: at the end, the script prints both computers side by side, with "times slower" for each test and a check that both gave the same answers. Send me the folder and I'll read the results.
+# Two app settings are worth checking at work in the meantime:
+
+# Options → "Run large batches in the background" should be ticked.
+# If you chose testing mode, see whether the quick lookups were unticked at work but not at home.
+# The smoke test numbers are only a check that the script runs: the spare database it used has out-of-date fast-match keys
+
+# ----------------------------------------------------------------------
 # Runs the same tests on any computer and saves the results in one folder.
 # Run it at home, copy the folder to work, run it there with
 # machine <- "work", and the last section prints the two side by side.
@@ -40,7 +74,8 @@
 # inputs_100k.csv in out_dir; copy the whole folder to work so both
 # computers match exactly the same addresses (the script checks this).
 
-library(gnafr)
+devtools::load_all()
+# library(gnafr)
 library(data.table)
 
 # ---- 1. Settings: edit these -------------------------------------------------
@@ -49,7 +84,7 @@ out_dir <- "C:/temp/gnafr_bench"       # results go here; copy it between comput
 machine <- "home"                      # a name for this computer: "home" or "work"
 sizes   <- c(100, 1000, 10000, 100000) # part C batch sizes
 sweep_n <- 10000                       # batch size for parts D and E
-reps    <- 3                           # repeats of every timed test
+reps    <- 1                           # repeats of every timed test
 parts   <- c("B", "C", "D", "E")       # drop a letter to skip a part (A always runs)
 
 # ---- 2. Set-up ---------------------------------------------------------------

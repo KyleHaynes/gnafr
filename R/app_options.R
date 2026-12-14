@@ -42,8 +42,16 @@
     tip = "Most points the Batch map draws. Above this a random sample is shown, so the map stays quick.",
     more = c("The sample is the same each time for the same batch. Up to about 20,000 is fine on most computers.")),
   background = list(default = TRUE, kind = "checkbox",
-    tip = "Match large batches in a separate R process, so the app stays usable.",
-    more = c("Only possible when the app opened the database itself (not one passed in with con =). Turn it off if a firewall or antivirus blocks starting R in the background. In the background a batch is matched 100,000 addresses at a time, with progress and a Cancel button. Without it, the batch is matched in one go and the app waits until it finishes.")),
+    tip = "Match in a separate R process, so the app stays usable while a batch runs.",
+    more = c("On (usual): you can keep using the app, watch progress and press Cancel. Starting the separate process adds a few seconds.",
+             "Off: the batch is matched in one go and the app waits until it finishes, with no progress bar and no Cancel. Turn it off if a firewall or antivirus stops R from starting another process.",
+             "Only possible when the app opened the database itself (not one passed in with con =).")),
+  chunk_size = list(default = .APP_BATCH_CHUNK, kind = "numeric",
+    tip = "How many addresses a background batch matches at a time. Larger is faster; smaller shows progress sooner and uses less memory.",
+    more = c("Speed: every piece pays the same start-up cost, and small pieces are matched less efficiently, so many small pieces are much slower overall. 100,000 suits most work.",
+             "Seeing progress: the progress bar and time left only move when a piece finishes. A batch no bigger than one piece shows no progress until it is done.",
+             "Your computer: each piece is held in memory until it is saved. If a large batch runs short of memory or the computer becomes sluggish, use smaller pieces.",
+             "The answers are the same whatever the size.")),
   record = list(default = TRUE, kind = "checkbox",
     tip = "Add each search, batch, download and database change to the R script."),
   comments = list(default = TRUE, kind = "checkbox",
@@ -74,6 +82,7 @@
   out$inspect_n <- as.integer(num(out$inspect_n, 1, 25, 5))
   out$point_size <- num(out$point_size, 2, 12, 5)
   out$map_points <- as.integer(num(out$map_points, 100, 100000, 5000))
+  out$chunk_size <- as.integer(num(out$chunk_size, 1000, 1e7, .APP_BATCH_CHUNK))
   if (!length(out$batch_cols)) out$batch_cols <- .APP_OPTIONS$batch_cols$default
   out
 }
@@ -150,7 +159,7 @@
         .app_opt(shiny::numericInput, "point_size", "Point size", d$point_size, min = 2, max = 12, step = 1),
         .app_opt(shiny::numericInput, "map_points", "Most points on the Batch map", d$map_points, min = 100, step = 1000))),
     section("Running batches",
-      .app_opt(shiny::checkboxInput, "background", "Run large batches in the background", d$background)),
+      .app_hint("Background running and piece size are under ", .app_nav_link("Settings", "settings"), ".")),
     section("R script",
       .app_opt(shiny::checkboxInput, "record", "Record what I do", d$record),
       .app_opt(shiny::checkboxInput, "comments", "Explain each step in a comment", d$comments),
@@ -263,5 +272,17 @@
     if (is.null(s)) return(.app_hint("Nothing saved yet."))
     .app_hint(sprintf("Saved %s, in ", format(s$saved_at, "%d %b %Y %H:%M")), shiny::tags$code(.app_options_file()), ".")
   })
+  output$chunk_hint <- shiny::renderUI(.app_chunk_hint(.app_prefs(input)$chunk_size))
   shiny::reactive(.app_prefs(input))
+}
+
+# What a piece size means for progress and speed, under the box on Settings.
+.app_chunk_hint <- function(size) {
+  n <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+  pieces <- function(total) {
+    k <- ceiling(total / size)
+    if (k <= 1) "1 piece (no progress until it finishes)" else paste(n(k), "pieces")
+  }
+  .app_hint(sprintf("100,000 addresses would run as %s; 1,000,000 as %s.", pieces(1e5), pieces(1e6)),
+            if (size < 50000) shiny::tags$b(" Pieces this small make large batches noticeably slower."))
 }

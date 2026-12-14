@@ -309,10 +309,12 @@ codes and output columns. See `?gnaf_app` for launch options.
 
 Uploads are limited to 100 MiB by default (`options(shiny.maxRequestSize = ...)`
 in bytes); a file path on the computer running R works for larger files.
-Batches run in a separate R process when the app opened the database itself.
-Each batch uses a single matcher call, without a progress meter or pauses
-between groups. With a connection you supply, or with background jobs off,
-the app waits for the entire batch to finish. The full batch must fit in memory.
+Batches run in a separate R process when the app opened the database itself,
+in pieces of 100,000 addresses, with a progress bar and a Cancel button. Change
+the piece size, or turn background running off, under **Settings** in the app:
+smaller pieces show progress sooner and use less memory, but are slower. With a
+connection you supply, or with background running off, the batch is matched in
+one go and the app waits until it finishes.
 
 ### Threshold filter (find false positives)
 
