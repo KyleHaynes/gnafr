@@ -52,7 +52,7 @@ that were stopped instead of treating them as passes.
 | EC-014 | A misspelt street accepted as a different real street when another note was already attached: `MARY ST` taken as `MAY ST`, `BURTON STRET` | Released in 2026.12.13.01 | [Issue 46](https://github.com/KyleHaynes/gnafr/issues/46). The real-spelling check now covers `accept_with_changes` rows and adds to the existing reason. [Safety tests](../tests/testthat/test-match-safety.R) |
 | EC-015 | Suburb names with an old council area in brackets: `NARANGBA (LGA CABOOLTURE)` | Not harmful; no fix needed | [Issue 50](https://github.com/KyleHaynes/gnafr/issues/50). 72,282 Queensland G-NAF rows over 104 suburbs, all `LOCALITY:SYN` aliases of a plain-named main record; none from PLI rows; never in the self-test sample (it takes main records only). Removing them changed none of 30,000 results. [Regression test](../tests/testthat/test-compound-address-forms.R) |
 | EC-016 | Free text in the middle of an address (building name, `ATTN`, `C/O`): `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 THE PINICLE PARKLAND BVD` | Confirmed; not fixed | [Issue 64](https://github.com/KyleHaynes/gnafr/issues/64). All probed forms return no match; no regression test yet. See the 2026-12-14 log entry |
-| EC-017 | A suburb ending in `EST` read as the street type ESTATE: `57 GOVERNMENT STREET BURPENGARY EST QLD 4508` | Confirmed; fix tried, not applied | [Issue 66](https://github.com/KyleHaynes/gnafr/issues/66). No lookup street has type ESTATE. Adding `EST` to the suburb-word list fixes all three probed forms; no regression test yet. See the 2026-12-14 log entry |
+| EC-017 | A suburb word written `EST` (EAST, WEST, NEST or ESTATE): `57 GOVERNMENT STREET BURPENGARY EST QLD 4508`, `RAILWAY EST`, `CROWS EST` | Verified on `development`; unreleased | [Issue 66](https://github.com/KyleHaynes/gnafr/issues/66). The parser no longer reads `EST` as the street type ESTATE (no lookup street has it), and `.repair_locality_short_word()` keeps the one reading that is a suburb of the postcode with the street and number; when several fit, the suburb is dropped so the postcode search shows them all. [Tests](../tests/testthat/test-short-suburb-words.R), [parser tests](../tests/testthat/test-parse.R). Related: a single trailing letter (`BURPENGARY E`), [issue 68](https://github.com/KyleHaynes/gnafr/issues/68) |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -312,8 +312,45 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   street type) parse as before. Only 2 of the 20,000 inputs sampled for the
   review benchmark contain the word `EST`.
 - Related, not fixed: `57 GOVERNMENT STREET BURPENGARY E QLD 4508` goes to
-  review as Deception Bay (85); a trailing `E` is not read as EAST.
+  review as Deception Bay (85); a trailing `E` is not read as EAST. Logged as
+  [issue 68](https://github.com/KyleHaynes/gnafr/issues/68).
 - Timing and wider accuracy: not measured.
+
+### 2026-12-14 — EC-017 fixed ([Issue 66](https://github.com/KyleHaynes/gnafr/issues/66))
+
+- State: `development` after c63f7d0, working tree. Same lookup and settings
+  (`gnaf_only.duckdb`, read-only, cache off, `max_results = 1`).
+- First attempt (only `EST` as a suburb word) was not enough: the suburb
+  spelling check then chose between EAST, WEST and NEST by similarity
+  (`38 QUAY STREET BUNDABERG EST` accepted as BUNDABERG WEST), and suburbs
+  written `RAILWAY EST` / `INNISFAIL EST` fell from accept to review (85).
+- Fix: `EST` is a suburb word in the parser, and
+  `.repair_locality_short_word()` (R/parse_repair.R) tries ESTATE, EAST, WEST
+  and NEST against the lookup: a reading is kept when it is a suburb of the
+  postcode holding the street (and the written number). One fit replaces the
+  suburb; several fits drop it, so the postcode search returns them all.
+- Inputs: G-NAF labels from every Queensland suburb with EAST, WEST, NEST or
+  ESTATE as a word, up to 15,000 per word (seed 20261214), that word written
+  `EST`, commas removed: 43,339 inputs, 42,950 with a number or lot. "Right"
+  means within 30 m of the label's own point.
+- With a number or lot, before → after: right and accepted 14,023 → 41,519;
+  wrongly accepted 35 → 13; review 10,457 → 1,384; no match 18,435 → 34.
+  Eleven of the 13 are the same label 66-98 m away (two records of one
+  address); two are lot-only `LOT 300/309 MT STANLEY ROAD` (accept with
+  changes, a lot on another plan 2.7 km away). Most of the 35 before were a
+  different street kilometres away.
+- By word, all inputs (right accept, before → after): EAST 2,690 → 14,535;
+  WEST 1,689 → 14,596; NEST 0 → 2,856; ESTATE 9,644 → 9,532 (right review
+  354 → 468; wrong accept 27 → 19).
+- Unchanged: 300,000 PLI-derived inputs (`p43_inputs.rds`) and 273,632 G-NAF
+  labels with and without commas parse the same. Of 150,000 messy inputs, the
+  132 holding `EST` mostly keep their answer; `HUME STREET EST TOOWOOMBA` and
+  similar now find EAST TOOWOOMBA.
+- Timing: `address_parse()` on 300,000 inputs 17.23 s → 17.19 s (median of
+  three, alternating, after a warm-up). `gnaf_match()` on 20,000 inputs
+  10.93 s → 11.12 s (+1.7%).
+- Tests: `test-short-suburb-words.R` (EAST, ESTATE, NEST; two suburbs that
+  both fit go to review; controls) and parser tests in `test-parse.R`.
 
 ## Existing tools and deeper reports
 

@@ -162,3 +162,58 @@
   set(parsed, fix, "in_locality", sub("^[A-Z]+ ", "", parsed$in_locality[fix]))
   invisible(NULL)
 }
+
+# "BURPENGARY EST", "RAILWAY EST", "CROWS EST": a short word in a suburb that
+# stands for one of several words (EST is ESTATE, or EAST, WEST or NEST with a
+# letter missing). A spelling check cannot choose: EST is as close to EAST as
+# to WEST. The lookup can. Each reading is tried, and kept when it is a suburb
+# the postcode has, holding the street (and the house number, when one was
+# written). One reading that fits replaces the suburb. When several fit
+# (BUNDABERG EAST and BUNDABERG WEST both have 38 QUAY STREET), the suburb is
+# dropped so the postcode finds them all and the tie goes to review, instead
+# of one being accepted. A suburb as written that exists is left alone (EC-017, #66).
+.LOCALITY_SHORT_WORDS <- list(EST = c("ESTATE", "EAST", "WEST", "NEST"))
+
+.repair_locality_short_word <- function(con, parsed) {
+  words <- names(.LOCALITY_SHORT_WORDS)
+  has <- function(w, x) stringi::stri_detect_regex(x, sprintf("(^|\\s)%s(\\s|$)", w))
+  idx <- which(!is.na(parsed$in_locality) & !is.na(parsed$in_street_name) &
+                 Reduce(`|`, lapply(words, has, x = data.table::fcoalesce(parsed$in_locality, ""))))
+  if (!length(idx)) return(invisible(NULL))
+  checks <- rbindlist(lapply(words, function(w) {
+    i <- idx[has(w, parsed$in_locality[idx])]
+    if (!length(i)) return(NULL)
+    rbindlist(lapply(.LOCALITY_SHORT_WORDS[[w]], function(r) data.table(
+      row = i, written = parsed$in_locality[i],
+      reading = stringi::stri_replace_all_regex(parsed$in_locality[i], sprintf("(^|\\s)%s(?=\\s|$)", w),
+                                                paste0("$1", r)))))
+  }))
+  checks[, `:=`(street = parsed$in_street_name[row], type = parsed$in_street_type[row],
+                number = as.integer(parsed$in_number_first[row]), postcode = as.integer(parsed$in_postcode[row]),
+                state = parsed$in_state[row])]
+  duckdb::duckdb_register(con, "__gnafr_short_word__", checks, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_short_word__"), silent = TRUE), add = TRUE)
+  fits <- setDT(DBI::dbGetQuery(con, "
+    SELECT c.row, c.reading, bool_or(c.number IS NOT NULL AND g.number_first = c.number) AS has_number
+    FROM __gnafr_short_word__ c
+    JOIN gnaf_addresses g ON g.locality_name = c.reading AND g.street_name = c.street
+     AND (c.type IS NULL OR g.street_type = c.type)
+     AND (c.postcode IS NULL OR g.postcode = c.postcode)
+     AND (c.state IS NULL OR g.state = c.state)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM gnaf_locality_index l WHERE l.locality_name = c.written
+        AND (c.postcode IS NULL OR l.postcode = c.postcode)
+        AND (c.state IS NULL OR l.state = c.state))
+    GROUP BY 1, 2"))
+  if (!nrow(fits)) return(invisible(NULL))
+  # With the number written, the readings that hold it; failing that, those
+  # with the street.
+  fits[, keep := if (any(has_number)) has_number else rep(TRUE, .N), by = row]
+  fits <- fits[keep == TRUE]
+  one <- fits[, if (.N == 1L) .(reading = reading), by = row]
+  if (nrow(one)) set(parsed, one$row, "in_locality", one$reading)
+  many <- setdiff(unique(fits$row), one$row)
+  many <- many[!is.na(parsed$in_postcode[many])]
+  if (length(many)) set(parsed, many, "in_locality", NA_character_)
+  invisible(NULL)
+}

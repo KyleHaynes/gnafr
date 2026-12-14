@@ -257,6 +257,27 @@ test_that("a genuine locality-collision word is still preserved when it is the r
   expect_equal(r$in_locality,    "BUSHLAND HILL")
 })
 
+test_that("a suburb ending in EST is not read as the street type ESTATE (EC-017, #66)", {
+  x <- c("57 GOVERNMENT STREET BURPENGARY EST QLD 4508",
+         "57 GOVERNMENT ST BURPENGARY EST QLD 4508",
+         "57 GOVERNMENT STREET BURPENGARY EST 4508",
+         "Cambridge on the hill U20 57 GOVERNMENT ST BURPENGARY EST 4508")
+  r <- address_parse(x)
+  expect_equal(r$in_street_name, rep("GOVERNMENT", 4L))
+  expect_equal(r$in_street_type, rep("STREET", 4L))
+  expect_equal(r$in_locality, rep("BURPENGARY EST", 4L))
+  expect_equal(r$in_number_first, rep(57L, 4L))
+  expect_equal(r$in_postcode, rep(4508L, 4L))
+})
+
+test_that("EST with no earlier street type still parses as before (EC-017 controls)", {
+  r <- address_parse(c("12 SMITH EST QLD 4000", "5 RIVER EST, BRISBANE QLD 4000",
+                       "57 GOVERNMENT STREET, BURPENGARY EST QLD 4508"))
+  expect_equal(r$in_street_name, c("SMITH", "RIVER", "GOVERNMENT"))
+  expect_equal(r$in_street_type, c("ESTATE", "ESTATE", "STREET"))
+  expect_equal(r$in_locality, c(NA, "BRISBANE", "BURPENGARY EST"))
+})
+
 # ---- Vectorised input ------------------------------------------------------
 
 test_that("multiple addresses returned as one row each", {

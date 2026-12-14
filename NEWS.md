@@ -28,6 +28,13 @@
   can stop and pick up where you left off; in R, see `?gnaf_project`.
   ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
 
+## Reading addresses
+
+- A suburb written with `EST` for East, West, Nest or Estate, such as
+  `BURPENGARY EST`, `CROWS EST` or `RAILWAY EST`, now finds the right suburb.
+  Before, it usually found nothing. When two suburbs fit, the address goes to
+  review. ([#66](https://github.com/KyleHaynes/gnafr/issues/66))
+
 # gnafr 2026.12.13.02
 
 ## Geocoder app

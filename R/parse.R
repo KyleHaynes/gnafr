@@ -40,6 +40,9 @@
 # checked the same way against every distinct QLD street/locality pair: read as
 # collision words they repair ~1,500 inputs and break none. CORNER stays out (it
 # is a real street type: "Blue Hills Corner") and so does EDGE (no fixes).
+# The check compares the word as written, so short forms need their own entry:
+# EST (ESTATE) is also a slip for EAST ("BURPENGARY EST"), and no G-NAF street
+# is typed ESTATE (EC-017, #66).
 .LOCALITY_COLLISION_WORDS <- c(
   "ST", "NORTH", "NTH", "SOUTH", "STH", "EAST", "WEST", "HILL",
   "HILLS", "HEIGHTS", "BAY", "BEACH", "ISLAND", "PARK", "POINT",
@@ -47,7 +50,7 @@
   "GLEN", "GROVE", "RISE", "VALE", "DALE", "WATERS", "WOOD",
   "PARADISE", "LOOKOUT", "DOWNS", "RANGE", "BRANCH", "ESTATE",
   "RIDGE", "COVE", "HARBOUR", "GAP", "RESERVE", "GARDENS", "POCKET",
-  "LANDING", "GRANGE", "NEST", "FLAT", "JUNCTION"
+  "LANDING", "GRANGE", "NEST", "FLAT", "JUNCTION", "EST"
 )
 
 # Words that end the *street* rather than begin a locality when they follow a
