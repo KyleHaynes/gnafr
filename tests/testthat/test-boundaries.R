@@ -171,9 +171,27 @@ test_that("a project carries each layer's areas, and a tie across a boundary is 
   expect_identical(r$gnafr_zones_certain[2], FALSE)
   rec <- .app_review_record(p$con, 2L)
   expect_true("zones" %in% .project_rivals(rec$cands)$differs)
+  expect_false(grepl("zones (", as.character(.app_review_tie_ui(rec)), fixed = TRUE))   # areas have their own note
   html <- as.character(.app_review_areas_ui(rec, gnaf_boundary_areas(con, rec$cands$address_detail_pid),
                                             gnaf_list_boundaries(con)))
   expect_match(html, "The tie crosses a boundary", fixed = TRUE)
+  # The Review filters: rows whose close candidates cross a boundary, and rows
+  # with their best match or a close candidate in the areas picked.
+  rows_of <- function(...) DBI::dbGetQuery(p$con, paste("SELECT s.gnafr_row FROM", .app_review_state_sql(), "WHERE",
+                                                       .app_review_where("all", con = p$con, ...), "ORDER BY 1"))$gnafr_row
+  split <- rows_of(split = TRUE)
+  expect_true(2L %in% split)
+  expect_false(any(c(1L, 3L, 5L) %in% split))
+  expect_equal(.app_review_quick_counts(p$con)$split, length(split))
+  east <- rows_of(area_layer = "zones", areas = "0002")
+  expect_true(all(c(2L, 5L) %in% east))
+  expect_false(any(c(1L, 3L) %in% east))
+  expect_identical(rows_of(area_layer = "zones", areas = c("0001", "0002")), union(rows_of(area_layer = "zones", areas = "0001"), east) |> sort())
+  expect_identical(rows_of(area_layer = "nope", areas = "0002"), 1:5)        # an unknown layer filters nothing
+  f <- .app_review_filter_read(.app_review_filter_json(list(split = TRUE, area_layer = "zones", areas = c("0001", "0002"))))
+  expect_identical(f[c("split", "area_layer", "areas")], list(split = TRUE, area_layer = "zones", areas = c("0001", "0002")))
+  # A project geocoded without layers has no boundary filters to match.
+  expect_null(.project_split_sql(p$con, character()))
   # Once someone picks one, its area is the answer.
   gnaf_project_decide(p, 2, "accept", rank = 1)
   expect_identical(gnaf_project_result(p)$gnafr_zones_certain[2], TRUE)
@@ -200,14 +218,27 @@ test_that("the app adds a boundary file of your own, and Review shows each candi
     expect_match(paste(as.character(output$boundary_attribution$html), collapse = ""), "In the lookup", fixed = TRUE)
 
     session$setInputs(review_file = list(datapath = csv, name = "clients.csv"), review_new_path = path)
+    session$flushReact()
+    expect_match(output$review_geo_hint$html, "The lookup has 1 boundary layer.", fixed = TRUE)
+    session$setInputs(geographies = "inner")
     session$setInputs(review_create = 1L)
     session$setInputs(review_candidates = 5L, review_geocode = 1L)
     session$flushReact()
     session$flushReact()
     session$setInputs(review_go = "2", review_layers = "inner")
+    expect_null(output$review_geo_hint$html)
     html <- output$review_record$html
     expect_match(html, "Areas (1 layer)", fixed = TRUE)
     expect_match(html, "The tie does not cross a boundary", fixed = TRUE)
+    # The boundary filters: one area, so no tie crosses a boundary.
+    session$setInputs(review_show = "all", review_split = TRUE)
+    expect_match(output$review_queue$html, "No rows match this filter", fixed = TRUE)
+    session$setInputs(review_split = FALSE, review_area_layer = "inner", review_areas = "0007")
+    expect_false(grepl("No rows match", output$review_queue$html, fixed = TRUE))
+    session$setInputs(review_areas = "9999")
+    expect_match(output$review_queue$html, "No rows match this filter", fixed = TRUE)
+    session$setInputs(review_areas = character())
+    expect_identical(.app_review_filter_read(.project_meta(review$project(), "review_filter"))$area_layer, "inner")
     code <<- script$text()
   })
   expect_match(code, "gnaf_boundary_read(", fixed = TRUE)

@@ -972,7 +972,7 @@ gnaf_project_bulk <- function(project, row, by = c("text", "tie", "street"), ove
     max(d)
   } else NA_real_
   list(ranks = r$match_rank, tied = length(unique(r$confidence)) == 1L, confidence = top,
-       differs = differs, values = shown, metres = metres)
+       differs = differs, values = shown, metres = metres, layers = intersect(differs, layers))
 }
 
 # ---- Progress and output -----------------------------------------------------
@@ -998,6 +998,28 @@ gnaf_project_progress <- function(project) {
   out$to_geocode <- out$rows - out$geocoded
   out$to_fetch <- out$queue - out$with_candidates
   out
+}
+
+# Boundary layers the project's candidates carry (geocoded with geographies):
+# those with code, name and certain columns.
+.project_layers <- function(con) {
+  have <- DBI::dbGetQuery(con, "SELECT column_name FROM information_schema.columns WHERE table_name = 'candidates'")$column_name
+  geo <- sub("_certain$", "", grep("_certain$", have, value = TRUE))
+  geo[paste0(geo, "_code") %in% have & paste0(geo, "_name") %in% have]
+}
+
+# Per row that needs a review: for each layer, whether its best match and the
+# candidates close to it (within the close-call gap) fall in different areas
+# (`<layer>_split`), and whether any layer does (`split`). A candidate in no
+# area differs from one in an area. NULL when the project has no layers.
+.project_split_sql <- function(con, layers = .project_layers(con)) {
+  if (!length(layers)) return(NULL)
+  qi <- function(k) as.character(DBI::dbQuoteIdentifier(con, k))
+  each <- sprintf("count(DISTINCT coalesce(c.%s, '')) > 1", qi(paste0(layers, "_code")))
+  paste0("SELECT c.gnafr_row, ", paste(sprintf("%s AS %s", each, qi(paste0(layers, "_split"))), collapse = ", "),
+         ", ", paste(each, collapse = " OR "), " AS split",
+         " FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row AND b.run_id = c.run_id",
+         " WHERE c.matched AND b.in_queue AND c.confidence > b.confidence - ", .LADDER$ambiguous_gap, " GROUP BY 1")
 }
 
 # The SQL behind gnaf_project_result(): every input row, in order.
@@ -1026,11 +1048,7 @@ gnaf_project_progress <- function(project) {
     sprintf("CASE WHEN p.blank THEN NULL WHEN d.outcome IS NULL AND coalesce(t.%s, FALSE) THEN FALSE ELSE m.%s END AS %s",
             qi(paste0(g, "_split")), qi(paste0(g, "_certain")), qi(paste0("gnafr_", g, "_certain"))))))
   select <- c(select, geo_select)
-  ties <- if (length(geo)) paste0(
-    "t AS (SELECT c.gnafr_row, ", paste(sprintf("count(DISTINCT c.%s) > 1 AS %s", qi(paste0(geo, "_code")),
-                                                qi(paste0(geo, "_split"))), collapse = ", "),
-    " FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row AND b.run_id = c.run_id",
-    " WHERE c.matched AND b.in_queue AND c.confidence > b.confidence - ", .LADDER$ambiguous_gap, " GROUP BY 1),")
+  ties <- if (length(geo)) paste0("t AS (", .project_split_sql(con, geo), "),")
   # A row shown a search's results but not decided keeps what the geocoding
   # found: a search result counts only once someone accepts it.
   searched <- nrow(DBI::dbGetQuery(con, "SELECT 1 FROM runs WHERE pass = 'search' LIMIT 1")) > 0L

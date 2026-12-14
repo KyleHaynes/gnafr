@@ -249,8 +249,9 @@ gnaf_add_boundary(con, shapes, name = "my_regions")
 ```
 
 `_certain` is `FALSE` when an address is within 10 m of an edge or in two
-overlapping areas. The app's Database page does the same steps, and the Review
-page draws the layers and flags ties whose candidates fall in different areas.
+overlapping areas. The app's Database page does the same steps. Choose layers on
+the Settings page and the Review page draws them, flags ties whose candidates
+fall in different areas, and filters by area.
 See `?gnaf_boundaries` and the [speed and counts report](reports/BOUNDARY_LAYERS.md).
 
 ### Shiny geocoder

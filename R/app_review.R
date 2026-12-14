@@ -41,7 +41,8 @@
 # `by` and `key` (rows in one group, see .project_group_sql()); `con` is
 # needed with it.
 .app_review_where <- function(show = "todo", actions = character(), search = "", status = character(),
-                              levels = character(), conf = NULL, suburbs = character(), group = NULL, con = NULL) {
+                              levels = character(), conf = NULL, suburbs = character(), group = NULL, con = NULL,
+                              split = FALSE, area_layer = "", areas = character()) {
   w <- switch(show %||% "todo",
     todo = "s.in_queue AND s.outcome IS NULL",
     queue = "s.in_queue",
@@ -62,6 +63,21 @@
     w <- c(w, sprintf("(s.matched AND s.confidence BETWEEN %.0f AND %.0f)", min(conf), max(conf)))
   suburbs <- suburbs[!is.na(suburbs) & nzchar(suburbs)]
   if (length(suburbs)) w <- c(w, sprintf("s.locality_name IN (%s)", paste(.sql_string(suburbs), collapse = ", ")))
+  # Boundary layers: rows whose close candidates fall in different areas, and
+  # rows whose best match (or a close candidate) is in one of the areas picked.
+  layers <- if (!is.null(con) && (isTRUE(split) || length(areas))) .project_layers(con) else character()
+  if (isTRUE(split) && !is.null(con)) {
+    sql <- .project_split_sql(con, layers)
+    w <- c(w, if (is.null(sql)) "FALSE" else sprintf("s.gnafr_row IN (SELECT gnafr_row FROM (%s) WHERE split)", sql))
+  }
+  areas <- areas[!is.na(areas) & nzchar(areas)]
+  if (length(areas) && length(area_layer) == 1L && area_layer %in% layers) {
+    code <- as.character(DBI::dbQuoteIdentifier(con, paste0(area_layer, "_code")))
+    w <- c(w, sprintf(paste0("s.gnafr_row IN (SELECT c.gnafr_row FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row",
+                             " AND b.run_id = c.run_id WHERE c.matched AND c.confidence > b.confidence - %s",
+                             " AND list_has_any(string_split(c.%s, ' | '), [%s]))"),
+                      .LADDER$ambiguous_gap, code, paste(.sql_string(areas), collapse = ", ")))
+  }
   if (length(group$key) == 1L && !is.null(con))
     w <- c(w, sprintf("s.gnafr_row IN (SELECT gnafr_row FROM (%s) WHERE key = %s)",
                       .project_group_sql(con, group$by), .sql_string(group$key)))
@@ -122,12 +138,17 @@
 # Counts for the quick filters: rows still to review that are tied, close
 # calls, unmatched, and only at street or suburb level.
 .app_review_quick_counts <- function(con) {
-  as.list(DBI::dbGetQuery(con, paste(
+  sql <- .project_split_sql(con)
+  q <- as.list(DBI::dbGetQuery(con, paste(
     "SELECT count(*) FILTER (WHERE s.matched AND s.status = 'tied') AS tied,",
     "  count(*) FILTER (WHERE s.matched AND s.status = 'ambiguous') AS ambiguous,",
     "  count(*) FILTER (WHERE NOT s.matched) AS unmatched,",
     "  count(*) FILTER (WHERE s.matched AND s.match_level IN ('STREET', 'LOCALITY')) AS approx",
     "FROM", .app_review_state_sql(), "WHERE s.in_queue AND s.outcome IS NULL")))
+  q$split <- if (is.null(sql)) 0 else DBI::dbGetQuery(con, paste(
+    "SELECT count(*) AS n FROM", .app_review_state_sql(), sprintf("JOIN (%s) t USING (gnafr_row)", sql),
+    "WHERE s.in_queue AND s.outcome IS NULL AND t.split"))$n
+  lapply(q, as.numeric)
 }
 
 # Every point the filter shows, for the map of what is left: each row's best
@@ -171,7 +192,7 @@
 
 .APP_REVIEW_FILTER_BLANK <- list(show = "todo", status = character(), actions = character(), search = "",
                                  levels = character(), conf = c(0, 100), suburbs = character(), sort = "row",
-                                 group_by = "", group = "")
+                                 group_by = "", group = "", split = FALSE, area_layer = "", areas = character())
 
 # A filter with every field, each checked; anything unknown is left out.
 .app_review_filter <- function(f = list()) {
@@ -188,7 +209,10 @@
        suburbs = chr(f$suburbs),
        sort = .app_choice(one(f$sort, b$sort), .APP_REVIEW_SORT, b$sort),
        group_by = { g <- one(f$group_by, ""); if (g %in% .PROJECT_GROUPS) g else "" },
-       group = one(f$group, ""))
+       group = one(f$group, ""),
+       split = isTRUE(as.logical(one(f$split, FALSE))),
+       area_layer = one(f$area_layer, ""),
+       areas = chr(f$areas))
 }
 .app_review_filter_read <- function(json) {
   .app_review_filter(tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE), error = function(e) list()))
@@ -311,7 +335,7 @@
               shiny::div(style = "padding-bottom:1px;", .app_locked(ctl(shiny::actionButton, "review_geocode_again",
                 "Geocode again\u2026", icon = shiny::icon("rotate"), class = "btn-sm btn-outline-secondary"))),
               shiny::uiOutput("review_cancel", inline = TRUE)),
-            shiny::uiOutput("review_job")),
+            shiny::uiOutput("review_job"), shiny::uiOutput("review_geo_hint")),
           shiny::div(
             .app_label("Export", .app_info(title = "The export",
               shiny::tags$p("Your rows, every column and in their order, with the match added in columns that start gnafr_: the address you accepted or chose, or the best match for rows not reviewed."),
@@ -332,6 +356,8 @@
           shiny::div(class = "g-filters",
             shiny::div(style = "width:170px;", ctl(shiny::selectInput, "review_show", "Show", .APP_REVIEW_SHOW, selected = "todo")),
             ctl(shiny::checkboxGroupInput, "review_status", "Problem", inline = TRUE, choices = .APP_REVIEW_STATUS),
+            shiny::conditionalPanel("output.review_has_layers === true", style = "padding-top:22px;",
+              ctl(shiny::checkboxInput, "review_split", "Crosses a boundary", FALSE)),
             ctl(shiny::checkboxGroupInput, "review_actions", "Action", inline = TRUE,
                 choices = stats::setNames(names(.APP_GLOSSARY$action), vapply(.APP_GLOSSARY$action, `[[`, "", "label"))),
             shiny::div(style = "width:220px;", ctl(shiny::textInput, "review_search", "Find", placeholder = "Text or row number")),
@@ -347,6 +373,10 @@
                                                     value = c(0, 100), step = 1, ticks = FALSE)),
               shiny::div(style = "width:230px;", ctl(shiny::selectizeInput, "review_suburbs", "Suburb", choices = NULL,
                 multiple = TRUE, options = list(placeholder = "Any suburb", plugins = list("remove_button")))),
+              shiny::conditionalPanel("output.review_has_layers === true", class = "g-row", style = "gap:8px;",
+                shiny::div(style = "width:200px;", ctl(shiny::selectInput, "review_area_layer", "Boundary layer", choices = c("(none)" = ""))),
+                shiny::div(style = "width:250px;", ctl(shiny::selectizeInput, "review_areas", "Area", choices = NULL,
+                  multiple = TRUE, options = list(placeholder = "Any area", plugins = list("remove_button"))))),
               shiny::div(style = "width:190px;", ctl(shiny::selectInput, "review_sort", "Order", .APP_REVIEW_SORT, selected = "row")),
               shiny::div(style = "width:190px;", ctl(shiny::selectInput, "review_saved", "Saved filters", choices = c("(none)" = ""))),
               shiny::div(class = "g-row", style = "padding-top:22px;gap:4px;",
@@ -495,8 +525,11 @@
   head <- if (t$tied) sprintf("Tied: %d addresses score %s.", length(t$ranks), t$confidence)
           else sprintf("Close call: %d addresses score within %d points of each other.", length(t$ranks),
                        as.integer(.LADDER$ambiguous_gap))
-  what <- if (length(t$differs)) paste0("They differ in ", paste(vapply(t$differs, function(k)
+  # Boundary layers have their own note, by name, under Areas.
+  parts <- setdiff(t$differs, t$layers)
+  what <- if (length(parts)) paste0("They differ in ", paste(vapply(parts, function(k)
     sprintf("%s (%s)", k, paste(t$values[[k]], collapse = " / ")), ""), collapse = "; "), ".")
+    else if (length(t$layers)) "They read the same, but fall in different areas (see Areas)."
     else "They read the same: the same address recorded more than once."
   far <- if (is.finite(t$metres)) {
     if (t$metres < 30) "They are at the same spot, so for location it hardly matters which you pick."
@@ -724,6 +757,15 @@
                                 choices = union(f$suburbs, shiny::isolate(suburb_choices())), server = TRUE)
     shiny::updateSelectInput(session, "review_sort", selected = f$sort)
     shiny::updateSelectInput(session, "review_group_by", selected = f$group_by)
+    shiny::updateCheckboxInput(session, "review_split", value = f$split)
+    # The areas are chosen once their layer's choices are there.
+    if (identical(f$area_layer, shiny::isolate(input$review_area_layer) %||% "")) {
+      ch <- shiny::isolate(area_choices())
+      shiny::updateSelectizeInput(session, "review_areas", choices = ch, selected = intersect(f$areas, ch), server = TRUE)
+    } else {
+      area_wanted(list(layer = f$area_layer, areas = f$areas))
+      shiny::updateSelectInput(session, "review_area_layer", selected = f$area_layer)
+    }
     group_key(if (nzchar(f$group)) f$group else NULL)
   }
   restore <- function(p) {
@@ -1026,9 +1068,11 @@
   filt <- shiny::reactive(.app_review_filter(list(
     show = input$review_show, status = input$review_status, actions = input$review_actions, search = search(),
     levels = input$review_levels, conf = conf(), suburbs = input$review_suburbs, sort = input$review_sort,
-    group_by = input$review_group_by, group = group_key() %||% "")))
+    group_by = input$review_group_by, group = group_key() %||% "", split = input$review_split,
+    area_layer = input$review_area_layer, areas = input$review_areas)))
   where_of <- function(f, con) .app_review_where(f$show, f$actions, f$search, f$status, f$levels, f$conf, f$suburbs,
-                                                 if (nzchar(f$group_by) && nzchar(f$group)) list(by = f$group_by, key = f$group), con)
+                                                 if (nzchar(f$group_by) && nzchar(f$group)) list(by = f$group_by, key = f$group), con,
+                                                 f$split, f$area_layer, f$areas)
   where <- shiny::reactive({
     con <- con_of()
     shiny::req(con)
@@ -1065,6 +1109,57 @@
   shiny::observeEvent(suburb_choices(), shiny::updateSelectizeInput(session, "review_suburbs",
     choices = union(shiny::isolate(input$review_suburbs), suburb_choices()),
     selected = shiny::isolate(input$review_suburbs), server = TRUE))
+  # Boundary layers the project was geocoded with, for the boundary filters.
+  proj_layers <- shiny::reactive({
+    changed()
+    con <- con_of()
+    if (is.null(con) || !DBI::dbIsValid(con)) return(character())
+    .project_layers(con)
+  })
+  output$review_has_layers <- shiny::reactive(length(proj_layers()) > 0L)
+  # Boundary layers in the lookup that the project does not carry: say where
+  # to choose them, so the export and the area filters have them.
+  output$review_geo_hint <- shiny::renderUI({
+    b <- boundary_layers()
+    if (!nrow(b) || length(proj_layers()) || length(input$geographies)) return(NULL)
+    shiny::div(class = "g-hint", style = "margin-top:6px;", sprintf(paste(
+      "The lookup has %d boundary layer%s. To add their areas to your rows, and filter by area or by ties that cross",
+      "a boundary, choose them on the Settings page under Add areas from boundary layers, then geocode."),
+      nrow(b), if (nrow(b) == 1L) "" else "s"))
+  })
+  shiny::outputOptions(output, "review_has_layers", suspendWhenHidden = FALSE)
+  area_wanted <- shiny::reactiveVal(NULL)   # a saved filter's layer and areas, until that layer's choices are there
+  shiny::observeEvent(list(proj_layers(), boundary_layers()), {
+    l <- proj_layers()
+    b <- boundary_layers()
+    want <- shiny::isolate(area_wanted()$layer %||% input$review_area_layer %||% "")
+    shiny::updateSelectInput(session, "review_area_layer",
+      choices = c("(none)" = "", stats::setNames(l, .app_na(b$title[match(l, b$name)], l))),
+      selected = if (want %in% l) want else "")
+  })
+  # The areas the filter can find: of each row's best match and close candidates.
+  area_choices <- shiny::reactive({
+    changed()
+    con <- con_of()
+    l <- input$review_area_layer %||% ""
+    if (is.null(con) || !DBI::dbIsValid(con) || !nzchar(l) || !l %in% proj_layers()) return(character())
+    qi <- function(k) as.character(DBI::dbQuoteIdentifier(con, k))
+    d <- DBI::dbGetQuery(con, sprintf(paste(
+      "SELECT code, min(name) AS name FROM (SELECT unnest(string_split(%1$s, ' | ')) AS code,",
+      "unnest(string_split(%2$s, ' | ')) AS name FROM candidates c JOIN best b ON b.gnafr_row = c.gnafr_row",
+      "AND b.run_id = c.run_id WHERE c.matched AND c.confidence > b.confidence - %3$s AND %1$s IS NOT NULL)",
+      "GROUP BY code ORDER BY name, code"), qi(paste0(l, "_code")), qi(paste0(l, "_name")), .LADDER$ambiguous_gap))
+    stats::setNames(d$code, ifelse(is.na(d$name) | d$name == d$code, d$code, paste0(d$name, " (", d$code, ")")))
+  })
+  shiny::observeEvent(area_choices(), {
+    ch <- area_choices()
+    want <- shiny::isolate(area_wanted())
+    sel <- if (!is.null(want) && identical(want$layer, shiny::isolate(input$review_area_layer))) {
+      area_wanted(NULL)
+      want$areas
+    } else shiny::isolate(input$review_areas)
+    shiny::updateSelectizeInput(session, "review_areas", choices = ch, selected = intersect(sel, ch), server = TRUE)
+  }, ignoreNULL = FALSE)
   groups <- shiny::reactive({
     changed()
     p <- project()
@@ -1115,6 +1210,7 @@
       if (sum(unlist(q)) > 0) shiny::span(class = "g-hint", style = "margin:0 0 0 8px;", "Still to review:"),
       chip("tied", "tied", q$tied, "Rows where two different addresses score the same. Click to show only these."),
       chip("ambiguous", "close calls", q$ambiguous, "Rows where another address scored within 3 points. Click to show only these."),
+      chip("split", "cross a boundary", q$split, "Ties and close calls whose candidates fall in different areas of a boundary layer, so the choice changes the area. Click to show only these."),
       chip("unmatched", "no match", q$unmatched, "Rows nothing matched. Click to show only these."),
       chip("approx", "street or suburb only", q$approx, "Rows matched only to the street or the suburb. Click to show only these."))
   })
@@ -1125,6 +1221,7 @@
     f$sort <- filt()$sort
     if (k %in% .APP_REVIEW_STATUS) f$status <- k
     if (k == "unmatched") f$actions <- "unmatched"
+    if (k == "split") f$split <- TRUE
     if (k == "approx") f$levels <- c("STREET", "LOCALITY")
     apply_filter(f)
   })

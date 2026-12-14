@@ -54,4 +54,29 @@ the Review lookup fast. The join cost is the existing geography join
 scanning each layer's table (one row per address, 14 million). It is a fixed
 cost per batch, so it matters most for small batches: about +5% a layer on
 20,000 addresses (10.5 s to match), less on bigger ones. Matching without
-layers is unchanged. Logged for follow-up.
+layers is unchanged. Logged for follow-up as [#70](https://github.com/KyleHaynes/gnafr/issues/70).
+
+## Review filters by boundary
+
+Measured 2026-12-14 on a 20,000-row project (random G-NAF labels, the
+`bench57` sample) geocoded with LGA, primary catchments and SA1 2026 against
+a copy of the full Queensland lookup with those layers added. Five runs after
+a warm-up, medians; Windows timer steps are 0.01 s:
+
+| Query | Time |
+|---|---:|
+| Quick counts before (tied, close, no match, street only) | under 0.01 s |
+| Quick counts now, with "cross a boundary" | 0.02 s |
+| Queue: to review | 0.02 s |
+| Queue: crosses a boundary | 0.01 s |
+| Queue: rows in one catchment | 0.02 s |
+| Export with three layers | 0.08 s |
+
+The counts run on each queue refresh, so the new one adds about 0.02 s per
+decision. Geocoding the project with three layers took 23.95 s in one run,
+against 22.61 s without layers in the `bench57` runs. That gap is the join cost
+above ([#70](https://github.com/KyleHaynes/gnafr/issues/70)), but it is one
+run against a different database copy, so treat it as a rough figure.
+
+Of the 1,546 rows that needed a review, 254 were ties or close calls whose
+candidates fall in different areas of at least one of the three layers.

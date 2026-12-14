@@ -56,7 +56,8 @@
   ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
 - On the Review page you can draw layers on the map, see each candidate's
   areas, and see whether a tie crosses a boundary, so you know when it matters
-  which one you pick. ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
+  which one you pick. You can also show only those ties, or only the rows in
+  the areas you pick. ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
 
 ## Reading addresses
 
