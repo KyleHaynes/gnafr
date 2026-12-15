@@ -20,23 +20,32 @@
 
 # Explicit lot-on-plan references. Keep the alphabetic plan prefix: RP25 and
 # SP25 are different references even when 25 is also the house number.
-.written_parcel_evidence <- function(raw) {
+.PARCEL_PLAN_PREFIXES <- "RP|SP|BUP|GTP|CP|AP|DP|PS|LP|FP"
+.PARCEL_LOT_LABEL <- "\\bLOT(?:\\s+|(?=[:#]))(?:NO\\.?\\s*|NUMBER\\s*|[:#]\\s*)?"
+.SLASH_PARCEL_PATTERN <- paste0("(", .PARCEL_LOT_LABEL, "([A-Z]?[0-9]+[A-Z]?))",
+  "\\s*/+\\s*(", .PARCEL_PLAN_PREFIXES, ")\\s*([0-9]+)(?=[\\s,]|$)")
+
+.written_parcel_evidence <- function(raw, slash_only = FALSE) {
   text <- toupper(raw)
   rows <- which(stringi::stri_detect_regex(text, "\\bLOT\\b"))
   empty <- data.table(row = integer(), lot = character(), plan = character())
   if (!length(rows)) return(empty)
-  lead <- "\\bLOT\\s+(?:NO\\.?\\s*|NUMBER\\s*|[:#]\\s*)?([A-Z]?[0-9]+[A-Z]?)\\s+"
-  patterns <- c(
-    paste0(lead, "ON\\s+(?:PLAN\\s+)?([A-Z]{1,6}(?: +[A-Z]{1,6})?)\\s*([0-9]+)\\b"),
-    paste0(lead, "(RP|SP|BUP|GTP|CP|AP|DP|PS|LP|FP)\\s*([0-9]+)\\b"))
-  found <- lapply(patterns, function(pattern) {
+  extract <- function(pattern, first = 2L) {
     hits <- stringi::stri_match_all_regex(text[rows], pattern, omit_no_match = TRUE)
     d <- data.table(row = rep(rows, vapply(hits, nrow, 1L)),
-      lot = unlist(lapply(hits, function(x) x[, 2L]), use.names = FALSE),
-      plan = unlist(lapply(hits, function(x) paste0(x[, 3L], x[, 4L])), use.names = FALSE))
+      lot = unlist(lapply(hits, function(x) x[, first]), use.names = FALSE),
+      plan = unlist(lapply(hits, function(x) paste0(x[, first + 1L], x[, first + 2L])), use.names = FALSE))
     d[!is.na(lot)]
-  })
-  unique(rbindlist(c(list(empty), found)))
+  }
+  found <- list(empty)
+  if (!slash_only) {
+    lead <- paste0(.PARCEL_LOT_LABEL, "([A-Z]?[0-9]+[A-Z]?)\\s+")
+    found[[2L]] <- extract(paste0(lead, "ON\\s+(?:PLAN\\s+)?([A-Z]{1,6}(?: +[A-Z]{1,6})?)\\s*([0-9]+)\\b"))
+    found[[3L]] <- extract(paste0(lead, "(", .PARCEL_PLAN_PREFIXES, ")\\s*([0-9]+)\\b"))
+  }
+  rows <- rows[stringi::stri_detect_fixed(text[rows], "/")]
+  if (length(rows)) found[[length(found) + 1L]] <- extract(.SLASH_PARCEL_PATTERN, first = 3L)
+  unique(rbindlist(found))
 }
 
 .parcel_plan_value <- function(x) {
@@ -49,4 +58,17 @@
   x <- gsub("\\s+", "", toupper(x), perl = TRUE)
   m <- stringi::stri_match_first_regex(x, "^([A-Z]?[0-9]+[A-Z]?)/+([A-Z]{1,6}[0-9]+)$")
   list(lot = .score_identifier_value(m[, 2L]), plan = .parcel_plan_value(m[, 3L]))
+}
+
+.compare_written_parcels <- function(parcels, legal_parcel_id, lot_number) {
+  ref_text <- legal_parcel_id[parcels$row]
+  ref <- .candidate_parcel_evidence(ref_text)
+  lot <- .score_identifier_value(lot_number[parcels$row])
+  parcels[, `:=`(lot = .score_identifier_value(lot), plan = .parcel_plan_value(plan))]
+  known <- !is.na(ref$plan) & nzchar(ref$lot) & (!nzchar(lot) | lot == ref$lot)
+  parcels[, verified := known & lot == ref$lot & plan == ref$plan]
+  parcels[, reason := fifelse(verified, NA_character_, fifelse(known,
+    sprintf("The lot and plan you wrote, %s/%s, differs from %s.", lot, plan, ref_text),
+    sprintf("The lot and plan you wrote, %s/%s, could not be verified for this address.", lot, plan)))]
+  parcels
 }

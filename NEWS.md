@@ -68,6 +68,13 @@
   `BURPENGARY EST`, `CROWS EST` or `RAILWAY EST`, now finds the right suburb.
   Before, it usually found nothing. When two suburbs fit, the address goes to
   review. ([#66](https://github.com/KyleHaynes/gnafr/issues/66))
+- The geocoder can read a trailing suburb initial such as `BURPENGARY E` as
+  `BURPENGARY EAST` when the street and house number fit the postcode.
+  ([#68](https://github.com/KyleHaynes/gnafr/issues/68))
+- A lot and plan written with a slash, such as `Lot 7/SP12345`, stay separate
+  from the street. The geocoder sends the match to review when it cannot
+  verify the lot and plan.
+  ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
 
 # gnafr 2026.12.13.02
 

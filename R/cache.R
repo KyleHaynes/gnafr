@@ -60,7 +60,8 @@
 # v28: multi-letter slash units and independently checked unit/parcel evidence.
 # v29: brackets, copied HTML, country names, compact levels, plans after a lot
 #      and corners or several addresses change parsed parts and actions.
-.CACHE_ALGORITHM_VERSION <- 29L
+# v30: trailing suburb initials and slash-separated parcel references.
+.CACHE_ALGORITHM_VERSION <- 30L
 
 #' Show the current state of the match cache
 #'

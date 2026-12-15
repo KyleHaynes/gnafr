@@ -62,3 +62,16 @@ Keperra QLD 4054",baseline_or_follow_up
 57,"Cnr Smith St and Jones Rd, Keperra QLD 4054",held_for_review
 58,"PO Box 25, Keperra QLD 4054",baseline_or_follow_up
 59,"RMB 25 Smith Rd, Keperra QLD 4054",baseline_or_follow_up
+60,"57 Government Street Burpengary E QLD 4508",repaired_locality_initial
+61,"38 Quay St, Towna E. QLD 4670",repaired_locality_initial
+62,"38 Quay St, Towna W QLD 4670",repaired_locality_initial
+63,"12 Oak Rd Townb N 4670",repaired_locality_initial
+64,"12 Oak Rd Townb S QLD 4670",repaired_locality_initial
+65,"25 King St, Townc N QLD 4670",literal_locality_control
+66,"Lot 7/SP12345 Smith Rd, Keperra QLD 4054",repaired_slash_parcel
+67,"Lot No. 7A / SP12345 Smith Rd, Keperra QLD 4054",repaired_slash_parcel
+68,"Lot 7 / SP 25, 25 Smith St, Keperra QLD 4054",verified_slash_parcel
+69,"Lot 7/RP25, 25 Smith St, Keperra QLD 4054",conflicting_slash_parcel
+70,"Lot 8/SP25, 25 Smith St, Keperra QLD 4054",conflicting_slash_parcel
+71,"6019/6, C/O Jane Smith, Parkland Bvd, Brisbane City QLD 4000",baseline_or_follow_up
+72,"3／25 Smith St, Keperra QLD 4054",baseline_or_follow_up

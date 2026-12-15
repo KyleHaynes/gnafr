@@ -18,7 +18,11 @@ short_word_db <- function() {
     row("QE", "38 QUAY STREET, TOWNA EAST QLD 4670", 38L, "QUAY", "STREET", "TOWNA EAST", 4670L, 152.30, -24.80),
     row("QW", "38 QUAY STREET, TOWNA WEST QLD 4670", 38L, "QUAY", "STREET", "TOWNA WEST", 4670L, 152.20, -24.90),
     # Only the WEST suburb has this street.
-    row("HW", "4 HILL STREET, TOWNA WEST QLD 4670", 4L, "HILL", "STREET", "TOWNA WEST", 4670L, 152.21, -24.91)))
+    row("HW", "4 HILL STREET, TOWNA WEST QLD 4670", 4L, "HILL", "STREET", "TOWNA WEST", 4670L, 152.21, -24.91),
+    row("TN", "12 OAK ROAD, TOWNB NORTH QLD 4670", 12L, "OAK", "ROAD", "TOWNB NORTH", 4670L, 152.30, -24.80),
+    row("TS", "12 OAK ROAD, TOWNB SOUTH QLD 4670", 12L, "OAK", "ROAD", "TOWNB SOUTH", 4670L, 152.20, -24.90),
+    row("LN", "25 KING STREET, TOWNC N QLD 4670", 25L, "KING", "STREET", "TOWNC N", 4670L, 152.21, -24.91),
+    row("LF", "25 KING STREET, TOWNC NORTH QLD 4670", 25L, "KING", "STREET", "TOWNC NORTH", 4670L, 152.29, -24.99)))
   con <- gnaf_connect(":memory:")
   gnaf_init(con)
   DBI::dbAppendTable(con, "gnaf_addresses", as.data.frame(rows))
@@ -62,4 +66,26 @@ test_that("a suburb written in full, and the controls, are unchanged", {
                                  "52 BROOKS STREET, RAILWAY ESTATE QLD 4810"))
   expect_identical(out$address_detail_pid, c("BE", "QW", "RE"))
   expect_true(all(out$action == "accept"))
+})
+
+test_that("a trailing compass initial is expanded with address evidence (EC-018)", {
+  con <- short_word_db()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  x <- c("57 Government Street Burpengary E QLD 4508",
+    "38 Quay St, Towna E. QLD 4670", "38 Quay St, Towna W QLD 4670",
+    "12 Oak Rd Townb N 4670", "12 Oak Rd Townb S QLD 4670",
+    "25 King St, Townc N QLD 4670", "38 Quay St, Towna East QLD 4670")
+  out <- short_word_match(con, x)
+  expect_identical(out$address_detail_pid, c("BE", "QE", "QW", "TN", "TS", "LN", "QE"))
+  expect_identical(out$in_locality,
+    c("BURPENGARY EAST", "TOWNA EAST", "TOWNA WEST", "TOWNB NORTH", "TOWNB SOUTH", "TOWNC N", "TOWNA EAST"))
+  expect_true(all(out$action == "accept"))
+
+  x <- c("12 Oak Rd Townb E QLD 4670", "39 Quay St Towna E QLD 4670",
+    "38 Quay St Towna E QLD 4000", "38A Quay St Towna E QLD 4670")
+  p <- address_parse(x)
+  .repair_locality_short_word(con, p)
+  expect_identical(p$in_locality, c("TOWNB E", "TOWNA E", "TOWNA E", "TOWNA E"))
+  held <- short_word_match(con, x)
+  expect_false(any(held$action %in% "accept"))
 })

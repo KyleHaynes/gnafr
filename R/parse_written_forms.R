@@ -147,6 +147,7 @@
   # check still compares the written plan with the answer's parcel.
   edit("LOT", paste0("(\\bLOT +(?:NO\\.? *|NUMBER *|[:#] *)?[0-9]+[A-Z]?)[ ,]+",
     "(?:ON +(?:PLAN +)?[A-Z]{1,4} *[0-9]{3,}|(?:RP|SP|BUP|GTP|CP|AP|DP|PS|LP|FP) *[0-9]{3,})\\b"), "$1")
+  edit("LOT", .SLASH_PARCEL_PATTERN, "$1")
   # A corner or a second street or number: read the first address only. Both
   # must end the street line (a comma follows), because building names such
   # as VORES ROAD/WHITESIDE ROAD LINK or BERTH 6 & 7 name two places as well.
@@ -181,7 +182,7 @@
   }
   confirm("/", "[A-Z] ?/ ?[A-Z]")
   confirm("AND", "(?<![A-Z])AND(?![A-Z])")
-  confirm("LOT", "LOT +[^ ,]+[ ,]+(?:ON|RP|SP|BUP|GTP|CP|AP|DP|PS|LP|FP)")
+  confirm("LOT", paste0("LOT +[^ ,]+[ ,]+(?:ON|", .PARCEL_PLAN_PREFIXES, ")|", .SLASH_PARCEL_PATTERN))
   rows <- which(!out & !is.na(x))
   if (length(rows)) out[rows] <- stringi::stri_detect_regex(x[rows],
     "[0-9] [A-Z][ ,]+[0-9]|(?<![A-Z0-9])[LU][0-9]+[A-Z]?[ ,]+[LU][0-9]")

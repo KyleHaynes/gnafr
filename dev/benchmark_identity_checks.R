@@ -18,7 +18,7 @@ run_identity_check_benchmark <- function(db, n = 1000L, seed = 29L,
   evaluate <- function(values) gnaf_match(values, con, cache = FALSE, verbose = FALSE)
   baseline <- function(values) testthat::with_mocked_bindings(evaluate(values),
     .written_unit_evidence = function(raw) data.table(row = integer(), id = character()),
-    .written_parcel_evidence = function(raw) data.table(row = integer(), lot = character(), plan = character()),
+    .written_parcel_evidence = function(raw, ...) data.table(row = integer(), lot = character(), plan = character()),
     .package = "gnafr")
   rows <- list()
   for (kind in names(inputs)) {

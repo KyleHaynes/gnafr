@@ -54,6 +54,11 @@ that were stopped instead of treating them as passes.
 | EC-016 | Free text in the middle of an address (building name, `ATTN`, `C/O`): `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 THE PINICLE PARKLAND BVD` | Confirmed; not fixed | [Issue 64](https://github.com/KyleHaynes/gnafr/issues/64). All probed forms return no match; no regression test yet. See the 2026-12-14 log entry |
 | EC-017 | A suburb word written `EST` (EAST, WEST, NEST or ESTATE): `57 GOVERNMENT STREET BURPENGARY EST QLD 4508`, `RAILWAY EST`, `CROWS EST` | Verified on `development`; unreleased | [Issue 66](https://github.com/KyleHaynes/gnafr/issues/66). The parser no longer reads `EST` as the street type ESTATE (no lookup street has it), and `.repair_locality_short_word()` keeps the one reading that is a suburb of the postcode with the street and number; when several fit, the suburb is dropped so the postcode search shows them all. [Tests](../tests/testthat/test-short-suburb-words.R), [parser tests](../tests/testthat/test-parse.R). Related: a single trailing letter (`BURPENGARY E`), [issue 68](https://github.com/KyleHaynes/gnafr/issues/68) |
 
+| EC-018 | Trailing suburb compass initial: `57 Government St Burpengary E QLD 4508` | Verified in working tree; unreleased | [Issue 68](https://github.com/KyleHaynes/gnafr/issues/68), [tests](../tests/testthat/test-short-suburb-words.R). The geocoder expands an initial only when the postcode, street and house number support it and no locality is registered as written. `W` and `S` immediately before a postcode without a full state code can still be read as WA and SA. |
+| EC-019 | Slash-separated parcel: `Lot 7/SP12345 Smith Rd` or `Lot 7/RP25, 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-systematic-identifiers.R). The street parser keeps the lot and the acceptance check compares its full plan reference with candidate metadata. Conflicting or missing parcel evidence sends a would-be acceptance to review. Candidate ranking still uses the street address. |
+| EC-020 | Nonstandard unit slash from a pasted address: `3／25 Smith St` or `3\25 Smith St` | Confirmed parser failure; deferred | The parser reads unit 3 as building text and produces house 25 with no unit. Desired behavior is to preserve the unit when the separator and the number roles can be verified. [Corpus](../dev/address_format_corpus.csv); no competing-record geocoding test or timing yet. |
+| EC-021 | An unlabelled hash after a street: `25 Smith St #3` | Confirmed parser failure; deferred | The parser puts `#3` in the street name and loses the street type. An unambiguous unit should be recoverable from the lookup; uncertainty about the role of `#3` should require review. [Corpus](../dev/address_format_corpus.csv); no competing-record geocoding test or timing yet. |
+
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
 
@@ -351,6 +356,75 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   10.93 s → 11.12 s (+1.7%).
 - Tests: `test-short-suburb-words.R` (EAST, ESTATE, NEST; two suburbs that
   both fit go to review; controls) and parser tests in `test-parse.R`.
+
+### 2026-12-15 — EC-016, EC-018 to EC-021 format probes
+
+- Baseline `4d64495`, Queensland G-NAF + PLI reference `gnafx.duckdb` opened
+  read-only, two DuckDB threads, cache off, one result per input. This was a
+  hand-picked probe with no sampling seed. The exact-label, one-slip and
+  street-type indexes passed the database lookup checks.
+- EC-016: seven variations that put note or building words between the unit,
+  house and street still returned no match. This includes comma-delimited
+  `6019/6, C/O JANE SMITH, PARKLAND BVD` and a parenthesized `ATTN` note. The
+  plain unit, house and house-suffix controls recovered their own PIDs. A
+  leading `ATTN JOHN SMITH` also recovered its unit PID. The unbounded note
+  can be indistinguishable from street or building words. Issue 64 remains open.
+- EC-018: `BURPENGARY E` and `BURPENGARY E.` both returned the principal
+  Deception Bay label for review at confidence 85. The full Burpengary East
+  label returned the authoritative locality alias `GAQLD155224577_LA427307`
+  for `GAQLD155224577`, accepted at confidence 99.
+- EC-019: the baseline parser left `/SP12345` in the street. In the controlled
+  fixture, `Lot 7/RP25, 25 Smith St` accepted the address on `7/SP25`; the plan
+  digits also appeared as the house number. The wrong lot `Lot 8/SP25` was
+  accepted with changes. The regression checks both actions and covers
+  matching and missing metadata and the same lot number on two plans.
+- EC-020 and EC-021: the examples failed to parse into their intended parts.
+  The sample strings have no verified source record in this probe, so no
+  geocoding accuracy or speed estimate applies to them.
+
+### 2026-12-15 — EC-018 and EC-019 seeded matching comparison
+
+- Baseline `4d64495` versus the unreleased rules, cache algorithm 30. Same
+  read-only Queensland `gnafx.duckdb` as above, two DuckDB threads, default
+  ladder scoring, `max_results = 1`, cache off, seed `20261215`. Both versions
+  warmed on each workload, then ran three alternating pairs on a shared
+  workstation. Baseline functions were read from the commit and used in the
+  same R session and connection. [Reproduction script](../dev/benchmark_written_identity.R).
+- Trailing initials (100 transformed official labels): exact source PID
+  81 → 99, authoritative alias of that source 18 → 1, review 84 → 2,
+  unmatched 0 → 0. Neither version accepted a different address family.
+  Slash parcels (100 numbered source labels with the matching parcel added):
+  99 exact source PIDs and one authoritative alias in both versions. This
+  positive sample showed no recovery gain for slash parcels. The new
+  competing-record tests establish the gain for conflicting or missing plan
+  evidence and for slash references whose plan entered the street name.
+- The reported `BURPENGARY E` address, the dotted variant and the variant
+  with postcode but no state all returned the same authoritative Burpengary
+  East alias as the full spelling. All four were accepted at confidence 99.
+- All control counts were unchanged, including three unmatched negatives.
+  Three clean rows and two transformed controls were accepted or accepted
+  with changes under another PID without a recorded link to the source.
+  These differences occurred in both versions and were not independently
+  adjudicated. Coordinates do not establish equivalence. These are source
+  round trips against one snapshot.
+
+| Workload | Inputs | Baseline median | Changed median | Changed inputs/s | Difference |
+|---|---:|---:|---:|---:|---:|
+| Clean | 3,000 | 3.08 s | 3.25 s | 923 | +5.5% |
+| Unit/level | 3,000 | 2.84 s | 2.66 s | 1,128 | −6.3% |
+| Duplicate-heavy | 3,000 | 2.95 s | 3.14 s | 955 | +6.4% |
+| Mixed | 3,203 | 15.03 s | 15.26 s | 210 | +1.5% |
+
+- The duplicate-heavy sample was slower in all three pairs. It repeated 300
+  labels ten times, and the median increase was 0.19 s. The other workloads
+  had overlapping ranges. Peak R heap by `gc()` was up to 208.7 MB of nodes
+  and 98.1 MB of vector cells in both versions. Native DuckDB memory and
+  standalone parser timing were not measured.
+- Full package suite: 505 tests and 2,898 expectations, with no failures,
+  errors or skips. Warnings concerned the installed Shiny version, app icons
+  and the use of custom weights with ladder scoring.
+- [Individual runs](edge_case_runs/2026-12-15-written-identity-timing.csv) and
+  [quality counts](edge_case_runs/2026-12-15-written-identity-quality.csv).
 
 ## Existing tools and deeper reports
 
