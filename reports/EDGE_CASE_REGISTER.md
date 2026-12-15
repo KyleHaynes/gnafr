@@ -438,6 +438,20 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   ones row by row. Details, limits and what is still slow are in the
   [performance history](MATCHING_PERFORMANCE.md).
 
+### 2026-12-16 — do missing postcodes explain the slow run? ([Issue 60](https://github.com/KyleHaynes/gnafr/issues/60))
+
+- No case is added. Working tree clean; 394c1a0 against 3e01f95, installed
+  side by side. Queensland from the November 2026 G-NAF Standard download
+  (no PLI), seed 20261215, read-only, cache off, default settings, on a server
+  with a 16 GB memory limit.
+- 70,000 addresses: the same addresses with postcodes take 47 s; with 30% of
+  them lacking a postcode, 515 s before #72 and 91.5 s after (median of 3).
+  Missing postcodes are what makes a run slow. A 10,000-address slice, three
+  runs each, alternating: 64.2 s → 26.3 s, all columns identical.
+- Limit: the old code ran out of memory on the full set 3 in three of four
+  attempts, so its 515 s is a single run. Details in the
+  [performance history](MATCHING_PERFORMANCE.md).
+
 ## Existing tools and deeper reports
 
 - [Format benchmark and cases](../dev/benchmark_edge_cases.R): candidate

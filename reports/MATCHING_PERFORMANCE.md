@@ -53,6 +53,37 @@ are scored against the whole state as before. The same seven rows, one run
 each: 506 s before and 53 s after at a cutoff of 35, but 503 s and 557 s at 20.
 The app's "Find something for everything" setting uses a cutoff of 0.
 
+## Does a missing postcode explain the slow run? 16 December 2026 (#60, #72)
+
+Yes. Measured on a slower server (16 GB memory limit, no main-machine
+tuning), Queensland from the November 2026 G-NAF Standard download (without
+PLI), read-only, cache off, default settings, after a warm-up. The three
+70,000-address sets from `reports/2026-12-15 70k speed test.R`, `development`
+at 394c1a0 (before) against 3e01f95 (after), alternating:
+
+| Set | Before | After |
+|---|---:|---:|
+| 1. All misspelled | 81.3 s (1 run) | 81.0 s (median of 3) |
+| 2. About 85% quick, all postcodes | 46.6 s (1 run) | 47.2 s (median of 3) |
+| 3. Same addresses, but the 30% misspelled have no postcode | 514.9 s (1 run) | 91.5 s (median of 3) |
+
+Sets 2 and 3 hold the same addresses; only the postcodes differ. Before #72
+dropping them made the run 11 times slower (47 s to 515 s). Now it is 1.9
+times slower (47 s to 92 s). This is the run-to-run variation in #60: the
+speed depends on how many addresses have no postcode and don't match quickly
+(10,289 of 70,000 here).
+
+Only one "before" run of set 3 finished. The old code needs more than this
+server's 16 GB on that set, and the system stopped three further attempts. A
+10,000-address slice of set 3 fits, so it was run three times each, alternating:
+
+| Inputs | Before | After |
+|---|---:|---:|
+| 10,000 of set 3 | 63.9, 65.4, 64.2 s (median 64.2) | 26.3, 26.3, 26.2 s (median 26.3) |
+
+All columns of every row were identical before and after in all three pairs.
+Sets 1 and 2 are within 1% of each other, so there is no regression.
+
 ## Addresses with missing parts, 12 December 2026
 
 `dev/benchmark_edge_cases.R` samples 2,000 real principal addresses (a third
