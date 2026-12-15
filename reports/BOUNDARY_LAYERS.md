@@ -1,6 +1,6 @@
 # Boundary layers: speed and counts (#58, #57 step 5)
 
-Measured 2026-12-14 on the home computer. Unreleased work on `development`.
+Measured 2026-12-14 on one computer. Unreleased work on `development`.
 Layers come from the catalogue (`inst/extdata/boundary_layers.csv`), read
 from the files downloaded on 14 December 2026. The address points are every
 Queensland G-NAF row in `gnaf_only.duckdb` (13,980,527 rows, 2,413,727

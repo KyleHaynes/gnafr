@@ -1,6 +1,6 @@
 # Review projects: speed (#57, step 2)
 
-Measured 2026-12-14 on the home computer with
+Measured 2026-12-14 on one computer with
 `reports/2026-12-14 review project benchmark.R`. Unreleased work on
 `development` (commit 597f6be).
 
@@ -48,11 +48,11 @@ Moving between records costs far less than drawing the page in the browser.
 ## Not measured yet
 
 - Projects much larger than 20,000 rows (for example 500,000).
-- The work computer (see #60), where matching is slower overall.
+- Other computers (see #60).
 
 ## Steps 3, 4 and 6: filters, bulk decisions, searching again, geocoding again
 
-Measured 2026-12-14 on the home computer with the same 20,000 rows, lookup
+Measured 2026-12-14 on one computer with the same 20,000 rows, lookup
 and settings (cache off, `candidates = 5`), comparing commit 519383b (before)
 with the working tree (after). Each run is a fresh R process that creates the
 project, runs both passes and exports a CSV. One warm-up of each, then three

@@ -135,7 +135,7 @@ matches is a plain join, so it costs a batch almost nothing.
   downloaded and which are in a lookup.
 * `gnaf_boundary_dir()` is the folder the downloads go in. Set it with
   `options(gnafr.boundary_dir = ...)` or the `GNAFR_BOUNDARY_DIR`
-  environment variable, for example to a shared copy on a work computer.
+  environment variable, for example to a shared copy of the folder.
 * `gnaf_boundary_download()` downloads layers into that folder, skipping
   files already there. When a download fails (a firewall, a moved link),
   it says where to get the file by hand and where to put it.

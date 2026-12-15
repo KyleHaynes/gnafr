@@ -14,7 +14,7 @@ con <- gnaf_connect("C:/temp/gnaf.duckdb")
 standard_dir <- "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"
 
 # On machines where the load has crashed the R session (DuckDB out-of-memory
-# aborts kill R outright — common on locked-down work PCs where endpoint
+# aborts kill R outright — common on PCs where security
 # software eats into DuckDB's default 80%-of-RAM budget, and many-core CPUs
 # raise the peak footprint further), connect with explicit caps instead:
 #
