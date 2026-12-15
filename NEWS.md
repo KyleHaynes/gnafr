@@ -62,6 +62,13 @@
   which one you pick. You can also show only those ties, or only the rows in
   the areas you pick. ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
 
+## Speed
+
+- Addresses without a postcode now match about 4 times faster. Rows with only
+  a state or suburb, such as `BRISBANE QLD`, no longer hold up a batch: a few
+  of them could take many minutes. The answers are the same.
+  ([#72](https://github.com/KyleHaynes/gnafr/issues/72))
+
 ## Reading addresses
 
 - A suburb written with `EST` for East, West, Nest or Estate, such as

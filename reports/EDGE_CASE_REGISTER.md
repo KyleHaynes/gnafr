@@ -426,6 +426,18 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
 - [Individual runs](edge_case_runs/2026-12-15-written-identity-timing.csv) and
   [quality counts](edge_case_runs/2026-12-15-written-identity-quality.csv).
 
+### 2026-12-15 — speed without a postcode ([Issue 72](https://github.com/KyleHaynes/gnafr/issues/72))
+
+- No case is added: this changes how candidates are found, not which. Every
+  column of every result was identical before and after, on inputs with and
+  without postcodes, including missing suburbs, missing and wrong numbers,
+  bare states, five candidates per address and lower cutoffs.
+- Timing (medians of three): 10,000 misspelled inputs without a postcode
+  83.9 s → 21.3 s; with a postcode, clean and unit-heavy batches unchanged.
+- Tests: `test-match-performance.R` compares the quicker searches with the full
+  ones row by row. Details, limits and what is still slow are in the
+  [performance history](MATCHING_PERFORMANCE.md).
+
 ## Existing tools and deeper reports
 
 - [Format benchmark and cases](../dev/benchmark_edge_cases.R): candidate

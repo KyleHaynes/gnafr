@@ -290,3 +290,138 @@ test_that("state fallback answers inputs with and without a street name", {
     expect_identical(sort(out$diagnostics$input_id), inputs$input_id[rows])
   }
 })
+
+test_that("comparing each street name once gives the same answers without postcodes", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  # The same names recur across postcodes, states, spellings and blank types.
+  rows <- data.table::CJ(postcode = c(4000L, 4001L, 4999L, NA), state = c("QLD", "NSW"),
+                         street_name = c("MAIN", "MAINE", "MAIN NORTH", "WILLIAM", "THE POINT CIRCUIT",
+                                         "  main  ", "CAFÉ", NA),
+                         number_first = c(10L, 12L, NA), sorted = FALSE)
+  rows[, street_type := "ROAD"]
+  rows[street_name == "THE POINT CIRCUIT", street_type := NA_character_]
+  rows[, `:=`(address_detail_pid = sprintf("P%04d", .I),
+              address_label = paste(number_first, street_name, street_type),
+              locality_name = rep_len(c("BRISBANE", "MILTON"), .N))]
+  suppressMessages(gnaf_add(con, rows))
+  gnaf_rebuild_street_type_index(con)
+  inputs <- address_parse(c(
+    "10 Main Road, Brisbane QLD", "10 Main Road, Brisbane QLD", "12 Main North Road, Milton QLD",
+    "10 Xilliam Road, Brisbane QLD", "10 The Point Circuit, Brisbane QLD",
+    "10 Cafe Road, Brisbane QLD", "Main Road, Brisbane QLD", "10 Main Road, Brisbane NSW",
+    "10 Zzz Road, Brisbane QLD"))
+  inputs[6L, in_street_name := "CAFÈ"]
+  expect_true(all(is.na(inputs$in_postcode)))
+  duckdb::duckdb_register(con, "no_postcode_inputs", inputs)
+  compared <- 0L
+  for (weights in list(.default_match_weights(),
+                       list(postcode = 5, suburb = 25, street_name = 30, street_type = 10, number = 20, flat = 10)))
+    for (threshold in c(1L, 40L, 60L, 86L)) {
+      run <- function(...) {
+        out <- .run_duckdb_score_query(con, "no_postcode_inputs", "custom_addresses",
+          "g.state = i.in_state", .number_prefilter_sql(), weights, 500L, threshold, ...)$matches
+        if (!is.null(out)) data.table::setorder(out, input_id, match_rank)
+        out
+      }
+      expected <- run()
+      expect_identical(run(street_block = c(state = "in_state")), expected)
+      expect_identical(run(street_block = c(state = "in_state"), no_postcode = TRUE), expected)
+      compared <- compared + NROW(expected)
+    }
+  expect_gt(compared, 0L)
+})
+
+test_that("counting letters never discards a street name that qualifies", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  names <- c("", "A", "AB", "MAIN", "MIAN", "MAINE", "NORTH MAIN", "SOUTH MAIN", "ESPLANADE", "ESPLANDE",
+             "ESPLNDE", "O'BRIEN", "OBRIEN", "CAF\u00c9", "CAFE", "\u00c9COLE", "ECOLE", "1ST", "FIRST",
+             "WILLIAM", "GILLIAM", "WILLIAMSON", strrep("LONG NAME ", 8))
+  pairs <- data.table::CJ(i_name = names, k_name = names)
+  duckdb::duckdb_register(con, "name_pairs_test", pairs)
+  axes <- names(.NAME_AXES)
+  directions <- function(x, p) paste(sprintf("%s AS %s_%s",
+    vapply(.NAME_AXES, function(axis) .name_direction_sql(x, axis), ""), p, axes), collapse = ", ")
+  expect_null(.name_letter_limits(0.5))
+  for (similarity in c(0.51, 0.54, 0.7, 0.9, 1)) {
+    out <- DBI::dbGetQuery(con, sprintf(
+      "SELECT i_name, k_name, %s AS similarity, BIT_COUNT(XOR(%s, %s)) <= %s AS kept
+       FROM (SELECT *, %s, %s FROM name_pairs_test) c",
+      .name_similarity_core_sql("c.i_name", "c.k_name", paste0("c.i_", axes), paste0("c.k_", axes)),
+      .name_letter_mask_sql("i_name"), .name_letter_mask_sql("k_name"),
+      .name_letter_limit_sql("i_name", .name_letter_limits(similarity)),
+      directions("i_name", "i"), directions("k_name", "k")))
+    # Blank and non-ASCII street names are always kept by the search itself.
+    out <- out[nzchar(out$k_name) & stringi::stri_enc_isascii(out$k_name), ]
+    expect_true(all(out$kept[out$similarity >= similarity]))
+    expect_true(any(!out$kept))
+  }
+})
+
+test_that("without a postcode, the other-number search skips only rows that cannot pass", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  suppressMessages(gnaf_add(con, data.table::data.table(
+    address_detail_pid = c("SAME", "LABEL", "RANGE", "OTHER", "FAR", "LOT", "LOT8"),
+    address_label = c("10 MAIN ROAD, MILTON QLD 4064", "10 MAIN ROAD, AUCHENFLOWER QLD 4066",
+                      "8-12 MAIN ROAD, TOOWONG QLD 4066", "99 MAIN ROAD, MILTON QLD 4064",
+                      "99 MAIN ROAD, CAIRNS QLD 4870", "LOT 7 MAIN ROAD, MILTON QLD 4064",
+                      "LOT 8 MAIN ROAD, MILTON QLD 4064"),
+    number_first = c(10L, NA, 8L, 99L, 99L, NA, NA), number_last = c(NA, NA, 12L, NA, NA, NA, NA),
+    lot_number = c(rep(NA, 5L), "7", "8"), street_name = "MAIN", street_type = "ROAD",
+    locality_name = c("MILTON", "AUCHENFLOWER", "TOOWONG", "MILTON", "CAIRNS", "MILTON", "MILTON"),
+    state = "QLD", postcode = c(4064L, 4066L, 4066L, 4064L, 4870L, 4064L, 4064L))))
+  inputs <- address_parse(c("10 Main Road, Milton QLD", "8-10 Main Road, Toowong QLD",
+                            "Lot 7 Main Road, Milton QLD", "55 Main Road, Milton QLD",
+                            "Main Road, Milton QLD", "7 Main Road, Milton QLD", "10 Elm Road, Milton QLD"))
+  duckdb::duckdb_register(con, "relaxed_inputs", inputs)
+  w <- .default_match_weights()
+  for (threshold in c(40L, 60L)) {
+    all_rows <- .run_duckdb_score_query(con, "relaxed_inputs", "custom_addresses",
+      "g.state = i.in_state AND {eff_street_name} = i.in_street_name", "TRUE", w, 20L, threshold)
+    out <- .run_duckdb_score_query(con, "relaxed_inputs", "custom_addresses",
+      "g.state = i.in_state AND {eff_street_name} = i.in_street_name",
+      if (threshold == 60L) .number_credit_sql() else "TRUE", w, 20L, threshold)
+    for (d in list(all_rows$matches, out$matches)) data.table::setorder(d, input_id, match_rank)
+    expect_identical(out$matches, all_rows$matches)
+  }
+  # A street that exists still counts as seen, and one that does not doesn't.
+  seen <- .state_street_seen(con, "relaxed_inputs", "custom_addresses")$diagnostics$input_id
+  expect_setequal(seen, 1:6)
+  # End to end: the address is found, and a wrong number is never accepted.
+  r <- gnaf_match(c("10 Main Road, Milton QLD", "55 Main Road, Milton QLD"), con, cache = FALSE, verbose = FALSE)
+  expect_identical(r$address_detail_pid[1L], "SAME")
+  expect_false(r$action[2L] %in% c("accept", "accept_with_changes"))
+})
+
+test_that("an input with only a state or suburb is not scored against the whole state", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  gnaf_init(con)
+  suppressMessages(gnaf_add(con, data.table::data.table(
+    address_detail_pid = "P1", address_label = "10 MAIN ROAD, MILTON QLD 4064", number_first = 10L,
+    street_name = "MAIN", street_type = "ROAD", locality_name = "MILTON", state = "QLD", postcode = 4064L)))
+  inputs <- address_parse(c("QLD", "Milton QLD", "10 Main Road, Milton QLD", "NSW"))
+  inputs[2L, `:=`(in_street_name = NA_character_, in_street_type = NA_character_, in_locality = "MILTON")]
+  w <- .default_match_weights()
+  expect_equal(is.infinite(.state_score_ceiling(inputs, w)), c(FALSE, FALSE, TRUE, FALSE))
+  searched <- integer()
+  original <- .run_duckdb_score_query
+  testthat::local_mocked_bindings(.run_duckdb_score_query = function(con, inputs_tbl, ...) {
+    searched <<- c(searched, DBI::dbGetQuery(con, paste("SELECT input_id FROM", inputs_tbl))$input_id)
+    original(con, inputs_tbl, ...)
+  })
+  out <- .match_state_duckdb(con, inputs, 1L, 60L, w, TRUE)
+  expect_setequal(searched, 3L)
+  expect_identical(out$matches$address_detail_pid, "P1")
+  # Seen but not matched where the state has addresses; not seen where it has none.
+  expect_setequal(out$diagnostics[retained_count == 0L, input_id], 1:2)
+  # A cutoff such an input can reach is still searched.
+  searched <- integer()
+  low <- .match_state_duckdb(con, inputs[1:2], 1L, 10L, w, TRUE)
+  expect_setequal(searched, 1:2)
+  expect_setequal(low$matches$input_id, 1:2)
+})

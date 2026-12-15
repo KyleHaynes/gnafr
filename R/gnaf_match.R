@@ -1207,6 +1207,20 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   )
 }
 
+# Rows whose number or lot can earn any credit in .score_number_sql(). Wider
+# than .number_prefilter_sql(): a candidate with no stored number is kept, as
+# its label may hold one.
+.number_credit_sql <- function() {
+  paste(
+    "((i.in_number_first IS NULL AND i.in_lot_number IS NOT NULL AND",
+    sprintf("%s = %s)", .score_identifier_value_sql("g.lot_number"),
+            .score_identifier_value_sql("i.in_lot_number")),
+    "OR (i.in_number_first IS NOT NULL AND (g.number_first IS NULL OR (",
+    "g.number_first <= GREATEST(COALESCE(i.in_number_last, i.in_number_first), i.in_number_first)",
+    "AND i.in_number_first <= COALESCE(g.number_last, g.number_first)))))"
+  )
+}
+
 # A house number that is really the lot of a lot-only address ("5 TOBACCO RD"
 # for LOT 5 TOBACCO ROAD). Scored by .score_number_sql().
 .number_as_lot_sql <- function() {
@@ -1238,11 +1252,13 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
 #             matching join_clause's equality. The score upper bound is then
 #             applied once per input and distinct street, before any address row
 #             is joined. See .street_pruning_sql().
+# no_postcode: TRUE when no input has a postcode, so a street name scores the
+#             same in every postcode and is compared once.
 .run_duckdb_score_query <- function(con, inputs_tbl, gnaf_tbl, join_clause,
                                     pre_filter, weights, max_results, min_score,
                                     verbose = FALSE, label = "",
                                     split_number = FALSE, identity_only = FALSE,
-                                    street_block = NULL) {
+                                    street_block = NULL, no_postcode = FALSE) {
   exprs <- .score_sql_exprs(
     weights, i = "c", g = "c",
     suburb_similarity = "c.suburb_similarity",
@@ -1296,7 +1312,11 @@ gnaf_match <- function(addresses = NULL, con, max_results = 1L, min_score = 60L,
   t0 <- proc.time()[["elapsed"]]
   if (!is.null(street_block)) {
     pruning <- .street_pruning_sql(inputs_tbl, gnaf_tbl, join_clause, street_block,
-                                   has_sti, weights, bound_sql)
+                                   has_sti, weights, bound_sql, no_postcode,
+                                   # The least name similarity bound_sql can pass, allowing
+                                   # for its roundings.
+                                   (min_score - other_max - 2.5 - if (no_postcode) 0 else ceiling(weights$postcode)) /
+                                     max(weights$street_name + gated_max, 1))
     # The surviving streets are saved first so DuckDB knows how few they are.
     # Inside one query it guesses billions, then hashes the address table
     # instead of them: several times slower, and it spills to disk.
@@ -1533,7 +1553,8 @@ WHERE r.is_identity" else ""
 # Returns the leading CTEs, which end in street_inputs (the input columns plus
 # one surviving street and its similarity), and the clause joining it to g.
 .street_pruning_sql <- function(inputs_tbl, gnaf_tbl, join_clause, street_block,
-                                has_sti, weights, bound_sql) {
+                                has_sti, weights, bound_sql, no_postcode = FALSE,
+                                min_similarity = 0) {
   stopifnot(length(street_block) == 1L)
   area <- names(street_block)
   # The bound reads the candidate postcode, whatever the area column is.
@@ -1546,14 +1567,42 @@ WHERE r.is_identity" else ""
   similarity <- .name_similarity_core_sql("c.i_name", "c.k_name",
     paste0("c.i_", axes), paste0("c.k_", axes))
   similarity_bound <- .name_similarity_bound_sql("c.i_name", "c.k_name", "c.i_mask", "c.k_mask")
-  score <- .score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name,
-                                      "c.street_similarity")
+  # Discard streets on their letters alone first, when the score allows it.
+  limits <- .name_letter_limits(min_similarity)
+  letter_limit <- if (is.null(limits)) "64" else .name_letter_limit_sql("n.i_name", limits)
+  letter_test <- if (is.null(limits)) "TRUE" else
+    "BIT_COUNT(XOR(i.i_mask, g.k_mask)) <= i.i_limit OR g.k_any"
+  bound <- function(similarity) bound_sql(
+    .score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name, similarity),
+    .street_gate_sql(similarity))
   # Blank street_type rows are compared on their backfilled name, as in the
   # row-level query.
   name <- if (has_sti) "COALESCE(sti.effective_name, g.k_street)" else "g.k_street"
   sti_join <- if (has_sti) paste(
     "LEFT JOIN gnaf_street_type_index sti",
     "ON g.k_untyped AND sti.street_name = g.k_street") else ""
+  i_columns <- paste(c(sprintf("i_%s", axes), "i_mask", "i_limit"), collapse = ", ")
+  k_columns <- paste(c(sprintf("k_%s", axes), "k_mask", "k_any"), collapse = ", ")
+  block <- street_block[[1L]]
+  # Without postcodes a street name scores the same wherever it is, so compare
+  # each written name with each street name once, and put the postcodes and
+  # inputs back afterwards. A state has several times more streets than names.
+  pairing <- if (no_postcode) {
+    list(inputs = sprintf("SELECT DISTINCT %s, i_name, %s, CAST(NULL AS INTEGER) AS in_postcode FROM keyed_inputs",
+                          block, i_columns),
+         streets = sprintf("SELECT DISTINCT %s, k_name, %s, CAST(NULL AS INTEGER) AS postcode FROM streets",
+                           area, k_columns),
+         keys = sprintf("i.%s AS i_area, g.%s", block, area),
+         expand = sprintf("SELECT i.k_row, %s, g.k_street, g.k_untyped, p.street_similarity
+  FROM name_pairs p
+  JOIN keyed_inputs i ON i.%s = p.i_area AND i.i_name = p.i_name
+  JOIN streets g ON g.%s = p.%s AND g.k_name = p.k_name", list_sql("g.%s"), block, area, area))
+  } else {
+    list(inputs = "SELECT * FROM keyed_inputs", streets = "SELECT * FROM streets",
+         keys = paste0("i.k_row, g.k_street, g.k_untyped", if (area != "postcode") paste0(", g.", area)),
+         expand = sprintf("SELECT k_row, %s, k_street, k_untyped, street_similarity FROM name_pairs",
+                          paste(columns, collapse = ", ")))
+  }
   cte <- sprintf("street_keys AS (
   SELECT DISTINCT %s, g.street_name AS k_street, g.street_type IS NULL AS k_untyped
   FROM %s g
@@ -1563,29 +1612,37 @@ street_names AS (
   SELECT %s, g.k_street, g.k_untyped, %s AS k_name
   FROM street_keys g %s
 ),
-streets AS (
-  SELECT g.*, %s, %s AS k_mask FROM street_names g
+streets AS MATERIALIZED (
+  SELECT g.*, %s, %s AS k_mask,
+    g.k_name = '' OR OCTET_LENGTH(ENCODE(g.k_name)) <> LENGTH(g.k_name) AS k_any FROM street_names g
 ),
 keyed_inputs AS MATERIALIZED (
-  SELECT n.*, %s, %s AS i_mask
+  SELECT n.*, %s, %s AS i_mask, %s AS i_limit
   FROM (
     SELECT ROW_NUMBER() OVER () AS k_row, i.*, %s AS i_name
     FROM %s i
   ) n
 ),
-street_bounds AS MATERIALIZED (
+input_names AS MATERIALIZED (
+  %s
+),
+known_names AS MATERIALIZED (
+  %s
+),
+name_bounds AS MATERIALIZED (
   SELECT * FROM (
-    SELECT i.k_row, i.in_postcode, i.i_name, g.k_name, %s, g.k_street, g.k_untyped,
-      %s, %s, i.i_mask, g.k_mask
-    FROM streets g
-    JOIN keyed_inputs i ON %s
+    SELECT %s, i.in_postcode, g.postcode, i.i_name, g.k_name, %s, %s
+    FROM known_names g
+    JOIN input_names i ON %s AND (%s)
   ) c
   WHERE %s
 ),
-street_pairs AS MATERIALIZED (
-  SELECT k_row, %s, k_street, k_untyped, street_similarity
-  FROM (SELECT c.*, %s AS street_similarity FROM street_bounds c) c
+name_pairs AS MATERIALIZED (
+  SELECT * FROM (SELECT c.*, %s AS street_similarity FROM name_bounds c) c
   WHERE %s
+),
+street_pairs AS MATERIALIZED (
+  %s
 ),
 street_inputs AS (
   SELECT i.*, %s, p.k_street, p.k_untyped, p.street_similarity
@@ -1593,19 +1650,17 @@ street_inputs AS (
   JOIN keyed_inputs i USING (k_row)
 ),
 ",
-    list_sql("g.%s"), gnaf_tbl, area, street_block[[1L]], inputs_tbl,
+    list_sql("g.%s"), gnaf_tbl, area, block, inputs_tbl,
     list_sql("g.%s"), .score_name_value_sql(name), sti_join,
     directions("g.k_name", "k"), .name_letter_mask_sql("g.k_name"),
-    directions("n.i_name", "i"), .name_letter_mask_sql("n.i_name"), .score_name_value_sql("i.in_street_name"), inputs_tbl,
-    list_sql("g.%s"),
-    paste(sprintf("i.i_%s", axes), collapse = ", "), paste(sprintf("g.k_%s", axes), collapse = ", "),
-    join_clause,
+    directions("n.i_name", "i"), .name_letter_mask_sql("n.i_name"),
+    letter_limit, .score_name_value_sql("i.in_street_name"), inputs_tbl,
+    pairing$inputs, pairing$streets, pairing$keys,
+    i_columns, k_columns, join_clause, letter_test,
     # The same bound with an optimistic similarity: no edit distances yet.
-    bound_sql(.score_normalised_name_sql("c.i_name", "c.k_name", weights$street_name,
-                                         similarity_bound),
-              .street_gate_sql(similarity_bound)),
-    paste(columns, collapse = ", "), similarity,
-    bound_sql(score, .street_gate_sql("c.street_similarity")),
+    bound(similarity_bound),
+    similarity, bound("c.street_similarity"),
+    pairing$expand,
     list_sql("p.%1$s AS k_%1$s"))
   # The area column is an equality in join_clause so is never NULL here; the
   # street name, and a state block's postcode, can be.
@@ -1765,10 +1820,52 @@ street_inputs AS (
   res
 }
 
+# The most an input with no postcode, street name, number or lot can score:
+# only its suburb, street type and unit are left to agree. Inf for any other
+# input, which is searched as usual.
+.state_score_ceiling <- function(inputs_dt, weights) {
+  blank <- function(column) !nzchar(.score_value(inputs_dt[[column]]))
+  bare <- is.na(inputs_dt$in_postcode) & blank("in_street_name") &
+    is.na(inputs_dt$in_number_first) & blank("in_lot_number")
+  fifelse(bare,
+          ceiling(weights$suburb) * (!blank("in_locality")) +
+            ceiling(weights$street_type * fifelse(blank("in_street_type"), 0.5, 1)) +
+            ceiling(weights$flat),
+          Inf)
+}
+
+# Inputs whose state has any address, as diagnostics rows: candidates were
+# seen, none kept.
+.state_seen <- function(con, inputs_dt, include_custom, alias_types = NULL) {
+  alias_sql <- .alias_type_sql(alias_types)
+  states <- unique(inputs_dt$in_state)
+  tables <- c("gnaf_addresses", if (include_custom && .table_has_rows(con, "custom_addresses"))
+    "custom_addresses")
+  found <- unique(unlist(lapply(tables, function(tbl) DBI::dbGetQuery(con, sprintf(
+    "SELECT DISTINCT g.state FROM %s g WHERE g.state IN (%s) %s", tbl,
+    paste(DBI::dbQuoteString(con, states), collapse = ", "),
+    if (is.null(alias_sql)) "" else paste("AND", alias_sql)))$state)))
+  ids <- inputs_dt[in_state %in% found, input_id]
+  if (!length(ids)) return(.empty_path_result())
+  list(matches = NULL, diagnostics = data.table(
+    input_id = ids, candidate_count = 1L, retained_count = 0L, best_score = NA_real_))
+}
+
 .match_state_duckdb <- function(con, inputs_dt, max_results, min_score,
                                 weights, include_custom, verbose = FALSE,
                                 alias_types = NULL) {
   if (nrow(inputs_dt) == 0L) return(.empty_path_result())
+
+  # With no street, number or lot ("QLD", "BRISBANE QLD") nothing narrows the
+  # search: every address in the state would be scored, to reach a score known
+  # beforehand to fall short. Such inputs have candidates but no match.
+  hopeless <- .state_score_ceiling(inputs_dt, weights) < min_score
+  if (any(hopeless)) {
+    rest <- .match_state_duckdb(con, inputs_dt[!hopeless], max_results, min_score,
+                                weights, include_custom, verbose, alias_types)
+    return(.combine_path_results(rest, .state_seen(
+      con, inputs_dt[hopeless], include_custom, alias_types), max_results))
+  }
 
   # Without a street name, no street in the state can be ruled out, and pairing
   # each such input with all of them would cost far more than the number joins.
@@ -1792,6 +1889,7 @@ street_inputs AS (
   # rows passing the postcode path's number pre-filter are scored.
   street_block <- if (min_score > 0 && !any(nameless)) c(state = "in_state")
   split_number <- is.null(street_block)
+  no_postcode <- all(is.na(inputs_dt$in_postcode))
   pre_filt <- paste(
     "i.in_state IS NOT NULL",
     if (!split_number) paste("AND", .number_prefilter_sql()) else "",
@@ -1802,7 +1900,7 @@ street_inputs AS (
     con, "__gnafr_st_inputs__", "gnaf_addresses",
     join_on, pre_filt, weights, max_results, min_score, verbose,
     label = "gnaf_addresses (state)", split_number = split_number,
-    street_block = street_block
+    street_block = street_block, no_postcode = no_postcode
   )
 
   if (include_custom && .table_has_rows(con, "custom_addresses")) {
@@ -1810,7 +1908,7 @@ street_inputs AS (
       con, "__gnafr_st_inputs__", "custom_addresses",
       join_on, pre_filt, weights, max_results, min_score, verbose,
       label = "custom_addresses (state)", split_number = split_number,
-      street_block = street_block
+      street_block = street_block, no_postcode = no_postcode
     )
     res <- .combine_path_results(res, r2, max_results)
   }
@@ -2122,9 +2220,18 @@ street_inputs AS (
     duckdb::duckdb_register(con, "__gnafr_snr_st__", no_pc, overwrite = TRUE)
     on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_snr_st__"), silent = TRUE), add = TRUE)
     join_on <- "g.state = i.in_state AND {eff_street_name} = i.in_street_name"
+    # A street name can hold thousands of addresses across a state. With no
+    # postcode to score, one whose number earns nothing may be unable to reach
+    # the cutoff whatever else agrees: then only score those whose number can.
+    # The others still count as seen, for match_status.
+    number_needed <- sum(ceiling(unlist(
+      weights[c("suburb", "street_name", "street_type", "flat")]))) < min_score
+    state_filter <- if (number_needed) paste(pre_filter, "AND", .number_credit_sql()) else pre_filter
+    if (number_needed) res <- .combine_path_results(res, .state_street_seen(
+      con, "__gnafr_snr_st__", "gnaf_addresses", alias_sql), max_results)
     st_res <- .run_duckdb_score_query(
       con, "__gnafr_snr_st__", "gnaf_addresses",
-      join_on, pre_filter, weights, max_results, min_score, verbose,
+      join_on, state_filter, weights, max_results, min_score, verbose,
       label = "gnaf_addresses (street-number relaxed, state)"
     )
     res <- .combine_path_results(res, st_res, max_results)
@@ -2139,6 +2246,25 @@ street_inputs AS (
   }
 
   res
+}
+
+# The inputs whose street name exists in their state, as diagnostics rows: a
+# candidate was seen, none kept.
+.state_street_seen <- function(con, inputs_tbl, gnaf_tbl, alias_sql = NULL) {
+  seen <- DBI::dbGetQuery(con, sprintf("
+    SELECT DISTINCT i.input_id FROM %1$s i
+    JOIN (
+      SELECT DISTINCT g.state, %2$s AS street_name FROM %3$s g %4$s %5$s
+    ) s ON s.state = i.in_state AND s.street_name = i.in_street_name",
+    inputs_tbl,
+    if (DBI::dbExistsTable(con, "gnaf_street_type_index"))
+      "COALESCE(sti.effective_name, g.street_name)" else "g.street_name",
+    gnaf_tbl,
+    if (DBI::dbExistsTable(con, "gnaf_street_type_index"))
+      "LEFT JOIN gnaf_street_type_index sti ON g.street_type IS NULL AND sti.street_name = g.street_name" else "",
+    if (is.null(alias_sql)) "" else paste("WHERE", alias_sql)))$input_id
+  list(matches = NULL, diagnostics = data.table(
+    input_id = seen, candidate_count = 1L, retained_count = 0L, best_score = NA_real_))
 }
 
 # Street-only fallback: match against alias_type = 'street_only' records only.
