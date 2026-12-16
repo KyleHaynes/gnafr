@@ -317,7 +317,8 @@
               selected = "diff_chars", inline = TRUE),
           shiny::div(style = "padding-top:22px;", ctl(shiny::checkboxInput, "diff_changes_only", "Only rows that differ", FALSE)),
           shiny::div(style = "min-width:320px;", ctl(shiny::selectizeInput, "diff_extra_cols", "More columns",
-            choices = .gnaf_diff_extra_choices(), multiple = TRUE, options = list(placeholder = "Add columns")))),
+            choices = .gnaf_diff_extra_choices(first = "input_raw"), selected = "input_raw", multiple = TRUE,
+            options = list(placeholder = "Add columns", plugins = list("remove_button", "drag_drop"))))),
         .app_page_controls("compare"), reactable::reactableOutput("diff_table"))))
 }
 
@@ -611,8 +612,17 @@
     names(DBI::dbGetQuery(reader, sprintf("SELECT * FROM %s LIMIT 0", .app_records(run$directory, "parsed"))))
   })
   shiny::observe({
-    shiny::updateSelectizeInput(session, "matches_cols", choices = setdiff(fields(), .APP_BATCH_COLUMNS),
-                                selected = intersect(shiny::isolate(input$matches_cols), fields()))
+    # Anything not already in the table can be added, including a standard
+    # column taken out under Options.
+    choices <- setdiff(fields(), prefs()$batch_cols)
+    shiny::updateSelectizeInput(session, "matches_cols", choices = choices,
+                                selected = intersect(shiny::isolate(input$matches_cols), choices))
+  })
+  shiny::observe({
+    chosen <- shiny::isolate(input$diff_extra_cols)
+    choices <- .gnaf_diff_extra_choices(fields(), chosen)
+    shiny::updateSelectizeInput(session, "diff_extra_cols", choices = choices,
+                                selected = intersect(chosen, choices))
   })
 
   page <- function(view, table, empty) {
@@ -780,11 +790,6 @@
   sprintf("%.1f h", secs / 3600)
 }
 
-# The columns the results table always shows, in order.
-.APP_BATCH_COLUMNS <- c("input_id", "match_rank", "address_label", "action", "confidence", "status",
-                        "match_level", "match_basis", "match_codes", "text_similarity", "n_sources",
-                        "address_detail_pid", "input_raw", "matched", "match_status", "total_score")
-
 # The panel under an opened results row: how the input was read, and notes
 # on the match. Built on the server when the row is first opened.
 .app_row_details <- function(r) {
@@ -805,15 +810,18 @@
   shown <- intersect(unique(c(chosen, extra, needed)), names(results))
   data <- results[, shown, drop = FALSE]
   data <- cbind(data.frame(inspect = rep("", nrow(data))), data)
-  hidden <- setdiff(needed, chosen)
+  hidden <- setdiff(needed, c(chosen, extra))
+  raw_beneath <- "input_raw" %in% hidden
   js <- function(body) reactable::JS(sprintf("function(cell) { return %s; }", body))
   badge <- function(kind) js(sprintf("gnafrCells.badge(%s, cell.value)", encodeString(kind, quote = "'")))
   hide_absent <- if (isTRUE(prefs$show_absent)) "false" else "true"
   defs <- list(
     input_id = .app_col("input_id", "#", maxWidth = 60, align = "center"),
     match_rank = .app_col("match_rank", "Rank", maxWidth = 60, align = "center"),
-    address_label = .app_col("address_label", "Matched address / your input", minWidth = 300,
-                             cell = js("gnafrCells.address(cell)"), html = TRUE, na = ""),
+    input_raw = .app_col("input_raw", .gnaf_pretty_colname("input_raw"), minWidth = 240, na = "(address ID only)"),
+    address_label = .app_col("address_label", if (raw_beneath) "Matched address / your input" else "Matched address",
+                             minWidth = if (raw_beneath) 300 else 240, html = TRUE, na = "",
+                             cell = js(sprintf("gnafrCells.address(cell, %s)", if (raw_beneath) "true" else "false"))),
     action = .app_col("action", "Action", minWidth = 150, cell = js("gnafrCells.action(cell)"), html = TRUE, na = ""),
     confidence = .app_col("confidence", "Confidence", minWidth = 120, cell = js("gnafrCells.meter(cell.value)"), html = TRUE, na = ""),
     status = .app_col("status", "Status", minWidth = 105, cell = badge("status"), html = TRUE, na = ""),
@@ -853,7 +861,7 @@
     row <- diff_data[index, ]
     .gnaf_diff_cell(row$left, row$right, method_fn)
   }
-  extra_defs <- stats::setNames(lapply(extra_cols, function(col) .app_col(col, .gnaf_pretty_colname(col), minWidth = 120)),
+  extra_defs <- stats::setNames(lapply(extra_cols, function(col) .app_col(col, .gnaf_pretty_colname(col), minWidth = .gnaf_col_width(col))),
                                 extra_cols)
   reactable::reactable(diff_data, pagination = FALSE, highlight = TRUE, striped = TRUE, resizable = TRUE, sortable = FALSE,
     columns = c(list(

@@ -73,7 +73,7 @@
   diff_pair = list(tip = "Which two versions of the address to compare."),
   diff_granularity = list(tip = "Highlight whole changed words, or single changed letters."),
   diff_changes_only = list(tip = "Hide rows where the two texts are the same."),
-  diff_extra_cols = list(tip = "Show other columns, such as confidence, beside the comparison."),
+  diff_extra_cols = list(tip = "Columns shown before the comparison, in this order. Drag to reorder. Your raw input is there to start with; drop it or add others, such as confidence."),
   gnaf_dir = list(tip = "The folder of G-NAF's Standard files, unzipped. It holds one set of PSV files for each state."),
   build_states = list(tip = "Which states to load. ALL loads every state in the folder.",
     more = c("Queensland alone is about 3 million addresses and takes a few minutes. All of Australia is about 15 million and needs more memory and time.")),

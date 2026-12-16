@@ -46,6 +46,13 @@
 - A row you placed by hand can be added to the lookup as a custom address,
   after you check its parts, so the same address matches next time.
   ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- The results tables now show the **raw input**, your address exactly as it was
+  written, in its own column: in the threshold filter (the app and its web
+  page) and on the Batch page. You can show other columns next to it, in the
+  order you like. If you saved your own Batch columns, add Raw input under
+  Options. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
+- Picking two or more extra columns in the threshold filter no longer makes its
+  tables disappear. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
 
 ## Boundary layers
 

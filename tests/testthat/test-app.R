@@ -380,3 +380,45 @@ test_that("the results table sends plain values and builds row details on reques
   html <- as.character(.app_row_details(as.data.frame(res)[1, , drop = FALSE]))
   expect_match(html, "g-details", fixed = TRUE)
 })
+
+test_that("Batch tables show the raw input as a column, and it can be moved or dropped", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con))
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
+    address_detail_pid = "G1", address_label = "10 TEST ROAD, BRISBANE QLD 4000", number_first = 10L,
+    street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
+    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
+  res <- .gnaf_prepare_app_results(gnaf_match(c("10 Test Rd Brisbane", "zzz"), con, verbose = FALSE, cache = FALSE))
+  shown <- function(table) {
+    cols <- table$x$tag$attribs$columns
+    vapply(Filter(function(k) !isFALSE(k$show), cols), `[[`, "", "id")
+  }
+  address_cell <- function(table) {
+    cols <- table$x$tag$attribs$columns
+    as.character(Filter(function(k) k$id == "address_label", cols)[[1L]]$cell)
+  }
+
+  table <- .app_results_table(res, NULL, list())
+  ids <- shown(table)
+  expect_identical(ids[match("match_rank", ids) + 1:2], c("input_raw", "address_label"))
+  expect_match(address_cell(table), "address(cell, false)", fixed = TRUE)
+
+  # Dropped under Options: the input goes back beneath the match, and can
+  # still be added from More columns.
+  without <- list(batch_cols = c("input_id", "address_label"))
+  table <- .app_results_table(res, NULL, without)
+  expect_false("input_raw" %in% shown(table))
+  expect_match(address_cell(table), "address(cell, true)", fixed = TRUE)
+  table <- .app_results_table(res, "input_raw", without)
+  expect_true("input_raw" %in% shown(table))
+  expect_match(address_cell(table), "address(cell, false)", fixed = TRUE)
+
+  diff <- function(pair, extra) shown(.app_diff_table(res, list(diff_pair = pair, diff_extra_cols = extra)))
+  ids <- diff("std_match", c("input_raw", "confidence"))
+  expect_identical(ids[match("input_raw", ids) + 0:3], c("input_raw", "confidence", "left", "right"))
+  expect_false("input_raw" %in% diff("raw_match", "input_raw"))   # already the left side
+
+  choices <- .gnaf_diff_extra_choices(names(res), c("confidence", "input_raw"))
+  expect_identical(choices[1:2], c(Confidence = "confidence", "Raw input" = "input_raw"))
+})

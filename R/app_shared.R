@@ -219,20 +219,33 @@ gnaf_text_scores <- function(x, input = c("raw", "standardised")) {
   )
 }
 
+# The three forms of an address have the same names in every table and picker.
+.GNAF_ADDRESS_LABELS <- c(input_raw = "Raw input", input_standardised = "Standardised",
+                          address_label = "Matched address")
+
 .gnaf_pretty_colname <- function(x) {
-  x <- gsub("_", " ", x)
-  tools::toTitleCase(x)
+  known <- unname(.GNAF_ADDRESS_LABELS[x])
+  ifelse(is.na(known), tools::toTitleCase(gsub("_", " ", x)), known)
 }
+
+# Choices for a column picker, the chosen ones first and in their order: the
+# picker lists selected columns in the order of its choices.
+.gnaf_col_choices <- function(cols, first = character()) {
+  cols <- unique(c(intersect(first, cols), cols))
+  stats::setNames(cols, vapply(cols, .gnaf_pretty_colname, character(1)))
+}
+
+# Whole addresses need more room than other columns.
+.gnaf_col_width <- function(col) if (col %in% names(.GNAF_ADDRESS_LABELS)) 200 else 120
 
 # Candidate columns offered in the Compare tab's "Additional columns" picker.
 # Derived from the canonical results schema so it stays in sync with
 # .gnaf_empty_app_results(); excludes columns that are either always shown
 # (input_id, match_rank, matched, match_status) or internal-only (comparison).
-.gnaf_diff_extra_choices <- function() {
-  all_cols <- names(.gnaf_empty_app_results())
+# Once a batch has finished, `all_cols` is every column its results have.
+.gnaf_diff_extra_choices <- function(all_cols = names(.gnaf_empty_app_results()), first = character()) {
   always_shown <- c("input_id", "match_rank", "matched", "match_status", "comparison")
-  candidates <- setdiff(all_cols, always_shown)
-  stats::setNames(candidates, vapply(candidates, .gnaf_pretty_colname, character(1)))
+  .gnaf_col_choices(setdiff(all_cols, always_shown), first)
 }
 
 .gnaf_diff_pair_columns <- function(pair) {
@@ -240,11 +253,11 @@ gnaf_text_scores <- function(x, input = c("raw", "standardised")) {
     pair,
     raw_std = list(
       left = "input_raw", right = "input_standardised",
-      left_label = "Input", right_label = "Standardised"
+      left_label = "Raw input", right_label = "Standardised"
     ),
     raw_match = list(
       left = "input_raw", right = "address_label",
-      left_label = "Input", right_label = "Matched address"
+      left_label = "Raw input", right_label = "Matched address"
     ),
     std_match = list(
       left = "input_standardised", right = "address_label",

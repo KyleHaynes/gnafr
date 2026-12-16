@@ -12,7 +12,8 @@ gnaf_threshold_filter(
   plot_sample = 50000L,
   html = FALSE,
   launch.browser = interactive(),
-  run = TRUE
+  run = TRUE,
+  extra_cols = "input_raw"
 )
 }
 \arguments{
@@ -53,6 +54,12 @@ when it closes and returns it invisibly. If `FALSE`, returns the
 [shiny::shinyApp()] object. When `html` is set, `run = TRUE` writes (and
 maybe opens) the file and returns its path invisibly, while `run = FALSE`
 returns the rendered HTML as a string instead of writing anything.}
+
+\item{extra_cols}{Names of columns of `x` to show between the rank and the
+comparison, in order. Default `"input_raw"`, the address exactly as it was
+given; use for example `c("input_raw", "source", "confidence")` for more,
+or `NULL` for none. A column already in the table is not repeated. In the
+app this is only the starting choice; with `html` it is what the page shows.}
 }
 \value{
 Invisibly, an object of class `gnaf_threshold_filter`: a list with
@@ -80,6 +87,10 @@ snippet runs as printed.
 
 Flagging a row excludes its whole `input_id` (every rank for that input),
 which is what a false positive usually means in practice.
+
+Both tables show the raw input beside the comparison. Use `extra_cols`, or
+the column picker under "Compare" in the app, to show any other columns of
+`x` there as well, in the order you choose.
 
 \strong{Large results} (hundreds of thousands of rows): the app window opens
 immediately and shows a progress bar while [gnaf_text_scores()] computes -
@@ -111,6 +122,9 @@ gnaf_threshold_filter(results)
 
 # 500k+ rows, component scores only:
 gnaf_threshold_filter(results, text_scores = FALSE)
+
+# Show other columns beside the raw input:
+gnaf_threshold_filter(results, extra_cols = c("input_raw", "source", "postcode"))
 
 # Lightweight static diff table for a very large result, opened in browser:
 gnaf_threshold_filter(results, html = TRUE)

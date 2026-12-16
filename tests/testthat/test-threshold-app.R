@@ -344,7 +344,7 @@ test_that(".gnaf_threshold_html_page renders a self-contained diff table", {
   words_page <- .gnaf_threshold_html_page(x, "res", pair = "raw_match", method_fn = jsdiffr::diff_words)
   expect_match(
     words_page,
-    '<th data-type="text">Input</th><th data-type="text">Matched address</th><th data-type="none">Diff</th>',
+    '<th data-type="text">Raw input</th><th data-type="text">Matched address</th><th data-type="none">Diff</th>',
     fixed = TRUE
   )
 })
@@ -373,4 +373,64 @@ test_that("html = TRUE/path bypasses the Shiny app and writes a static diff tabl
   expect_true(file.exists(path))
   written <- paste(readLines(path, warn = FALSE), collapse = "\n")
   expect_match(written, "<!DOCTYPE html>", fixed = TRUE)
+})
+
+# Column ids of a reactable, in the order they are drawn.
+table_ids <- function(table) vapply(table$x$tag$attribs$columns, `[[`, "", "id")
+
+test_that("the raw input and any other columns sit between the rank and the comparison", {
+  data <- .gnaf_threshold_prepare(threshold_results())
+  vars <- .gnaf_threshold_vars(data)
+  maxes <- .gnaf_threshold_maxes(data, vars)
+  ids <- function(extra, pair = "std_match") {
+    out <- table_ids(.gnaf_threshold_table(data, pair, jsdiffr::diff_chars, extra, vars, maxes))
+    out <- out[!out %in% c(".selection", ".details")]
+    out[seq_len(match("diff", out))]
+  }
+  expect_identical(ids("input_raw"),
+                   c("input_id", "match_rank", "input_raw", "input_standardised", "address_label", "diff"))
+  # The order picked is the order shown.
+  expect_identical(ids(c("extra_col", "input_raw")),
+                   c("input_id", "match_rank", "extra_col", "input_raw", "input_standardised", "address_label", "diff"))
+  # A column already being compared is not repeated.
+  expect_identical(ids(c("input_raw", "input_standardised"), "raw_match"),
+                   c("input_id", "match_rank", "input_standardised", "input_raw", "address_label", "diff"))
+  expect_identical(ids(character()), c("input_id", "match_rank", "input_standardised", "address_label", "diff"))
+})
+
+test_that("extra_cols sets the starting columns and the static page's columns", {
+  x <- threshold_results()
+  expect_error(gnaf_threshold_filter(x, extra_cols = "nope", run = FALSE), "not in 'x': nope")
+  expect_error(gnaf_threshold_filter(x, extra_cols = 1, run = FALSE), "must be column names")
+  expect_s3_class(gnaf_threshold_filter(x, extra_cols = NULL, run = FALSE), "shiny.appobj")
+
+  page <- gnaf_threshold_filter(x, html = TRUE, run = FALSE)
+  expect_match(page, '<th data-type="text">Raw input</th><th data-type="text">Standardised</th>', fixed = TRUE)
+  expect_match(page, "<td>10 Main Rd, Brisbane QLD 4000</td><td>10 MAIN ROAD, BRISBANE QLD 4000</td>", fixed = TRUE)
+
+  x[1L, input_raw := "<b>1 Main & Co"]
+  x[2L, postcode := NA_integer_]
+  page <- gnaf_threshold_filter(x, html = TRUE, run = FALSE, extra_cols = c("postcode", "input_raw"))
+  expect_match(page, '<th data-type="num">Postcode</th><th data-type="text">Raw input</th>', fixed = TRUE)
+  expect_match(page, "<td>4000</td><td>&lt;b&gt;1 Main &amp; Co</td>", fixed = TRUE)
+  expect_match(page, "<td></td><td>5 Old St, St Lucia QLD 4067</td>", fixed = TRUE)
+  count <- function(what) lengths(regmatches(page, gregexpr(what, page)))
+  expect_identical(count("<col style|<col>"), count("<th data-type"))
+
+  page <- gnaf_threshold_filter(x, html = TRUE, run = FALSE, extra_cols = NULL)
+  expect_false(grepl("Raw input", page, fixed = TRUE))
+})
+
+test_that("several extra columns can be picked in the running app", {
+  expect_identical(c("a", "b") %||% "z", c("a", "b"))
+  expect_identical("" %||% "z", "z")
+  expect_identical(character() %||% "z", "z")
+  x <- threshold_results()
+  shiny::testServer(gnaf_threshold_filter(x, run = FALSE), {
+    session$setInputs(matched_only = TRUE, top_rank_only = FALSE, diff_pair = "std_match",
+                      diff_granularity = "diff_chars", extra_cols = c("extra_col", "input_raw"))
+    session$elapse(.GNAF_THRESHOLD_DEBOUNCE_MS + 50)
+    expect_match(as.character(output$in_table), "extra_col", fixed = TRUE)
+    expect_match(as.character(output$out_table), "Raw input", fixed = TRUE)
+  })
 })

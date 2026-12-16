@@ -242,10 +242,12 @@ document.addEventListener("click", function (e) {
     });
     return '<span class="g-chips">' + out.join("") + "</span>";
   }
-  function address(cell) {
+  // The input goes beneath the match unless it has a column of its own.
+  function address(cell, withInput) {
     var r = cell.row;
-    return '<div><div class="g-addr">' + esc(r.matched ? (missing(cell.value) ? "\u2014" : cell.value) : "No match") +
-      '</div><div class="g-addr-in">' + esc(missing(r.input_raw) ? "(address ID only)" : r.input_raw) + "</div></div>";
+    var match = '<div class="g-addr">' + esc(r.matched ? (missing(cell.value) ? "\u2014" : cell.value) : "No match") + "</div>";
+    if (!withInput) return match;
+    return "<div>" + match + '<div class="g-addr-in">' + esc(missing(r.input_raw) ? "(address ID only)" : r.input_raw) + "</div></div>";
   }
   function action(cell) {
     var r = cell.row;

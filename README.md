@@ -296,6 +296,10 @@ gnaf_threshold_filter(results)
 #> ...
 ```
 
+The tables show the raw input beside the comparison. To show other columns of
+your results there, pick them under "Compare" in the app or name them, for
+example `extra_cols = c("input_raw", "source")`.
+
 The text similarity columns come from `gnaf_text_scores()`; when a threshold on
 one of them is active the printed code wraps the result in that call
 (`gnaf_text_scores(results)[... & jarowinkler_score >= 85]`) so it runs as-is.
