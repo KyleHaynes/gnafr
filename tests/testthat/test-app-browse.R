@@ -1,0 +1,77 @@
+# Never read or write the real saved options or last folder while testing.
+options(gnafr.app_options_file = file.path(tempdir(), "gnafr-test-app-options.rds"),
+        gnafr.app_browse_file = file.path(tempdir(), "gnafr-test-browse-folder.rds"))
+
+browse_folder <- function() {
+  dir <- tempfile("browse-")
+  dir.create(file.path(dir, "states", "old & co"), recursive = TRUE)
+  dir.create(file.path(dir, ".hidden"))
+  con <- gnaf_connect(file.path(dir, "qld.duckdb"))
+  gnaf_init(con)
+  gnaf_disconnect(con)
+  file.create(file.path(dir, c("older.DB", "addresses.csv", "qld.duckdb.wal")))
+  Sys.setFileTime(file.path(dir, "older.DB"), as.POSIXct("2020-01-01"))
+  .app_slash(dir)
+}
+
+test_that("a folder lists its subfolders and lookup files, newest first", {
+  dir <- browse_folder()
+  on.exit(unlink(dir, recursive = TRUE))
+  x <- .app_list_folder(dir)
+  expect_identical(x$files$name, c("qld.duckdb", "older.DB"))
+  expect_identical(x$folders, "states")
+  expect_identical(x$up, dirname(dir))
+  html <- as.character(.app_browse_ui(x, list("Home folder" = dir)))
+  expect_match(html, paste0('data-gnafr-browse-pick="', dir, '/qld.duckdb"'), fixed = TRUE)
+  expect_match(html, paste0('data-gnafr-browse-go="', dir, '/states"'), fixed = TRUE)
+  expect_false(grepl("addresses.csv", html, fixed = TRUE))
+
+  inner <- .app_list_folder(file.path(dir, "states"))
+  expect_false(grepl("old & co", as.character(.app_browse_ui(inner, list())), fixed = TRUE))
+  empty <- .app_list_folder(file.path(dir, "states", "old & co"))
+  expect_identical(nrow(empty$files), 0L)
+  expect_match(as.character(.app_browse_ui(empty, list())), "No lookups here", fixed = TRUE)
+
+  gone <- .app_list_folder(file.path(dir, "gone"))
+  expect_match(as.character(.app_browse_ui(gone, list())), "Can('|&#39;)t open this folder")
+  expect_identical(gone$up, dir)
+})
+
+test_that("browsing starts at the typed path, the nearest folder above it, or the last one used", {
+  dir <- browse_folder()
+  on.exit(unlink(dir, recursive = TRUE))
+  expect_identical(.app_browse_start(file.path(dir, "qld.duckdb"), NULL), dir)
+  expect_identical(.app_browse_start(dir, NULL), dir)
+  expect_identical(.app_browse_start(file.path(dir, "not", "here", "x.duckdb"), NULL), dir)
+  expect_identical(.app_browse_start("", dir), dir)
+  expect_identical(.app_browse_start("x.duckdb", dir), .app_slash(getwd()))
+  expect_identical(.app_browse_start(NULL, NULL), .app_slash(getwd()))
+  file <- tempfile(fileext = ".rds")
+  expect_null(.app_recall_folder(file))
+  .app_remember_folder(dir, file)
+  expect_identical(.app_recall_folder(file), dir)
+  .app_remember_folder(file.path(dir, "gone"), file)
+  expect_null(.app_recall_folder(file))
+  expect_true(all(dir.exists(utils::head(.app_drives(), 1L))))
+})
+
+test_that("a lookup found by browsing is opened, and a missing one leaves things as they are", {
+  dir <- browse_folder()
+  on.exit(unlink(dir, recursive = TRUE))
+  path <- file.path(dir, "qld.duckdb")
+  shiny::testServer(gnaf_app(mode = "work", run = FALSE), {
+    session$setInputs(db_path = dir, read_only = TRUE)
+    session$setInputs(browse_lookup = 1L)
+    expect_identical(browsing()$dir, dir)
+    session$setInputs(browse_go = file.path(dir, "states"))
+    expect_identical(browsing()$folders, "old & co")
+    expect_null(current_con())
+    session$setInputs(browse_pick = file.path(dir, "gone.duckdb"))
+    expect_null(current_con())
+    session$setInputs(browse_pick = path)
+    expect_true(connection_info()$connected)
+    expect_identical(connection_info()$path, path)
+    expect_true(connection_info()$read_only)
+    expect_identical(.app_recall_folder(), dir)
+  })
+})

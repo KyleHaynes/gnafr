@@ -173,18 +173,22 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
       b <- if (!is.null(review)) review$active()
       a %||% b
     })
-    shiny::observeEvent(input$connect, {
-      shiny::req(is.null(busy()), nzchar(trimws(input$db_path %||% "")))
+    replace_lookup <- function(path) {
       batch$clear()
       inspection(NULL)
       release_connection()
-      if (open(trimws(input$db_path), isTRUE(input$read_only))) {
+      if (open(path, isTRUE(input$read_only))) {
         shiny::showNotification("Database open.", type = "message")
-        record_connect(trimws(input$db_path), isTRUE(input$read_only))
+        record_connect(path, isTRUE(input$read_only))
       } else {
         shiny::showNotification(connection_info()$status, type = "error", duration = NULL)
       }
+    }
+    shiny::observeEvent(input$connect, {
+      shiny::req(is.null(busy()), nzchar(trimws(input$db_path %||% "")))
+      replace_lookup(trimws(input$db_path))
     })
+    browsing <- .app_browse_server(input, output, session, busy, replace_lookup)
 
     match_options <- shiny::reactive({
       opts <- .app_match_options(input)
@@ -310,7 +314,11 @@ gnaf_app <- function(con = NULL, db_path = NULL, mode = c("ask", "work", "test")
           shiny::tags$p("gnafr matches against a DuckDB file built from G-NAF. Open one you have built, or type a new file name and build it on the Database page."),
           shiny::tags$p("In R: ", shiny::tags$code("gnaf_app(db_path = \"C:/data/gnaf_qld.duckdb\")"), " opens it for you."))),
         bslib::card_body(
-          ctl(shiny::textInput, "db_path", "Database file", value = db_path %||% "", placeholder = "C:/data/gnaf_qld.duckdb"),
+          shiny::div(class = "g-path-row",
+            ctl(shiny::textInput, "db_path", "Database file", value = db_path %||% "", placeholder = "C:/data/gnaf_qld.duckdb",
+                width = "100%"),
+            .app_locked(ctl(shiny::actionButton, "browse_lookup", "Browse", icon = shiny::icon("folder-open"),
+                            class = "btn-outline-primary"))),
           shiny::div(class = "g-row",
             .app_locked(ctl(shiny::actionButton, "connect", "Open", icon = shiny::icon("plug"), class = "btn-primary")),
             ctl(shiny::checkboxInput, "read_only", "Read-only", FALSE)),

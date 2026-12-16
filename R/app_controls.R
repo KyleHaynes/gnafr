@@ -8,6 +8,7 @@
     more = c("Enter the full path, for example C:/data/gnaf_qld.duckdb. To build a new lookup, enter a path that does not exist yet, connect, then use Build on this page.")),
   read_only = list(tip = "Open the database without the right to change it.",
     more = c("Use this when another R session already has the database open: DuckDB lets several sessions read one file, but only one write to it. Matching works read-only, but the match cache is not updated and the Database page cannot change anything.")),
+  browse_lookup = list(tip = "Find a lookup file."),
   connect = list(tip = "Open the database at this path. Any open database is closed first."),
   inspect_address = list(tip = "Type one address as you would write it. Press Enter to search, or / from anywhere to jump here."),
   inspect_pid = list(tip = "Optional: a G-NAF address ID such as GAQLD155009319. It is looked up directly."),

@@ -345,6 +345,23 @@ ol.g-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direct
 .g-import { margin-top: 8px; }
 .g-import-head { margin-top: 6px; max-height: 230px; overflow: auto; }
 
+/* Open a lookup. */
+.g-path-row { display: flex; gap: 8px; align-items: flex-end; }
+.g-path-row > :first-child { flex: 1; min-width: 0; }
+.g-path-row > :last-child { padding-bottom: 16px; white-space: nowrap; }
+.g-browse-places { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.g-browse-here { margin-bottom: 6px; word-break: break-all; }
+.g-browse { max-height: 50vh; overflow-y: auto; border: 1px solid var(--bs-border-color, #e2e8f0); border-radius: 6px;
+  margin-bottom: 8px; }
+.g-browse-item { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border: 0; background: transparent;
+  color: inherit; padding: 6px 10px; font-size: .88rem; }
+.g-browse-item:hover, .g-browse-item:focus-visible { background: var(--bs-tertiary-bg, #f1f5f9); }
+.g-browse-item i, .g-browse-item svg { width: 16px; flex: none; color: var(--g-muted, #64748b); }
+.g-browse-item.file { font-weight: 600; }
+.g-browse-item.file i, .g-browse-item.file svg { color: var(--g-accent, #0f8a5f); }
+.g-browse-item .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.g-browse-item .m { color: var(--g-muted, #64748b); font-size: .78rem; font-weight: 400; white-space: nowrap; }
+
 /* Review: queue, record and map. */
 .g-review-bar .g-filters { align-items: flex-end; }
 .g-queue { display: flex; flex-direction: column; gap: 2px; max-height: 620px; overflow-y: auto; margin-bottom: 8px; }

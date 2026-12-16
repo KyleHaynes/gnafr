@@ -373,6 +373,16 @@ document.addEventListener("click", function (e) {
   };
 })();
 
+// ---- Browse for a lookup.
+document.addEventListener("click", function (e) {
+  var item = e.target.closest ? e.target.closest("[data-gnafr-browse-go], [data-gnafr-browse-pick]") : null;
+  if (!item || !window.Shiny || !Shiny.setInputValue) return;
+  e.preventDefault();
+  var file = item.getAttribute("data-gnafr-browse-pick");
+  if (file !== null) Shiny.setInputValue("browse_pick", file, { priority: "event" });
+  else Shiny.setInputValue("browse_go", item.getAttribute("data-gnafr-browse-go"), { priority: "event" });
+});
+
 // ---- Review: the queue, candidates, recent projects and the keys.
 (function () {
   function send(id, value) {
