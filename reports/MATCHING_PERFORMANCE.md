@@ -4,6 +4,86 @@ These benchmarks describe the database snapshot, package version and workload
 used for each run. See the [deterministic lookup guide](DETERMINISTIC_LOOKUPS.md)
 for measurements of the current lookup tables and rebuild instructions.
 
+## Addresses with a state but no postcode, 15 December 2026 (#72)
+
+With no postcode, the whole state is searched. Three parts of that search did
+work that could not change the answer:
+
+- **Comparing street names.** Each input was compared with every street in
+  every postcode (114,283 in Queensland). Without a postcode a name scores the
+  same wherever it is, so each distinct pair of names (46,788 street names) is
+  now compared once. Names with too many different letters to qualify are
+  discarded first, by counting letters (`.name_letter_limits()`).
+- **Looking for the street under another number.** Every address on any street
+  of that name in the state was scored. With no postcode and a number that
+  doesn't agree, the score can't reach the cutoff of 60 (58 at most), so only
+  addresses whose number can earn something are scored.
+- **Rows with no street, number or lot** (`QLD`, `BRISBANE QLD`). Every address
+  in the state was scored, twice. Such a row can't reach the cutoff, so it is
+  no longer scored. It still reports `below_min_score`.
+
+Queensland lookup (14.0 million rows), read-only, cache off, default settings,
+`development` at 394c1a0 against the change. Median of three whole runs each,
+alternating, after a warm-up:
+
+| Inputs | Before | After |
+|---|---:|---:|
+| 10,000 misspelled, no postcode | 83.9 s | 21.3 s |
+| 2,000 messy, no postcode | 18.6 s | 8.4 s |
+| 20,000 misspelled, with postcode | 16.5 s | 16.5 s |
+| 2,423 exact labels | 2.6 s | 2.6 s |
+| 10,000 with units, each written five times | 9.2 s | 9.2 s |
+
+Seven short rows such as `BRISBANE QLD`, `UNIT 3 QLD` and `ROAD QLD`, one run
+each: 978 s before, 4.3 s after.
+
+The 70,000-address test (`reports/2026-12-15 70k speed test.R`), one run of
+each version, one straight after the other: 204.2 s → 36.9 s when about 15% of
+the addresses are hard and have no postcode. The two sets with postcodes took
+the same time (35.2 s and 35.8 s; 20.8 s and 20.9 s).
+
+**Answers:** every column of every row was identical in all of these, and for
+addresses with no suburb, no number or a number that doesn't exist (150 each),
+five candidates per address (`max_results = 5, min_score = 40`), the legacy
+scoring, and cutoffs of 20, 35 and 45. On 17.8 million pairs of names, the
+letter count discarded none that qualified.
+
+**Still slow:** at a very low cutoff, rows with no street can reach it, so they
+are scored against the whole state as before. The same seven rows, one run
+each: 506 s before and 53 s after at a cutoff of 35, but 503 s and 557 s at 20.
+The app's "Find something for everything" setting uses a cutoff of 0.
+
+## Does a missing postcode explain the slow run? 16 December 2026 (#60, #72)
+
+Yes. Measured on a slower server (16 GB memory limit, no main-machine
+tuning), Queensland from the November 2026 G-NAF Standard download (without
+PLI), read-only, cache off, default settings, after a warm-up. The three
+70,000-address sets from `reports/2026-12-15 70k speed test.R`, `development`
+at 394c1a0 (before) against 3e01f95 (after), alternating:
+
+| Set | Before | After |
+|---|---:|---:|
+| 1. All misspelled | 81.3 s (1 run) | 81.0 s (median of 3) |
+| 2. About 85% quick, all postcodes | 46.6 s (1 run) | 47.2 s (median of 3) |
+| 3. Same addresses, but the 30% misspelled have no postcode | 514.9 s (1 run) | 91.5 s (median of 3) |
+
+Sets 2 and 3 hold the same addresses; only the postcodes differ. Before #72
+dropping them made the run 11 times slower (47 s to 515 s). Now it is 1.9
+times slower (47 s to 92 s). This is the run-to-run variation in #60: the
+speed depends on how many addresses have no postcode and don't match quickly
+(10,289 of 70,000 here).
+
+Only one "before" run of set 3 finished. The old code needs more than this
+server's 16 GB on that set, and the system stopped three further attempts. A
+10,000-address slice of set 3 fits, so it was run three times each, alternating:
+
+| Inputs | Before | After |
+|---|---:|---:|
+| 10,000 of set 3 | 63.9, 65.4, 64.2 s (median 64.2) | 26.3, 26.3, 26.2 s (median 26.3) |
+
+All columns of every row were identical before and after in all three pairs.
+Sets 1 and 2 are within 1% of each other, so there is no regression.
+
 ## Addresses with missing parts, 12 December 2026
 
 `dev/benchmark_edge_cases.R` samples 2,000 real principal addresses (a third

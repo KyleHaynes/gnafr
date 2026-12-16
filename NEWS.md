@@ -1,3 +1,104 @@
+# gnafr (unreleased)
+
+## Documentation
+
+- The README now explains the current match scores and points to this file
+  for release notes. The setup guides use the full G-NAF Standard download.
+  ([#67](https://github.com/KyleHaynes/gnafr/issues/67))
+
+## Geocoder app
+
+- Starting the app with a database (`gnaf_app(db_path = ...)`, as the quick
+  start does) opens it again. Before, it started with no database and you had
+  to press Open. ([#62](https://github.com/KyleHaynes/gnafr/issues/62))
+- Running batches in the background can now be switched on or off on the
+  Settings page, where you can also set how many addresses are matched at a
+  time, with tips on speed, progress and your computer's limits.
+  ([#65](https://github.com/KyleHaynes/gnafr/issues/65))
+- The Batch page now opens ready for a CSV file. Pasting addresses is one
+  click away. ([#53](https://github.com/KyleHaynes/gnafr/issues/53))
+- Pressing Match addresses, Search, Build or Add the PLI now shows straight
+  away that the button was pressed, and it can't be pressed twice. A batch also
+  says what it is doing while you wait. ([#54](https://github.com/KyleHaynes/gnafr/issues/54))
+- In an opened Batch result, and in the other small tables, the headings now
+  line up with their columns. ([#59](https://github.com/KyleHaynes/gnafr/issues/59))
+- Batch now takes RDS files as well as CSV. It shows the file's first rows so
+  you can check it was read correctly, and you pick the address column (and
+  an ID column) yourself. Your pick is remembered for files with the same
+  columns. A new download gives your whole file back, in its own order, with
+  the best match added in columns starting `gnafr_`, as CSV, RDS or Parquet.
+  ([#56](https://github.com/KyleHaynes/gnafr/issues/56))
+- A new **Review** page takes a file from start to finish: geocode it, go
+  through the addresses that need a look one at a time with the candidates on
+  a map, and export your rows with every decision. It saves as you go, so you
+  can stop and pick up where you left off; in R, see `?gnaf_project`.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- On the Review page you can now filter to ties and close calls, put rows with
+  the same problem together, and apply one decision to all the rows like it
+  in one step (one Undo takes it back). The map can show every row the filter
+  shows, and filters can be saved.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- When a row finds nothing or the wrong thing, you can fix the address and
+  search again, look up a G-NAF ID, list nearby house numbers or the same
+  street in other suburbs, or click the map to place it by hand. **Geocode
+  again** re-matches every row nobody has decided, for example after building
+  a newer lookup. ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- A row you placed by hand can be added to the lookup as a custom address,
+  after you check its parts, so the same address matches next time.
+  ([#57](https://github.com/KyleHaynes/gnafr/issues/57))
+- The results tables now show the **raw input**, your address exactly as it was
+  written, in its own column: in the threshold filter (the app and its web
+  page) and on the Batch page. You can show other columns next to it, in the
+  order you like. If you saved your own Batch columns, add Raw input under
+  Options. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
+- A Browse button under Open a lookup finds the database file for you.
+  ([#74](https://github.com/KyleHaynes/gnafr/issues/74))
+- Picking two or more extra columns in the threshold filter no longer makes its
+  tables disappear. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
+
+## Boundary layers
+
+- The Database page lists 32 Queensland boundary layers (SA1 to SA4, council
+  areas, school catchments, electorates, police and health regions and more),
+  with their publisher and licence. Pick some to download and add, or add a
+  boundary file of your own. ([#25](https://github.com/KyleHaynes/gnafr/issues/25), [#58](https://github.com/KyleHaynes/gnafr/issues/58))
+- Once a layer is added, matches can carry each address's area, with a note
+  when it is uncertain: near a boundary, in two overlapping areas, or a tie
+  whose candidates fall in different areas. Batch counts these per layer.
+  ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
+- On the Review page you can draw layers on the map, see each candidate's
+  areas, and see whether a tie crosses a boundary, so you know when it matters
+  which one you pick. You can also show only those ties, or only the rows in
+  the areas you pick. ([#58](https://github.com/KyleHaynes/gnafr/issues/58))
+
+## Speed
+
+- Addresses without a postcode now match about 4 times faster. Rows with only
+  a state or suburb, such as `BRISBANE QLD`, no longer hold up a batch: a few
+  of them could take many minutes. The answers are the same.
+  ([#72](https://github.com/KyleHaynes/gnafr/issues/72))
+- For addresses without a postcode, the geocoder searches each street once
+  per state. In a 3,000-address test with street typos,
+  the median fell from 16.61 to 14.10 seconds with the same matches.
+  ([#72](https://github.com/KyleHaynes/gnafr/issues/72))
+
+## Reading addresses
+
+- A suburb written with `EST` for East, West, Nest or Estate, such as
+  `BURPENGARY EST`, `CROWS EST` or `RAILWAY EST`, now finds the right suburb.
+  Before, it usually found nothing. When two suburbs fit, the address goes to
+  review. ([#66](https://github.com/KyleHaynes/gnafr/issues/66))
+- The geocoder can read a trailing suburb initial such as `BURPENGARY E` as
+  `BURPENGARY EAST` when the street and house number fit the postcode or state.
+  ([#68](https://github.com/KyleHaynes/gnafr/issues/68))
+- A lot and plan written with a slash, such as `Lot 7/SP12345`, stay separate
+  from the street. The geocoder sends the match to review when it cannot
+  verify the lot and plan.
+  ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+- A copied slash (`3／25`) or a backslash (`3\25`) between a unit and house
+  number now keeps the unit when matching the address.
+  ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+
 # gnafr 2026.12.13.02
 
 ## Geocoder app
@@ -219,7 +320,7 @@
 
 - Old cached results are no longer reused after the scoring rules changed.
   ([#8](https://github.com/KyleHaynes/gnafr/issues/8))
-- Loading the GNAF Core CSV now marks alias addresses as aliases and writes
+- Loading a flat G-NAF CSV now marks alias addresses as aliases and writes
   street types in full (STREET, not ST), so exact lookups find them.
   ([#10](https://github.com/KyleHaynes/gnafr/issues/10))
 - Our accuracy test now uses fixed test addresses and no longer counts some

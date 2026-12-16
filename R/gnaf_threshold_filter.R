@@ -17,6 +17,10 @@
 #' Flagging a row excludes its whole `input_id` (every rank for that input),
 #' which is what a false positive usually means in practice.
 #'
+#' Both tables show the raw input beside the comparison. Use `extra_cols`, or
+#' the column picker under "Compare" in the app, to show any other columns of
+#' `x` there as well, in the order you choose.
+#'
 #' \strong{Large results} (hundreds of thousands of rows): the app window opens
 #' immediately and shows a progress bar while [gnaf_text_scores()] computes -
 #' this is the one step whose cost scales with `nrow(x)` and previously ran
@@ -68,6 +72,11 @@
 #'   [shiny::shinyApp()] object. When `html` is set, `run = TRUE` writes (and
 #'   maybe opens) the file and returns its path invisibly, while `run = FALSE`
 #'   returns the rendered HTML as a string instead of writing anything.
+#' @param extra_cols Names of columns of `x` to show between the rank and the
+#'   comparison, in order. Default `"input_raw"`, the address exactly as it was
+#'   given; use for example `c("input_raw", "source", "confidence")` for more,
+#'   or `NULL` for none. A column already in the table is not repeated. In the
+#'   app this is only the starting choice; with `html` it is what the page shows.
 #' @return Invisibly, an object of class `gnaf_threshold_filter`: a list with
 #'   `code` (`$data.table` and `$dplyr`, each holding `in_scope` and
 #'   `out_of_scope` snippets), `conditions`, `thresholds`, `matched_only`,
@@ -84,6 +93,9 @@
 #' # 500k+ rows, component scores only:
 #' gnaf_threshold_filter(results, text_scores = FALSE)
 #'
+#' # Show other columns beside the raw input:
+#' gnaf_threshold_filter(results, extra_cols = c("input_raw", "source", "postcode"))
+#'
 #' # Lightweight static diff table for a very large result, opened in browser:
 #' gnaf_threshold_filter(results, html = TRUE)
 #' }
@@ -91,7 +103,8 @@
 gnaf_threshold_filter <- function(x, name = deparse(substitute(x)),
                                   max_rows = 200L, text_scores = TRUE,
                                   plot_sample = 50000L, html = FALSE,
-                                  launch.browser = interactive(), run = TRUE) {
+                                  launch.browser = interactive(), run = TRUE,
+                                  extra_cols = "input_raw") {
   name <- paste(name, collapse = "")
 
   if (!is.data.table(x)) stop("'x' must be a data.table returned by gnaf_match()")
@@ -102,12 +115,18 @@ gnaf_threshold_filter <- function(x, name = deparse(substitute(x)),
     stop("'x' is missing columns required by the app: ",
          paste(missing_cols, collapse = ", "))
   }
+  if (!is.null(extra_cols) && (!is.character(extra_cols) || anyNA(extra_cols)))
+    stop("'extra_cols' must be column names of 'x', or NULL", call. = FALSE)
+  extra_cols <- unique(as.character(extra_cols))
+  unknown <- setdiff(extra_cols, names(x))
+  if (length(unknown) > 0L)
+    stop("'extra_cols' has columns that are not in 'x': ", paste(unknown, collapse = ", "), call. = FALSE)
   html_ok <- (is.logical(html) && length(html) == 1L && !is.na(html)) ||
     (is.character(html) && length(html) == 1L && !is.na(html) && nzchar(html))
   if (!html_ok) stop("'html' must be TRUE, FALSE, or a single file path", call. = FALSE)
 
   if (!isFALSE(html)) {
-    page <- .gnaf_threshold_html_page(x, name)
+    page <- .gnaf_threshold_html_page(x, name, extra_cols = extra_cols)
     if (!isTRUE(run)) return(page)
     path <- if (is.character(html)) html else tempfile("gnafr_diff_", fileext = ".html")
     writeLines(page, path, useBytes = TRUE)
@@ -133,11 +152,10 @@ gnaf_threshold_filter <- function(x, name = deparse(substitute(x)),
   # If x already carries the text columns, the snippet need not recompute them.
   wrap_text <- isTRUE(text_scores) && !all(.GNAF_TEXT_VARS %in% names(x))
   original_cols <- names(x)
-  extra_choices <- setdiff(
-    original_cols,
-    c("input_id", "match_rank", "matched", "input_raw", "input_standardised",
-      "address_label", vars)
-  )
+  # The pair being compared is left out of the extra columns when drawn, so all
+  # three forms of the address can be offered whatever the comparison.
+  extra_choices <- setdiff(original_cols, c("input_id", "match_rank", vars))
+  extra_cols <- intersect(extra_cols, extra_choices)
 
   slider <- function(var) {
     shiny::sliderInput(
@@ -181,8 +199,8 @@ gnaf_threshold_filter <- function(x, name = deparse(substitute(x)),
           shiny::radioButtons(
             "diff_pair", "Diff columns",
             choices = c(
-              "Input vs Standardised" = "raw_std",
-              "Input vs Matched address" = "raw_match",
+              "Raw input vs Standardised" = "raw_std",
+              "Raw input vs Matched address" = "raw_match",
               "Standardised vs Matched address" = "std_match"
             ),
             selected = "std_match"
@@ -193,10 +211,10 @@ gnaf_threshold_filter <- function(x, name = deparse(substitute(x)),
             selected = "diff_chars", inline = TRUE
           ),
           shiny::selectizeInput(
-            "extra_cols", "Additional columns",
-            choices = stats::setNames(extra_choices, vapply(extra_choices, .gnaf_pretty_colname, character(1))),
+            "extra_cols", "Columns beside the comparison (drag to reorder)",
+            choices = .gnaf_col_choices(extra_choices, extra_cols), selected = extra_cols,
             multiple = TRUE,
-            options = list(placeholder = "None")
+            options = list(placeholder = "None", plugins = list("remove_button", "drag_drop"))
           )
         )
       ),
@@ -653,8 +671,10 @@ print.gnaf_threshold_filter <- function(x, ...) {
 # .gnaf_diff_pair_columns() (defined in app.R) so the diff markup and colours
 # match the interactive app's own diff column exactly.
 .gnaf_threshold_html_page <- function(x, name, pair = "std_match",
-                                      method_fn = jsdiffr::diff_chars) {
+                                      method_fn = jsdiffr::diff_chars,
+                                      extra_cols = "input_raw") {
   pair_cols <- .gnaf_diff_pair_columns(pair)
+  extra_cols <- setdiff(extra_cols, c("input_id", "match_rank", "total_score", pair_cols$left, pair_cols$right))
   display <- copy(x)
   setorder(display, input_id, match_rank, na.last = TRUE)
 
@@ -664,12 +684,19 @@ print.gnaf_threshold_filter <- function(x, ...) {
   ranks <- display$match_rank
   totals <- display$total_score
 
+  extra_cells <- rep("", nrow(display))
+  for (col in extra_cols) {
+    value <- as.character(display[[col]])
+    extra_cells <- paste0(extra_cells, "<td>", .gnaf_html_escape(fifelse(is.na(value), "", value)), "</td>")
+  }
+
   rows <- vapply(seq_along(left), function(i) {
     sprintf(
-      "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
+      "<tr><td>%s</td><td>%s</td><td>%s</td>%s<td>%s</td><td>%s</td><td>%s</td></tr>",
       .gnaf_html_escape(ids[i]),
       if (is.na(ranks[i])) "-" else ranks[i],
       if (is.na(totals[i])) "-" else totals[i],
+      extra_cells[i],
       .gnaf_html_escape(if (is.na(left[i])) "" else left[i]),
       .gnaf_html_escape(if (is.na(right[i])) "" else right[i]),
       .gnaf_diff_cell(left[i], right[i], method_fn)
@@ -696,6 +723,9 @@ print.gnaf_threshold_filter <- function(x, ...) {
   header <- paste0(
     '<th data-type="num">Input ID</th><th data-type="num">Rank</th>',
     '<th data-type="num">Total score</th>',
+    paste0(sprintf('<th data-type="%s">%s</th>',
+                   vapply(extra_cols, function(col) if (is.numeric(display[[col]])) "num" else "text", character(1)),
+                   .gnaf_html_escape(vapply(extra_cols, .gnaf_pretty_colname, character(1)))), collapse = ""),
     '<th data-type="text">', .gnaf_html_escape(pair_cols$left_label), "</th>",
     '<th data-type="text">', .gnaf_html_escape(pair_cols$right_label), "</th>",
     '<th data-type="none">Diff</th>'
@@ -705,7 +735,9 @@ print.gnaf_threshold_filter <- function(x, ...) {
   # space is left over.
   colgroup <- paste0(
     '<colgroup><col style="width:70px"><col style="width:60px">',
-    '<col style="width:90px"><col style="width:220px"><col style="width:220px"><col></colgroup>'
+    '<col style="width:90px">',
+    paste0(sprintf('<col style="width:%dpx">', as.integer(vapply(extra_cols, .gnaf_col_width, numeric(1)) + 20)), collapse = ""),
+    '<col style="width:220px"><col style="width:220px"><col></colgroup>'
   )
   table_html <- paste0(
     '<div class="table-scroll"><table class="diff-table">', colgroup,
@@ -848,18 +880,18 @@ print.gnaf_threshold_filter <- function(x, ...) {
 .gnaf_threshold_table <- function(table_data, pair, method_fn, extra_cols, vars,
                                   maxes, show_flagged = FALSE) {
   pair_cols <- .gnaf_diff_pair_columns(pair)
-  extra_cols <- setdiff(extra_cols, c(pair_cols$left, pair_cols$right))
+  extra_cols <- setdiff(intersect(extra_cols, names(table_data)), c(pair_cols$left, pair_cols$right, vars))
   component_vars <- setdiff(vars, .GNAF_TEXT_VARS)
   text_vars <- intersect(vars, .GNAF_TEXT_VARS)
   shown <- c(
-    "input_id", "match_rank", pair_cols$left, pair_cols$right,
-    extra_cols, component_vars, text_vars,
+    "input_id", "match_rank", extra_cols, pair_cols$left, pair_cols$right,
+    component_vars, text_vars,
     if (show_flagged) "flagged"
   )
   shown <- unique(intersect(shown, names(table_data)))
   display <- table_data[, shown, with = FALSE]
   display[, diff := ""]
-  setcolorder(display, c("input_id", "match_rank", pair_cols$left, pair_cols$right, "diff"))
+  setcolorder(display, c("input_id", "match_rank", extra_cols, pair_cols$left, pair_cols$right, "diff"))
 
   diff_cell <- function(value, index) {
     row <- table_data[index, ]
@@ -877,7 +909,7 @@ print.gnaf_threshold_filter <- function(x, ...) {
     vars
   )
   extra_defs <- stats::setNames(
-    lapply(extra_cols, function(col) reactable::colDef(name = .gnaf_pretty_colname(col), minWidth = 120)),
+    lapply(extra_cols, function(col) reactable::colDef(name = .gnaf_pretty_colname(col), minWidth = .gnaf_col_width(col))),
     extra_cols
   )
   pair_defs <- stats::setNames(

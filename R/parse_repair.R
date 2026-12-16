@@ -162,3 +162,75 @@
   set(parsed, fix, "in_locality", sub("^[A-Z]+ ", "", parsed$in_locality[fix]))
   invisible(NULL)
 }
+
+# "BURPENGARY EST", "RAILWAY EST", "CROWS EST": a short word in a suburb that
+# stands for one of several words (EST is ESTATE, or EAST, WEST or NEST with a
+# letter missing). A spelling check cannot choose: EST is as close to EAST as
+# to WEST. The lookup can. Each reading is tried, and kept when it is a suburb
+# the postcode has, holding the street (and the house number, when one was
+# written). One reading that fits replaces the suburb. When several fit
+# (BUNDABERG EAST and BUNDABERG WEST both have 38 QUAY STREET), the suburb is
+# dropped so the postcode finds them all and the tie goes to review, instead
+# of one being accepted. A suburb as written that exists is left alone (EC-017, #66).
+.repair_locality_short_word <- function(con, parsed) {
+  est <- "(^| )EST(?= |$)"
+  direction <- " ([NSEW])$"
+  locality <- parsed$in_locality
+  idx <- which(!is.na(parsed$in_street_name) &
+    stringi::stri_detect_regex(locality, paste(est, direction, sep = "|")))
+  if (!length(idx)) return(invisible(NULL))
+  est_rows <- idx[stringi::stri_detect_regex(locality[idx], est)]
+  checks <- lapply(c("ESTATE", "EAST", "WEST", "NEST"), function(word) data.table(
+    row = est_rows, reading = stringi::stri_replace_all_regex(locality[est_rows], est, paste0("$1", word)),
+    initial = rep(FALSE, length(est_rows))))
+
+  # A trailing compass initial can also be literal text. Expand it only with
+  # a postcode or state, and an exact street/house in the expanded locality.
+  initial_rows <- setdiff(idx, est_rows)
+  initial_rows <- initial_rows[(!is.na(parsed$in_postcode[initial_rows]) |
+    !is.na(parsed$in_state[initial_rows])) &
+    !is.na(parsed$in_number_first[initial_rows])]
+  if (length(initial_rows)) {
+    written <- locality[initial_rows]
+    last <- substr(written, nchar(written), nchar(written))
+    full <- names(.LOCALITY_DIRECTION_CODES)[match(last, .LOCALITY_DIRECTION_CODES)]
+    checks[[length(checks) + 1L]] <- data.table(row = initial_rows,
+      reading = paste0(substr(written, 1L, nchar(written) - 1L), full), initial = TRUE)
+  }
+  checks <- rbindlist(checks)
+  if (!nrow(checks)) return(invisible(NULL))
+  checks[, `:=`(street = parsed$in_street_name[row], type = parsed$in_street_type[row],
+                written = locality[row], street_suffix = parsed$in_street_suffix[row],
+                number = as.integer(parsed$in_number_first[row]), postcode = as.integer(parsed$in_postcode[row]),
+                number_suffix = parsed$in_number_suffix[row], number_last = parsed$in_number_last[row],
+                state = parsed$in_state[row])]
+  duckdb::duckdb_register(con, "__gnafr_short_word__", checks, overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(con, "__gnafr_short_word__"), silent = TRUE), add = TRUE)
+  fits <- setDT(DBI::dbGetQuery(con, sprintf("
+    SELECT c.row, c.reading, bool_or(c.number IS NOT NULL AND g.number_first = c.number) AS has_number
+    FROM __gnafr_short_word__ c
+    JOIN gnaf_addresses g ON g.locality_name = c.reading AND g.street_name = c.street
+     AND (c.type IS NULL OR g.street_type = c.type)
+     AND (c.postcode IS NULL OR g.postcode = c.postcode)
+     AND (c.state IS NULL OR g.state = c.state)
+     AND (NOT c.initial OR (g.number_first = c.number
+       AND REGEXP_EXTRACT(%s, '^[0-9]+([A-Z]?)', 1) = COALESCE(c.number_suffix, '')
+       AND (c.number_last IS NULL OR g.number_last = c.number_last)
+       AND (c.street_suffix IS NULL OR g.street_suffix = c.street_suffix)))
+    WHERE NOT EXISTS (
+      SELECT 1 FROM gnaf_locality_index l WHERE l.locality_name = c.written
+        AND (c.postcode IS NULL OR l.postcode = c.postcode)
+        AND (c.state IS NULL OR l.state = c.state))
+    GROUP BY 1, 2", .candidate_number_token_sql())))
+  if (!nrow(fits)) return(invisible(NULL))
+  # With the number written, the readings that hold it; failing that, those
+  # with the street.
+  fits[, keep := if (any(has_number)) has_number else rep(TRUE, .N), by = row]
+  fits <- fits[keep == TRUE]
+  one <- fits[, if (.N == 1L) .(reading = reading), by = row]
+  if (nrow(one)) set(parsed, one$row, "in_locality", one$reading)
+  many <- setdiff(unique(fits$row), one$row)
+  many <- many[!is.na(parsed$in_postcode[many])]
+  if (length(many)) set(parsed, many, "in_locality", NA_character_)
+  invisible(NULL)
+}

@@ -8,16 +8,10 @@ contains every physical address in Australia — around 15 million records — e
 a unique persistent identifier, structured components (unit, street number, street
 name and type, locality, state, postcode), and a geocoded latitude/longitude.
 
-G-NAF is distributed in two forms:
-
-| Format | What it is | When to use it |
-|---|---|---|
-| **G-NAF Standard PSV** | The full raw product: dozens of pipe-delimited (`.psv`) tables (`ADDRESS_DETAIL`, `ADDRESS_ALIAS`, `STREET_LOCALITY_ALIAS`, `LOCALITY_ALIAS`, …) as Geoscape ships it internally. | Recommended — gets you official locality/street *alias* records (recognised alternative suburb or street names) and every published column. |
-| **G-NAF Core CSV** | A single, simplified, flattened CSV per state/national extract. | Simpler alternative — smaller and quicker when you don't need the official alias tables. |
-
-gnafr can load either ([`gnaf_load_psv()`](05-function-reference.qmd#gnaf_load_psv)
-for the raw PSV product, [`gnaf_load()`](05-function-reference.qmd#gnaf_load) for
-Core CSV) — see [Building a good lookup table](04-build-database.qmd) for how to choose.
+Use the **G-NAF Standard** download to build a gnafr database. Its pipe-delimited
+tables cover addresses, coordinates and official aliases for recognised
+alternative suburb and street names. See
+[Building a good lookup table](04-build-database.qmd).
 
 ## What problem does gnafr solve?
 
@@ -30,9 +24,8 @@ gnafr is built to take a **character vector of free-text addresses** — however
 — and return, for each one:
 
 - the **best matching G-NAF record(s)**, with full structured fields and coordinates
-- a **transparent 0–100 confidence score**, broken down by component (postcode,
-  suburb, street name, street type, number, flat), so you can decide what's
-  trustworthy and what needs a human to look at it
+- a **0–100 ladder confidence score** with the match level and a suggested
+  action, plus the individual address component scores for investigation
 - a record of *why* nothing matched, when nothing did
 
 It is explicitly designed for **bulk** use — hundreds of thousands of addresses in a
@@ -47,8 +40,8 @@ free the second time.
   rather than looping per address.
 - **DuckDB backend** — embedded (no server to run), columnar, and fast enough to
   scan millions of rows per query; the database file survives restarts.
-- **Confidence scoring** — every match carries `total_score` plus six per-component
-  scores, so callers can set their own bar for "trustworthy" per use case.
+- **Confidence scoring** — ladder `confidence` orders matches by agreement with
+  the input. `match_level` and `action` help identify results to review.
 - **Exact-label index** — inputs that are already G-NAF labels (or a common written
   variant of one) are resolved by a single indexed lookup, before parsing, which makes
   large batches of clean addresses many times faster.
@@ -76,8 +69,7 @@ free the second time.
 | File | Responsibility |
 |---|---|
 | `db.R` | Connection, schema (`gnaf_init`), locality index, street-alias derivation, street-type canonicalisation, status/sampling. |
-| `load.R` | Loading G-NAF Core CSVs (`gnaf_load`). |
-| `load_psv.R` | Loading the raw G-NAF Standard PSV product, including official alias tables (`gnaf_load_psv`). |
+| `gnaf_load_psv.R` | Loading the raw G-NAF Standard PSV product, including official alias tables (`gnaf_load_psv`). |
 | `parse.R` | Turns a raw address string into structured components (`address_parse`). The parsing engine — see [Theory: parsing](03-theory.qmd#sec-parsing). |
 | `score.R` | The scoring formula, expressed both as R (`data.table`) and as generated DuckDB SQL, so identical logic runs in-process or in-database. |
 | `match.R` | `gnaf_match()` — orchestrates parsing, the match cache, and the five matching paths; combines and ranks results. |

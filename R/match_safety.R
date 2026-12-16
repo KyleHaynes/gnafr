@@ -77,21 +77,10 @@
   parcels <- .written_parcel_evidence(raw)
   verified_parcels <- integer()
   if (nrow(parcels)) {
-    reference <- .candidate_parcel_evidence(v("legal_parcel_id"))
-    parcels[, lot := .score_identifier_value(lot)]
-    parcels[, plan := .parcel_plan_value(plan)]
-    parcels[, known := !is.na(reference$plan[row]) & nzchar(reference$lot[row])]
-    parcels[, known := known & (is.na(v("lot_number")[row]) |
-      .score_identifier_value(v("lot_number")[row]) == reference$lot[row])]
-    parcels[, verified := known & lot == reference$lot[row] & plan == reference$plan[row]]
-    verified_parcels <- unique(parcels$row[parcels$verified %in% TRUE])
-    bad <- parcels[verified == FALSE]
-    if (nrow(bad)) {
-      note(bad$row, ifelse(bad$known,
-        sprintf("The lot and plan you wrote, %s/%s, differs from %s.",
-          bad$lot, bad$plan, v("legal_parcel_id")[bad$row]),
-        sprintf("The lot and plan you wrote, %s/%s, could not be verified for this address.", bad$lot, bad$plan)))
-    }
+    parcels <- .compare_written_parcels(parcels, v("legal_parcel_id"), v("lot_number"))
+    verified_parcels <- unique(parcels[verified == TRUE, row])
+    bad <- parcels[!is.na(reason)]
+    if (nrow(bad)) note(bad$row, bad$reason)
   }
   first <- col("number_first")
   required <- rbindlist(list(
@@ -239,13 +228,37 @@
                   !(m$match_basis %in% "address_detail_pid"))
   if (length(rows) && "input_raw" %in% names(m)) {
     label <- if ("address_label" %in% names(m)) m$address_label[rows] else NA_character_
-    why <- .safety_place_notes(.repair_address_encoding(as.character(m$input_raw[rows])), label)
+    raw <- .normalize_written_slashes(.repair_address_encoding(as.character(m$input_raw[rows])))
+    why <- .safety_place_notes(raw, label)
     held <- rows[!is.na(why)]
     if (length(held)) {
       why <- why[!is.na(why)]
       set(m, held, "action", "review")
       set(m, held, "action_reason", ifelse(is.na(m$action_reason[held]), why,
                                            paste(m$action_reason[held], why)))
+    }
+    # The slash form removes the plan from the parsed street line. A candidate
+    # cannot be accepted on that shorter text unless its own parcel agrees.
+    slash <- which(stringi::stri_detect_fixed(raw, "/"))
+    if (length(slash)) {
+      parcels <- .written_parcel_evidence(raw[slash], slash_only = TRUE)
+      if (nrow(parcels)) {
+        refs <- if ("legal_parcel_id" %in% names(m)) m$legal_parcel_id[rows[slash]] else NA_character_
+        lots <- if ("lot_number" %in% names(m)) m$lot_number[rows[slash]] else NA_character_
+        refs <- rep_len(refs, length(slash))
+        lots <- rep_len(lots, length(slash))
+        bad <- .compare_written_parcels(parcels, refs, lots)[!is.na(reason)]
+        held <- rows[slash[bad$row]]
+        for (i in seq_along(held)) {
+          row <- held[i]
+          reason <- m$action_reason[row]
+          why <- bad$reason[i]
+          set(m, row, "action", "review")
+          if (is.na(reason) || !grepl(why, reason, fixed = TRUE)) {
+            set(m, row, "action_reason", if (is.na(reason)) why else paste(reason, why))
+          }
+        }
+      }
     }
   }
   # An address recorded again somewhere else: the input cannot say which.

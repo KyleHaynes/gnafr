@@ -49,8 +49,9 @@
 
 # Stop before matching when the address column cannot be addresses: at least
 # 20 values, and under a fifth with a number and words. `csv` is the table
-# read from the file, used to point at a column that does look right.
-.app_check_batch_addresses <- function(addresses, csv = NULL, notes = character()) {
+# read from the file, used to point at a column that does look right;
+# `column` is the one used as the address.
+.app_check_batch_addresses <- function(addresses, csv = NULL, notes = character(), column = "address") {
   x <- addresses[!is.na(addresses) & nzchar(addresses)]
   if (length(x) < 20L) return(invisible(NULL))
   s <- utils::head(x, 2000L)
@@ -62,13 +63,13 @@
     "a number and words, as an address does. For example: %s."),
     format(sum(.app_looks_like_address(s)), big.mark = ","), format(length(s), big.mark = ","), examples)
   if (!is.null(csv)) {
-    others <- setdiff(names(csv), "address")
+    others <- setdiff(names(csv), column)
     better <- others[vapply(others, function(k) {
       v <- utils::head(csv[[k]][!is.na(csv[[k]]) & nzchar(csv[[k]])], 2000L)
       length(v) > 0L && mean(.app_looks_like_address(v)) >= 0.5
     }, logical(1))]
     msg <- paste(msg, if (length(better))
-      sprintf("The column %s looks like addresses: rename it to \"address\".",
+      sprintf("The column %s looks like addresses: choose it as the address column.",
               paste0("\"", better, "\"", collapse = " or "))
     else sprintf("The file's columns are %s. Check that the file was saved with its addresses.",
                  paste0("\"", names(csv), "\"", collapse = ", ")))

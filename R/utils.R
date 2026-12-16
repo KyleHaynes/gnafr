@@ -121,7 +121,7 @@
 # Fallback operator used across the package. Deliberately broader than the
 # usual null-coalesce: length-0 vectors and empty strings also fall through.
 `%||%` <- function(x, y) {
-  if (is.null(x) || length(x) == 0L || (is.character(x) && !nzchar(x))) y else x
+  if (is.null(x) || length(x) == 0L || (is.character(x) && length(x) == 1L && !nzchar(x))) y else x
 }
 
 .get_level_type_map <- function() {

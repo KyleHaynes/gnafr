@@ -53,8 +53,8 @@ Invisibly, the total number of GNAF rows in the database after
   loading (across all states, not just the one(s) just loaded).
 }
 \description{
-Reads directly from the raw G-NAF pipe-separated (PSV) files distributed by
-the Geoscape G-NAF product (not GNAF Core).  All joining and transformation
+Reads directly from the pipe-separated (PSV) files in G-NAF Standard.
+All joining and transformation
 happens inside DuckDB — data is never pulled into R memory — so RAM usage is
 bounded by DuckDB's internal buffers regardless of how many rows are loaded.
 }

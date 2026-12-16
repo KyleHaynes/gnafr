@@ -21,7 +21,7 @@ devtools::load_all()
 library(data.table)
 
 # ---- 2. Paths: edit these ----------------------------------------------------
-db_path  <- "C:/temp/gnaf_qld.duckdb"
+db_path  <- "C:/temp/2026_12_12c_test.duckdb"
 gnaf_dir <- "C:/temp/G-NAF/G-NAF NOVEMBER 2026/Standard"   # G-NAF Standard folder
 pli_zip  <- "C:/temp/DP_PROP_LOCATION_INDEX_QLD.zip"       # Queensland PLI extract
 

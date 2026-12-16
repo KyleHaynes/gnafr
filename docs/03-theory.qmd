@@ -133,7 +133,12 @@ identity — `"MOUNT GRAVATT EAST"` vs `"MT GRAVATT EAST"` would still score wel
 expanding it first means a correctly-typed-but-abbreviated suburb scores a perfect
 match instead of a near-miss.
 
-## Scoring {#sec-scoring}
+## Weighted scoring and legacy ranking {#sec-scoring}
+
+The default ladder scorer ranks and filters results by `confidence`. The
+weighted components below help retrieve candidates and are available as
+`total_score` and individual component scores. With `scoring = "legacy"`,
+`total_score` determines the final ranking and the `min_score` threshold.
 
 Every (input, candidate) pair is scored on six components that sum to `total_score`
 (0–100). The same logic exists twice in the source — once as DuckDB SQL `CASE`
@@ -596,7 +601,7 @@ of this:
 ## The database schema
 
 `gnaf_init()` creates two structurally identical tables — `gnaf_addresses` and
-`custom_addresses` — every G-NAF Core column plus the alias/source bookkeeping
+`custom_addresses` — address fields plus the alias and source bookkeeping
 columns gnafr adds (`source`, `alias_type`, `alias_principal`, `principal_pid`,
 `primary_secondary`, `primary_pid`, `geocode_type`), three supporting structures, and
 runs any schema migrations needed for databases created by an older version of
@@ -624,9 +629,8 @@ Three independent mechanisms populate non-core rows, all distinguished by the
   street_suffix, locality_name, state, postcode)` combination, with `number_first`
   left `NULL`. PIDs are an MD5 of the key fields, so re-running without `overwrite =
   TRUE` is a no-op rather than a pile of duplicates.
-- **`LOCALITY:SYN` / `STREET:SYN`** — loaded directly from G-NAF's own official alias
-  tables by `gnaf_load_psv()`, when working from the raw "Standard" PSV product
-  rather than the simplified Core CSV. These catch a *recognised alternative* suburb
+- **`LOCALITY:SYN` / `STREET:SYN`** — loaded from the official G-NAF Standard
+  alias tables by `gnaf_load_psv()`. These catch a *recognised alternative* suburb
   or street name that G-NAF itself records as a synonym — something the locally
   derived `street_only` aliases can't do, since they only ever drop the house number,
   never substitute a different name.

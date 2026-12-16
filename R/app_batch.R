@@ -5,19 +5,31 @@
 # by the tables, summary, map and downloads, so browsing the last batch is safe
 # while the next one runs.
 
-# Inputs per background piece. Each call has a fixed cost of a few seconds, so
-# pieces are large.
+# Inputs per background piece, unless changed on the Settings page. Each call
+# has a fixed cost of a few seconds, so pieces are large.
 .APP_BATCH_CHUNK <- 100000L
 
-.app_batch_input <- function(mode, addresses, pids, path = NULL) {
-  csv <- NULL
+# The inputs of a batch: one row per input, its address and its ID. A file
+# (`mode = "csv"`, CSV or RDS) is read from `path` unless `data` holds it
+# already; `address_col` and `pid_col` name its columns, and default to the
+# ones picked last time for the same columns, or the best guess. The table
+# read travels as attr(, "data"), for the download joined to the matches.
+.app_batch_input <- function(mode, addresses, pids, path = NULL, address_col = NULL, pid_col = NULL,
+                             data = NULL, name = NULL) {
+  table <- NULL
   if (identical(mode, "csv")) {
-    if (is.null(path) || !nzchar(path) || !file.exists(path)) stop("Choose an address CSV first.")
-    rows <- csv <- .app_read_batch_csv(path)
-    if (!any(c("address", "address_detail_pid") %in% names(rows)))
-      stop("The CSV needs an address column, an address_detail_pid column, or both.")
-    addresses <- rows[["address"]]
-    pids <- rows[["address_detail_pid"]]
+    table <- data %||% .app_read_table(path, name %||% path)
+    if (is.null(address_col) && is.null(pid_col)) {
+      start <- .app_start_columns(table)
+      address_col <- start$address
+      pid_col <- start$pid
+    }
+    if (!nzchar(address_col %||% "") && !nzchar(pid_col %||% "")) stop(paste(
+      "No column of addresses was found. Choose the address column (or an address ID column) under the file.",
+      sprintf("The file's columns are %s.", paste0("\"", names(table), "\"", collapse = ", "))), call. = FALSE)
+    inputs <- .app_table_inputs(table, address_col, pid_col)
+    addresses <- inputs$address
+    pids <- inputs$pid
   } else {
     lines <- function(x) strsplit(x %||% "", "\\r?\\n", perl = TRUE)[[1L]]
     addresses <- lines(addresses)
@@ -33,8 +45,11 @@
   }
   rows <- data.table(address = clean(addresses), pid = clean(pids))
   if (all(is.na(rows$address) & is.na(rows$pid))) stop("Enter an address or an address ID.")
-  .app_check_batch_addresses(rows$address, csv, attr(csv, "notes"))
-  attr(rows, "notes") <- attr(csv, "notes")
+  .app_check_batch_addresses(rows$address, table, attr(table, "notes"),
+                             if (nzchar(address_col %||% "")) address_col else "address")
+  attr(rows, "notes") <- attr(table, "notes")
+  attr(rows, "data") <- table
+  if (!is.null(table)) attr(rows, "columns") <- list(address = address_col %||% "", pid = pid_col %||% "")
   rows
 }
 
@@ -52,6 +67,7 @@
     DBI::dbExecute(writer, sprintf("COPY part TO %s (FORMAT PARQUET)", .sql_string(file)))
   }
   on.exit(try(duckdb::duckdb_unregister(writer, "part"), silent = TRUE))
+  file.create(file.path(directory, sprintf("stage-save-%09d", end)))
   write_part(parsed, "parsed")
   write_part(result, "matches")
   sum(result$matched %in% TRUE & result$match_rank %in% 1L)
@@ -66,11 +82,26 @@
   matched <- 0L
   for (start in seq.int(1L, nrow(rows), by = chunk)) {
     end <- min(start + chunk - 1L, nrow(rows))
+    file.create(file.path(directory, sprintf("stage-match-%09d", end)))
     matched <- matched + .app_match_batch(con, writer, rows[start:end], options, directory, start)
     # The app reads these marks for its progress bar.
     file.create(file.path(directory, sprintf("done-%09d", end)))
   }
   matched
+}
+
+# What a background batch is doing, for the status line: the worker leaves a
+# mark as it starts matching a piece and as it starts saving it.
+.app_stage_text <- function(directory, done, total) {
+  marks <- list.files(directory, "^stage-")
+  current <- marks[as.integer(sub("^stage-[a-z]+-", "", marks)) > done]
+  so_far <- sprintf("%s of %s inputs done.", format(done, big.mark = ",", trim = TRUE),
+                    format(total, big.mark = ",", trim = TRUE))
+  if (any(startsWith(current, "stage-save"))) return(paste("Saving results.", so_far))
+  if (length(current)) return(paste("Matching.", so_far))
+  if (done == 0L) return(sprintf("Starting R in the background and opening the database, to match %s %s.",
+                                 format(total, big.mark = ",", trim = TRUE), if (total == 1L) "input" else "inputs"))
+  so_far
 }
 
 # Earlier DuckDB versions lack the connection-count table function. The
@@ -80,21 +111,47 @@
            error = function(e) FALSE)
 }
 
-.app_start_worker <- function(path, rows, options, directory, read_only = FALSE) {
+.app_start_worker <- function(path, rows, options, directory, read_only = FALSE,
+                              chunk = .APP_BATCH_CHUNK) {
   # callr starts a clean R session. Resolve the same installed package (or
   # source checkout when launched through load_all) used by this Shiny app.
   pkg <- getNamespaceInfo(asNamespace("gnafr"), "path")
-  callr::r_bg(function(pkg, path, rows, options, directory, read_only) {
+  callr::r_bg(function(pkg, path, rows, options, directory, read_only, chunk) {
     if (file.exists(file.path(pkg, "Meta", "package.rds"))) {
       loadNamespace("gnafr", lib.loc = dirname(pkg))
     } else {
       pkgload::load_all(pkg, quiet = TRUE)
     }
     worker <- utils::getFromNamespace(".app_batch_worker", "gnafr")
-    worker(path, rows, options, directory, read_only)
-  }, args = list(pkg, path, rows, options, directory, read_only),
+    worker(path, rows, options, directory, read_only, chunk)
+  }, args = list(pkg, path, rows, options, directory, read_only, chunk),
   supervise = TRUE, stdout = if (isTRUE(options$verbose)) "" else NULL,
   stderr = if (isTRUE(options$verbose)) "" else NULL)
+}
+
+# The batch's own rows, saved beside its matches for the joined download. A
+# pasted batch is its addresses and IDs. `.gnafr_row` is the input_id.
+.app_save_batch_table <- function(writer, table, directory) {
+  table <- data.table::copy(data.table::as.data.table(table))
+  if (identical(names(table), c("address", "pid"))) {
+    data.table::setnames(table, "pid", "address_detail_pid")
+    keep <- names(table)[vapply(table, function(v) any(!is.na(v)), logical(1))]
+    table <- table[, keep, with = FALSE]
+  }
+  data.table::set(table, j = ".gnafr_row", value = seq_len(nrow(table)))
+  duckdb::duckdb_register(writer, "batch_input", as.data.frame(table), overwrite = TRUE)
+  on.exit(try(duckdb::duckdb_unregister(writer, "batch_input"), silent = TRUE))
+  DBI::dbExecute(writer, sprintf("COPY batch_input TO %s (FORMAT PARQUET)",
+                                 .sql_string(file.path(directory, "input.parquet"))))
+  invisible(TRUE)
+}
+
+# Every input row with the chosen match columns, in input order.
+.app_joined_sql <- function(directory, cols, have) {
+  select <- .gnaf_output_select(cols, have)
+  sprintf("SELECT i.* EXCLUDE (\".gnafr_row\")%s FROM read_parquet(%s) i LEFT JOIN %s m ON m.input_id = i.\".gnafr_row\" ORDER BY i.\".gnafr_row\"",
+          if (length(select)) paste0(", ", paste(select, collapse = ", ")) else "",
+          .sql_string(file.path(directory, "input.parquet")), .app_best_sql(directory))
 }
 
 .app_records <- function(directory, table) {
@@ -152,6 +209,28 @@
     out$multi_source <- as.numeric(s$multi)
     out$far <- as.numeric(s$far)
   }
+  # Boundary layers: how many best matches have a certain area, and how many
+  # do not (two areas, near an edge, or a tie whose candidates are in
+  # different areas).
+  layers <- sub("_certain$", "", grep("_certain$", fields, value = TRUE))
+  layers <- layers[paste0(layers, "_code") %in% fields]
+  if (length(layers)) {
+    matches <- .app_records(directory, "matches")
+    gap <- .LADDER$ambiguous_gap
+    out$areas <- data.table::rbindlist(lapply(layers, function(l) {
+      code <- DBI::dbQuoteIdentifier(reader, paste0(l, "_code"))
+      certain <- DBI::dbQuoteIdentifier(reader, paste0(l, "_certain"))
+      split <- if ("confidence" %in% fields) sprintf(paste(
+        "(SELECT count(*) FROM (SELECT m.input_id FROM %s m JOIN %s b USING (input_id)",
+        "WHERE m.matched AND b.matched AND b.status IN ('tied', 'ambiguous') AND m.confidence > b.confidence - %d",
+        "GROUP BY 1 HAVING count(DISTINCT m.%s) > 1))"), matches, best, gap, code) else "0"
+      d <- q(sprintf(paste("SELECT count(*) FILTER (WHERE %s) AS certain, count(*) FILTER (WHERE NOT %s) AS unsure,",
+                           "count(*) FILTER (WHERE %s IS NULL) AS none, %s AS tie FROM %s b WHERE matched"),
+                     certain, certain, certain, split, best))
+      data.table::data.table(layer = l, certain = as.numeric(d$certain), unsure = as.numeric(d$unsure),
+                             none = as.numeric(d$none), tie = as.numeric(d$tie))
+    }))
+  }
   out
 }
 
@@ -162,15 +241,18 @@
       shiny::p("Match many addresses at once: paste them, upload a CSV, or name a CSV on the computer running R. Large files run in the background, so the app stays usable; results are paged from disk, never all loaded into the browser."))),
     bslib::layout_columns(col_widths = c(7, 5),
       bslib::card(.app_card_header("1. Your addresses", .app_info(title = "Input",
-          shiny::tags$p("Paste one address per line, or use a CSV with a column called ", shiny::tags$code("address"),
-                        ", one called ", shiny::tags$code("address_detail_pid"), ", or both. Other columns are ignored and the rows keep their order."),
+          shiny::tags$p("Paste one address per line, or use a CSV or RDS file (a data frame saved with ", shiny::tags$code("saveRDS()"),
+                        "). The file's first rows are shown so you can check it was read correctly, and you pick the column that holds the addresses, an address ID column, or both. The rows keep their order."),
+          shiny::tags$p("Your rows with their best match gives the whole file back with the match columns added, each starting ", shiny::tags$code("gnafr_"), "."),
           shiny::tags$p("Uploads are limited to 100 MiB (set ", shiny::tags$code("options(shiny.maxRequestSize = ...)"),
                         " to change it). A path on this computer has no limit."))),
         bslib::card_body(
-          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "CSV file" = "csv"), inline = TRUE),
+          ctl(shiny::radioButtons, "batch_mode", NULL, c("Paste addresses" = "paste", "A file (CSV or RDS)" = "csv"),
+              selected = "csv", inline = TRUE),
           shiny::conditionalPanel("input.batch_mode === 'csv'",
-            ctl(shiny::fileInput, "batch_file", "Upload a CSV", accept = ".csv", width = "100%"),
-            ctl(shiny::textInput, "batch_path", "Or a CSV on this computer", placeholder = "C:/data/addresses.csv")),
+            ctl(shiny::fileInput, "batch_file", "Upload a CSV or RDS file", accept = .APP_IMPORT_TYPES, width = "100%"),
+            ctl(shiny::textInput, "batch_path", "Or a file on this computer", placeholder = "C:/data/addresses.csv"),
+            shiny::uiOutput("batch_file_preview")),
           shiny::conditionalPanel("input.batch_mode !== 'csv'",
             ctl(shiny::textAreaInput, "addresses", "Addresses, one per line", rows = 9, width = "100%",
                 placeholder = paste(names(.APP_EXAMPLES)[1:4], collapse = "\n")),
@@ -180,9 +262,11 @@
         bslib::card_body(
           shiny::uiOutput("batch_settings"),
           shiny::div(class = "g-row", style = "margin-top:6px;",
-            .app_locked(ctl(shiny::actionButton, "run_match", "Match addresses", icon = shiny::icon("play"),
-                            class = "btn-primary g-btn-go")),
+            .app_go("Starting\u2026", .app_locked(ctl(shiny::actionButton, "run_match", "Match addresses",
+                                                icon = shiny::icon("play"), class = "btn-primary g-btn-go"))),
             shiny::uiOutput("batch_cancel", inline = TRUE)),
+          # Filled by the browser the moment the button is pressed.
+          shiny::div(id = "batch_now", class = "g-hint", role = "status"),
           shiny::uiOutput("batch_progress"),
           shiny::div(class = "g-hint", shiny::textOutput("batch_status")),
           shiny::uiOutput("batch_notes"),
@@ -190,7 +274,15 @@
           shiny::div(class = "g-row",
             ctl(shiny::downloadButton, "download_results", "All rows", class = "btn-sm btn-outline-primary"),
             ctl(shiny::downloadButton, "download_top", "Best match only", class = "btn-sm btn-outline-primary"),
-            ctl(shiny::downloadButton, "download_review", "Needs a check", class = "btn-sm btn-outline-primary"))))),
+            ctl(shiny::downloadButton, "download_review", "Needs a check", class = "btn-sm btn-outline-primary")),
+          shiny::div(class = "g-row", style = "margin-top:6px;align-items:flex-end;",
+            ctl(shiny::downloadButton, "download_joined", "Your rows with their best match", class = "btn-sm btn-primary"),
+            shiny::div(style = "width:110px;", ctl(shiny::selectInput, "joined_format", NULL, .GNAF_OUTPUT_FORMATS,
+                                                   selected = "csv"))),
+          shiny::tags$details(shiny::tags$summary(class = "g-hint", "Match columns to add"),
+            ctl(shiny::selectizeInput, "joined_cols", NULL, choices = .app_batch_col_choices(.GNAF_OUTPUT_COLUMNS),
+                selected = .GNAF_OUTPUT_COLUMNS, multiple = TRUE, width = "100%",
+                options = list(plugins = list("remove_button", "drag_drop"))))))),
     shiny::uiOutput("batch_summary"),
     bslib::navset_card_underline(id = "batch_tabs", full_screen = TRUE,
       bslib::nav_panel("Results", value = "results",
@@ -225,7 +317,8 @@
               selected = "diff_chars", inline = TRUE),
           shiny::div(style = "padding-top:22px;", ctl(shiny::checkboxInput, "diff_changes_only", "Only rows that differ", FALSE)),
           shiny::div(style = "min-width:320px;", ctl(shiny::selectizeInput, "diff_extra_cols", "More columns",
-            choices = .gnaf_diff_extra_choices(), multiple = TRUE, options = list(placeholder = "Add columns")))),
+            choices = .gnaf_diff_extra_choices(first = "input_raw"), selected = "input_raw", multiple = TRUE,
+            options = list(placeholder = "Add columns", plugins = list("remove_button", "drag_drop"))))),
         .app_page_controls("compare"), reactable::reactableOutput("diff_table"))))
 }
 
@@ -267,6 +360,14 @@
       if (s$ladder) card("What to do with them", .app_info(title = "Actions",
           shiny::tags$p("The suggested action for each input's best candidate. Click an action for its full meaning, or tick it in the Action filter below to list those rows.")),
         .app_bars(s$action, labels("action", s$action), tones("action"), tips("action"), hrefs("action"))),
+      if (!is.null(s$areas) && nrow(s$areas)) card("Areas", .app_info(title = "Boundary layers",
+          shiny::tags$p("For each layer added in Settings: best matches with one area away from any edge (certain), those near an edge or in two overlapping areas (less certain: the address point itself is only so precise), those in no area, and ties or close calls whose candidates fall in different areas, where it matters which is picked.")),
+        shiny::tags$table(class = "g-kv g-areas",
+          shiny::tags$tr(shiny::tags$th("Layer"), shiny::tags$th("Certain"), shiny::tags$th("Near an edge or in two"),
+                         shiny::tags$th("In none"), shiny::tags$th("Tie across a boundary")),
+          lapply(seq_len(nrow(s$areas)), function(i) { a <- s$areas[i]; f <- function(v) format(v, big.mark = ",")
+            shiny::tags$tr(shiny::tags$th(a$layer), shiny::tags$td(f(a$certain)), shiny::tags$td(f(a$unsure)),
+                           shiny::tags$td(f(a$none)), shiny::tags$td(class = if (a$tie > 0) "unsure", f(a$tie))) }))),
       if (s$ladder) card("Confidence", .app_info(title = "Confidence bands",
           shiny::tags$p("How confident the best candidates are. 95 is where Accept starts and 90 where Accept with changes starts, but a tie or close call is always Review, whatever its confidence, so these counts need not match the actions.")),
         .app_bars(s$band, band_labels[names(s$band)], band_tones)),
@@ -283,7 +384,8 @@
 
 .app_batch_server <- function(input, output, session, current_con, app_state,
                               connection_info, release_connection, match_options,
-                              prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL) {
+                              prefs = shiny::reactive(.app_option_defaults()), record = function(...) NULL,
+                              busy_elsewhere = function() NULL) {
   active <- shiny::reactiveVal(NULL)
   completed <- shiny::reactiveVal(NULL)
   notes <- shiny::reactiveVal(NULL)
@@ -303,7 +405,22 @@
                class = "btn-outline-danger")
   })
   counter <- shiny::reactiveVal(list())
-  shiny::observe(session$sendCustomMessage("gnafr-busy", !is.null(active())))
+
+  # The file named on the page, read once and shown, so its columns can be
+  # picked before matching. An upload wins over a typed path.
+  typed_path <- shiny::debounce(shiny::reactive(trimws(input$batch_path %||% "")), 600)
+  file_source <- shiny::reactive({
+    if (!is.null(input$batch_file)) return(list(path = input$batch_file$datapath, name = input$batch_file$name,
+                                                upload = input$batch_file$name))
+    p <- typed_path()
+    if (nzchar(p) && file.exists(p) && !dir.exists(p)) list(path = p, name = p, upload = NULL)
+  })
+  file_table <- shiny::reactive({
+    src <- file_source()
+    if (is.null(src)) return(NULL)
+    tryCatch(.app_read_table(src$path, src$name), error = function(e) e)
+  })
+  output$batch_file_preview <- shiny::renderUI(.app_import_preview_ui(file_table(), "batch"))
 
   clear <- function() {
     previous <- completed()
@@ -355,20 +472,41 @@
   }
 
   shiny::observeEvent(input$run_match, {
-    shiny::req(is.null(active()), current_con())
+    if (!is.null(active())) return()
+    if (!is.null(busy_elsewhere())) {
+      shiny::showNotification("A review project is geocoding. Wait for it to finish.", type = "warning")
+      return()
+    }
+    status("")   # the last run's message goes
+    if (is.null(current_con())) {
+      shiny::showNotification("Open a database first, on the Home tab.", type = "warning")
+      return()
+    }
     directory <- tempfile("run-", tmpdir = root)
     job <- list(directory = directory, path = NULL, id = basename(directory), started = Sys.time())
     tryCatch({
       options <- match_options()
+      file <- src <- NULL
+      if (identical(input$batch_mode, "csv")) {
+        src <- file_source()
+        file <- file_table()
+        if (is.null(src)) stop(if (nzchar(trimws(input$batch_path %||% "")))
+          sprintf("There is no file at %s.", trimws(input$batch_path)) else "Choose a CSV or RDS file first.", call. = FALSE)
+        if (inherits(file, "error")) stop(file)
+      }
       rows <- .app_batch_input(input$batch_mode, input$addresses, input$address_detail_pid,
-                               input$batch_file$datapath %||% input$batch_path)
+                               src$path, input$batch_address_col, input$batch_pid_col, data = file, name = src$name)
+      cols <- attr(rows, "columns")
+      if (!is.null(cols)) .app_remember_columns(names(file), cols$address, cols$pid)
       dir.create(directory)
+      .app_save_batch_table(reader, file %||% rows, directory)
       job$total <- nrow(rows)
       job$notes <- attr(rows, "notes")
       notes(NULL)
-      job$script <- list(mode = input$batch_mode, rows = rows, opts = options,
+      job$script <- list(mode = input$batch_mode, rows = rows, opts = options, columns = cols,
                          path = if (is.null(input$batch_file)) trimws(input$batch_path %||% ""),
                          upload = input$batch_file$name)
+      rows <- rows[, list(address, pid)]   # the worker needs only these
       info <- connection_info()
       path <- info$path
       if (isTRUE(prefs()$background) && app_state$owns_connection && !identical(path, ":memory:") &&
@@ -376,7 +514,8 @@
         job$path <- path
         job$read_only <- isTRUE(info$read_only)
         release_connection()
-        job$worker <- .app_start_worker(path, rows, options, directory, job$read_only)
+        job$worker <- .app_start_worker(path, rows, options, directory, job$read_only,
+                                        chunk = prefs()$chunk_size)
       } else {
         # External pointers and in-memory databases belong to this process.
         # Match the whole batch and leave the caller's connection open.
@@ -385,7 +524,7 @@
       }
       status(if (is.null(job$worker))
         sprintf("Matching %s inputs. The app is busy until they are done.", format(job$total, big.mark = ","))
-        else sprintf("Matching 0 of %s inputs.", format(job$total, big.mark = ",")))
+        else .app_stage_text(directory, 0L, job$total))
       active(job)
     }, error = function(e) finish(job, error = e))
   })
@@ -415,8 +554,7 @@
         marks <- list.files(job$directory, "^done-")
         done <- if (length(marks)) max(as.integer(sub("done-", "", marks))) else 0L
         counter(list(done = done, total = job$total, started = job$started))
-        status(sprintf("Matched %s of %s inputs.", format(done, big.mark = ","),
-                       format(job$total, big.mark = ",")))
+        status(.app_stage_text(job$directory, done, job$total))
         shiny::invalidateLater(500, session)
       } else if (!isTRUE(job$shown)) {
         # Let the browser show that the batch has started before this process
@@ -435,6 +573,7 @@
   output$batch_progress <- shiny::renderUI({
     k <- counter()
     if (length(k)) {
+      shiny::invalidateLater(1000, session)   # keeps the time so far moving
       share <- if (k$total) 100 * k$done / k$total else 0
       secs <- as.numeric(difftime(Sys.time(), k$started, units = "secs"))
       rate <- if (secs > 0 && k$done) k$done / secs else NA
@@ -454,7 +593,8 @@
   output$batch_summary <- shiny::renderUI({
     run <- completed()
     if (is.null(run)) return(.app_empty("No batch has been matched yet",
-      shiny::tags$p("Paste some addresses above and press ", shiny::tags$b("Match addresses"), ". You will get:"),
+      shiny::tags$p("Choose a CSV above, or switch to Paste addresses, then press ", shiny::tags$b("Match addresses"),
+                    ". You will get:"),
       shiny::tags$ul(shiny::tags$li("a summary of what to do with them: how many to accept, check or review;"),
         shiny::tags$li("a table of every result with its action, confidence, level and match codes, filterable and searchable across all pages;"),
         shiny::tags$li("a map of the results, coloured by action;"),
@@ -472,8 +612,17 @@
     names(DBI::dbGetQuery(reader, sprintf("SELECT * FROM %s LIMIT 0", .app_records(run$directory, "parsed"))))
   })
   shiny::observe({
-    shiny::updateSelectizeInput(session, "matches_cols", choices = setdiff(fields(), .APP_BATCH_COLUMNS),
-                                selected = intersect(shiny::isolate(input$matches_cols), fields()))
+    # Anything not already in the table can be added, including a standard
+    # column taken out under Options.
+    choices <- setdiff(fields(), prefs()$batch_cols)
+    shiny::updateSelectizeInput(session, "matches_cols", choices = choices,
+                                selected = intersect(shiny::isolate(input$matches_cols), choices))
+  })
+  shiny::observe({
+    chosen <- shiny::isolate(input$diff_extra_cols)
+    choices <- .gnaf_diff_extra_choices(fields(), chosen)
+    shiny::updateSelectizeInput(session, "diff_extra_cols", choices = choices,
+                                selected = intersect(chosen, choices))
   })
 
   page <- function(view, table, empty) {
@@ -606,6 +755,23 @@
   output$download_top <- download("best", "top")
   output$download_review <- download("needs-a-check", "review")
   output$download_view <- download("view", "view")
+  joined_name <- NULL
+  output$download_joined <- shiny::downloadHandler(
+    filename = function() {
+      joined_name <<- sprintf("gnafr-with-matches-%s.%s", format(Sys.time(), "%Y%m%d-%H%M%S"),
+                              .app_choice(input$joined_format, .GNAF_OUTPUT_FORMATS, "csv"))
+      joined_name
+    },
+    content = function(file) {
+      run <- shiny::req(completed())
+      cols <- intersect(if (length(input$joined_cols)) input$joined_cols else .GNAF_OUTPUT_COLUMNS, fields())
+      format <- .app_choice(input$joined_format, .GNAF_OUTPUT_FORMATS, "csv")
+      .gnaf_write_query(reader, .app_joined_sql(run$directory, cols, fields()), file, format)
+      if (!is.null(run$script_name))
+        record("Download your rows with their best match", "Batch",
+               .app_script_joined(run$script_name, cols, joined_name %||% basename(file), format),
+               why = "Your own rows in their own order, with the match columns added under a gnafr_ prefix.")
+    })
 
   session$onSessionEnded(function() {
     job <- shiny::isolate(active())
@@ -623,11 +789,6 @@
   if (secs < 3600) return(sprintf("%.0f min", secs / 60))
   sprintf("%.1f h", secs / 3600)
 }
-
-# The columns the results table always shows, in order.
-.APP_BATCH_COLUMNS <- c("input_id", "match_rank", "address_label", "action", "confidence", "status",
-                        "match_level", "match_basis", "match_codes", "text_similarity", "n_sources",
-                        "address_detail_pid", "input_raw", "matched", "match_status", "total_score")
 
 # The panel under an opened results row: how the input was read, and notes
 # on the match. Built on the server when the row is first opened.
@@ -649,15 +810,18 @@
   shown <- intersect(unique(c(chosen, extra, needed)), names(results))
   data <- results[, shown, drop = FALSE]
   data <- cbind(data.frame(inspect = rep("", nrow(data))), data)
-  hidden <- setdiff(needed, chosen)
+  hidden <- setdiff(needed, c(chosen, extra))
+  raw_beneath <- "input_raw" %in% hidden
   js <- function(body) reactable::JS(sprintf("function(cell) { return %s; }", body))
   badge <- function(kind) js(sprintf("gnafrCells.badge(%s, cell.value)", encodeString(kind, quote = "'")))
   hide_absent <- if (isTRUE(prefs$show_absent)) "false" else "true"
   defs <- list(
     input_id = .app_col("input_id", "#", maxWidth = 60, align = "center"),
     match_rank = .app_col("match_rank", "Rank", maxWidth = 60, align = "center"),
-    address_label = .app_col("address_label", "Matched address / your input", minWidth = 300,
-                             cell = js("gnafrCells.address(cell)"), html = TRUE, na = ""),
+    input_raw = .app_col("input_raw", .gnaf_pretty_colname("input_raw"), minWidth = 240, na = "(address ID only)"),
+    address_label = .app_col("address_label", if (raw_beneath) "Matched address / your input" else "Matched address",
+                             minWidth = if (raw_beneath) 300 else 240, html = TRUE, na = "",
+                             cell = js(sprintf("gnafrCells.address(cell, %s)", if (raw_beneath) "true" else "false"))),
     action = .app_col("action", "Action", minWidth = 150, cell = js("gnafrCells.action(cell)"), html = TRUE, na = ""),
     confidence = .app_col("confidence", "Confidence", minWidth = 120, cell = js("gnafrCells.meter(cell.value)"), html = TRUE, na = ""),
     status = .app_col("status", "Status", minWidth = 105, cell = badge("status"), html = TRUE, na = ""),
@@ -697,7 +861,7 @@
     row <- diff_data[index, ]
     .gnaf_diff_cell(row$left, row$right, method_fn)
   }
-  extra_defs <- stats::setNames(lapply(extra_cols, function(col) .app_col(col, .gnaf_pretty_colname(col), minWidth = 120)),
+  extra_defs <- stats::setNames(lapply(extra_cols, function(col) .app_col(col, .gnaf_pretty_colname(col), minWidth = .gnaf_col_width(col))),
                                 extra_cols)
   reactable::reactable(diff_data, pagination = FALSE, highlight = TRUE, striped = TRUE, resizable = TRUE, sortable = FALSE,
     columns = c(list(

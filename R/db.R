@@ -383,7 +383,7 @@ gnaf_rebuild_street_type_index <- function(con) {
 #' Build street-level aliases in the GNAF database
 #'
 #' Extracts every unique combination of \code{(street_name, street_type,
-#' street_suffix, locality_name, state, postcode)} from the GNAF core data,
+#' street_suffix, locality_name, state, postcode)} from the G-NAF address table,
 #' constructs a number-free address label for each, and inserts the results
 #' back into \code{gnaf_addresses} with \code{alias_type = "street_only"}.
 #'

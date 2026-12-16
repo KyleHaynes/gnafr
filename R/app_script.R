@@ -37,18 +37,28 @@
   have_address <- any(!is.na(rows$address))
   have_pid <- any(!is.na(rows$pid))
   data <- paste0(name, "_input")
-  read <- if (identical(input$mode, "csv")) {
-    if (!is.null(input$upload)) {
-      paste0(sprintf("# Uploaded to the app as %s: put the file's full path here.\n", input$upload),
-             .app_r_call("fread", c(.app_r_value(input$upload), "colClasses = \"character\""), data))
-    } else .app_r_call("fread", c(.app_r_value(gsub("\\\\", "/", input$path)), "colClasses = \"character\""), data)
+  file <- identical(input$mode, "csv")
+  columns <- input$columns %||% list(address = "address", pid = "address_detail_pid")
+  read <- if (file) {
+    where <- input$upload %||% gsub("\\\\", "/", input$path)
+    read_one <- if (identical(tolower(tools::file_ext(where)), "rds"))
+      sprintf("%s <- as.data.table(readRDS(%s))", data, .app_r_value(where))
+    else .app_r_call("fread", c(.app_r_value(where), "colClasses = \"character\""), data)
+    paste0(if (!is.null(input$upload)) sprintf("# Uploaded to the app as %s: put the file's full path here.\n", input$upload),
+           read_one)
   } else {
     cols <- c(if (have_address) paste("address =", .app_r_vector(rows$address)),
               if (have_pid) paste("address_detail_pid =", .app_r_vector(rows$pid)))
     .app_r_call("data.table", cols, data)
   }
-  first <- if (have_address) paste0(data, "$address") else sprintf("rep(NA_character_, nrow(%s))", data)
-  args <- c(first, "con", if (have_pid) sprintf("address_detail_pid = %s$address_detail_pid", data), .app_match_args(opts))
+  column <- function(k) {
+    if (!file) return(sprintf("%s$%s", data, k))
+    sprintf("as.character(%s[[%s]])", data, .app_r_value(if (k == "address") columns$address else columns$pid))
+  }
+  have_address <- have_address && (!file || nzchar(columns$address %||% ""))
+  have_pid <- have_pid && (!file || nzchar(columns$pid %||% ""))
+  first <- if (have_address) column("address") else sprintf("rep(NA_character_, nrow(%s))", data)
+  args <- c(first, "con", if (have_pid) paste("address_detail_pid =", column("address_detail_pid")), .app_match_args(opts))
   ladder <- !identical(opts$scoring, "legacy")
   paste(c(read, .app_r_lookups(opts),
           .app_r_call("gnaf_match", args, name),
@@ -126,6 +136,22 @@
     return(paste(c(code, sprintf("fwrite(%s, %s)", out, .app_r_value(file))), collapse = "\n"))
   }
   sprintf("fwrite(%s, %s)", rows, .app_r_value(file))
+}
+
+# Your rows with their best match: the batch's own table with the match
+# columns added, in input order, as the app's joined download writes it.
+.app_script_joined <- function(name, cols, file, format = "csv") {
+  best <- paste0(name, "_best")
+  out <- paste0(name, "_joined")
+  write <- switch(format, rds = sprintf("saveRDS(%s, %s)", out, .app_r_value(file)),
+                  parquet = paste0(sprintf("duckdb::duckdb_register(con, \"%s\", %s)\n", out, out),
+                                   sprintf("DBI::dbExecute(con, \"COPY %s TO '%s' (FORMAT PARQUET)\")", out,
+                                           gsub("'", "''", file, fixed = TRUE))),
+                  sprintf("fwrite(%s, %s)", out, .app_r_value(file)))
+  paste(c(
+    sprintf("%s <- %s[match_rank %%in%% 1L | is.na(match_rank) | !matched][order(input_id)]", best, name),
+    sprintf("%s <- cbind(%s_input, %s)", out, name, .gnaf_output_r(cols, best)),
+    write), collapse = "\n")
 }
 
 # The whole script, from the steps recorded so far.

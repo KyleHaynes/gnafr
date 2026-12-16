@@ -42,26 +42,6 @@ gnaf_init(con)
 gnaf_status(con)
 ```
 
-### Load a G-NAF Core CSV export
-
-Use `gnaf_load()` when you already have a CSV extract ready to load.
-
-```{r}
-#| eval: false
-
-# ---- Load one or more G-NAF Core CSV files ----
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
-
-# ---- Or load multiple state files in sequence ----
-gnaf_load(con, c(
-    "C:/temp/gnaf.qld.csv",
-    "C:/temp/gnaf.nsw.csv"
-))
-
-# ---- Confirm row counts ----
-gnaf_status(con)
-```
-
 ### Load the raw G-NAF Standard PSV directory
 
 Use `gnaf_load_psv()` when working directly from the Geoscape G-NAF Standard distribution.

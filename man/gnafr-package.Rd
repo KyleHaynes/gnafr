@@ -28,7 +28,6 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 }
 \item \strong{Data loading}
 \itemize{
-\item \code{\link[=gnaf_load]{gnaf_load()}} - load GNAF data from CSV
 \item \code{\link[=gnaf_load_psv]{gnaf_load_psv()}} - load GNAF data from PSV files
 \item \code{\link[=gnaf_build_street_aliases]{gnaf_build_street_aliases()}} - street-only fallback rows
 \item \code{\link[=gnaf_canonicalize_street_types]{gnaf_canonicalize_street_types()}} - canonicalise street types
@@ -58,6 +57,25 @@ or wrap the call in \code{\link[base]{suppressPackageStartupMessages}}.
 \item \code{\link[=gnaf_match_diagnostics]{gnaf_match_diagnostics()}} - completeness and ambiguity
 \item \code{\link[=gnaf_text_scores]{gnaf_text_scores()}} - full-string similarity scores
 \item \code{\link[=gnaf_threshold_filter]{gnaf_threshold_filter()}} - interactive match thresholding
+}
+\item \strong{Review projects}
+\itemize{
+\item \code{\link[=gnaf_project_create]{gnaf_project_create()}} - start a project from a file
+\item \code{\link[=gnaf_project_geocode]{gnaf_project_geocode()}} - geocode it in two passes
+\item \code{\link[=gnaf_project_search]{gnaf_project_search()}} - search again for one row
+\item \code{\link[=gnaf_project_decide]{gnaf_project_decide()}} - record a review decision
+\item \code{\link[=gnaf_project_bulk]{gnaf_project_bulk()}} - apply a decision to rows like it
+\item \code{\link[=gnaf_project_groups]{gnaf_project_groups()}} - rows with the same problem
+\item \code{\link[=gnaf_project_export]{gnaf_project_export()}} - your rows with matches + decisions
+}
+\item \strong{Boundary layers}
+\itemize{
+\item \code{\link[=gnaf_boundary_layers]{gnaf_boundary_layers()}} - the catalogue of layers
+\item \code{\link[=gnaf_boundary_download]{gnaf_boundary_download()}} - download layers
+\item \code{\link[=gnaf_boundary_read]{gnaf_boundary_read()}} - read any boundary file
+\item \code{\link[=gnaf_add_boundary]{gnaf_add_boundary()}} - give every address its areas
+\item \code{\link[=gnaf_boundary_areas]{gnaf_boundary_areas()}} - all areas of some addresses
+\item \code{\link[=gnaf_remove_boundary]{gnaf_remove_boundary()}} - remove a layer
 }
 \item \strong{Geographies}
 \itemize{

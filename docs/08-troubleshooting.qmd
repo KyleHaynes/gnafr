@@ -171,15 +171,13 @@ results from any earlier chunk (or earlier run) are served from
 
 ## Common errors
 
-### "File not found" from `gnaf_load()`
+### "File not found" when loading G-NAF
 
-Use forward slashes or doubled backslashes — a single backslash is an escape
-character in an R string literal:
+Pass the directory containing the `*_psv.psv` files. Use forward slashes or
+doubled backslashes in R paths.
 
 ```r
-gnaf_load(con, "C:/temp/gnaf.qld.csv")      # OK
-gnaf_load(con, "C:\\temp\\gnaf.qld.csv")    # also OK
-gnaf_load(con, "C:\temp\gnaf.qld.csv")      # wrong — \t is a tab escape
+gnaf_build_db(con, "C:/temp/gnaf/Standard", states = "QLD")
 ```
 
 ### DuckDB version errors after upgrading the `duckdb` package
@@ -190,10 +188,8 @@ package, the database file needs rebuilding from source data — there's no in-p
 upgrade path:
 
 ```r
-file.remove("C:/temp/gnaf.duckdb")
-con <- gnaf_connect("C:/temp/gnaf.duckdb")
-gnaf_init(con)
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
+con <- gnaf_connect("C:/temp/gnaf_rebuilt.duckdb")
+gnaf_build_db(con, "C:/temp/gnaf/Standard", states = "QLD")
 ```
 
 ### `gnaf_cache_clear()` / `gnaf_cache_rollback()` error in a script

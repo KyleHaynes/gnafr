@@ -3,24 +3,18 @@
 #
 # How to build a good gnafr database, end to end.
 #
-# This script is the reference build pipeline: every step below is something
-# gnafr actually does (or can do) to turn a raw GNAF Core download into a
-# database that gnaf_match() matches well against. It's written to run
-# top-to-bottom on a fresh database, with each stage explaining *why* it's
-# there, not just what it does, since that's the part that doesn't show up by
-# reading the function source.
-#
-# Paths below match the local convention used elsewhere in this repo
-# (see scratch.R): GNAF Core QLD CSV at C:/temp/gnaf.qld.csv, DuckDB file at
-# C:/temp/gnaf.duckdb. Adjust for other states/locations.
+# This reference script builds a Queensland lookup from G-NAF Standard.
+# Set the DuckDB path and Standard directory to suit your download.
+# For the same build in one call, use gnaf_build_db(con, standard_dir).
 # =============================================================================
 
 library(gnafr)
 
 con <- gnaf_connect("C:/temp/gnaf.duckdb")
+standard_dir <- "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard"
 
 # On machines where the load has crashed the R session (DuckDB out-of-memory
-# aborts kill R outright — common on locked-down work PCs where endpoint
+# aborts kill R outright — common on PCs where security
 # software eats into DuckDB's default 80%-of-RAM budget, and many-core CPUs
 # raise the peak footprint further), connect with explicit caps instead:
 #
@@ -29,14 +23,13 @@ con <- gnaf_connect("C:/temp/gnaf.duckdb")
 #                       threads        = 4,
 #                       temp_directory = "C:/temp/duckdb_spill")
 #
-# See "If gnaf_load() / gnaf_load_psv() crashes the R session" in README.md.
+# See "If loading G-NAF crashes the R session" in README.md.
 
 # -----------------------------------------------------------------------------
 # Step 0: Schema
 #
-# gnaf_init() creates gnaf_addresses / custom_addresses (with every GNAF Core
-# column — see "Capture all GNAF Core columns" below), the locality search
-# index, and the match cache. It's safe to call on an existing database: every
+# gnaf_init() creates the address tables, locality index and match cache.
+# It's safe to call on an existing database: every
 # CREATE is IF NOT EXISTS, and any columns added to the schema since the
 # database was first built are migrated in via ALTER TABLE ADD COLUMN IF NOT
 # EXISTS. Always call it first, including on databases you've built before —
@@ -45,35 +38,19 @@ con <- gnaf_connect("C:/temp/gnaf.duckdb")
 gnaf_init(con)
 
 # -----------------------------------------------------------------------------
-# Step 1: Load GNAF Core
+# Step 1: Load G-NAF Standard
 #
-# gnaf_load() reads the GNAF Core CSV straight into DuckDB with read_csv() —
-# the file is never pulled into R, so this scales to state-sized files without
-# RAM pressure. It captures every column GNAF Core publishes, not just the
-# ones obviously needed for address-string matching:
-#   - PRIMARY_SECONDARY / PRIMARY_PID  — distinguishes a main dwelling from
-#     its sub-dwellings (units/secondaries), and points a secondary back at
-#     its primary record. Without this, "10 EXAMPLE ST" and "UNIT 2 10
-#     EXAMPLE ST" are just two unrelated rows with no way to relate them.
-#   - ALIAS_PRINCIPAL / PRINCIPAL_PID  — flags alias address records and maps
-#     them back to the principal (canonical) record they're an alias of.
-#   - DATE_CREATED, LEGAL_PARCEL_ID, MB_CODE, GEOCODE_TYPE — kept because
-#     they're free (already in the source file) and useful for downstream
-#     filtering/auditing (e.g. excluding very recently created records, or
-#     joining to ABS Mesh Block data via MB_CODE) without a second load.
-#
-# Loading is idempotent on ADDRESS_DETAIL_PID (ON CONFLICT DO NOTHING), so
-# re-running this on a database that already has the same file loaded is a
-# safe no-op rather than a pile of duplicates.
+# DuckDB joins the PSV tables directly, including official address, locality
+# and street aliases and links between primary and secondary dwellings.
 # -----------------------------------------------------------------------------
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
+gnaf_load_psv(con, standard_dir, state = "QLD")
 
 # -----------------------------------------------------------------------------
 # Step 2: Canonicalise street types  (usually a no-op — see why below)
 #
 # Free-text addresses mix abbreviated and full street types ("RD" vs "ROAD",
 # "AV" vs "AVENUE"), and gnaf_match()'s street_type score expects both sides
-# of a comparison to use the same convention to award full credit. gnaf_load()
+# of a comparison to use the same convention to award full credit. gnaf_load_psv()
 # already canonicalises STREET_TYPE inline at insert time, so immediately
 # after Step 1 this is a no-op.
 #
@@ -113,7 +90,7 @@ gnaf_build_street_aliases(con)
 # -----------------------------------------------------------------------------
 # Step 4: Rebuild the locality search index  (usually automatic)
 #
-# gnaf_load(), gnaf_load_psv() and gnaf_add() all rebuild gnaf_locality_index
+# gnaf_load_psv() and gnaf_add() rebuild gnaf_locality_index
 # for you after they finish, so this is normally nothing to think about. It
 # exists as a callable step because gnaf_match()'s locality-fallback path
 # (mistyped or wrong postcode, but a recognisable suburb name) runs a
@@ -133,7 +110,7 @@ gnaf_rebuild_locality_index(con)
 # custom_addresses table via gnaf_add(). It's unioned into gnaf_match()
 # transparently (include_custom = TRUE, the default), scored with the exact
 # same logic as GNAF rows, and kept in its own table specifically so it's
-# never confused with or overwritten by a future gnaf_load(overwrite = TRUE).
+# never confused with or overwritten by a future gnaf_load_psv(overwrite = TRUE).
 #
 # Left commented out here since it's data-specific, not a universal build
 # step — uncomment and adapt when you actually have custom records to add.
@@ -161,55 +138,3 @@ gnaf_status(con)
 sample_gnaf(con, n = 5)
 
 gnaf_disconnect(con)
-
-# =============================================================================
-# Alternative ingestion path (not run here): the raw G-NAF PSV product
-#
-# Everything above starts from the GNAF Core CSV, which is the simplified,
-# single-file product Geoscape publishes. If you instead have the full raw
-# G-NAF PSV product (the "Standard" directory with ADDRESS_DETAIL,
-# ADDRESS_ALIAS, STREET_LOCALITY_ALIAS, LOCALITY_ALIAS, PRIMARY_SECONDARY,
-# ADDRESS_SITE, ADDRESS_MESH_BLOCK_2021, MB_2021, etc.), it's a richer source
-# than the CSV: every column the raw extract publishes is captured (mesh
-# block code, primary/secondary dwelling linkage, address site name, legal
-# parcel ID, geocode type, ...), and it derives real locality-name and
-# street-name alias records (alias_type "LOCALITY:SYN"/"STREET:SYN") directly
-# from GNAF's own official alias tables, rather than the number-stripped
-# street_only aliases Step 3 builds. That catches inputs that use a
-# *recognised alternative suburb or street name* GNAF itself records as a
-# synonym — something Step 3's street-only derivation can't do, since it only
-# ever drops the house number, never substitutes a different name.
-#
-# The two paths (GNAF Core CSV above vs. the raw PSV product here) are
-# alternatives, not complements — each loads its own complete set of
-# source = 'gnaf' rows, so pick one.
-#
-# gnaf_build_db() is the one-call way to go from a fresh database straight to
-# match-ready against the raw PSV product: it runs gnaf_init(), gnaf_load_psv()
-# (every column, every alias type) and gnaf_build_street_aliases() in one go.
-# `states` defaults to "QLD"; pass a vector (c("QLD", "NSW")) or "all" to load
-# every state present in the extract directory.
-#
-   gnaf_build_db(con, "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard", states = "QLD")
-#
-# Equivalent to running the stages by hand, for when you want more control
-# over each step (e.g. skipping street-only aliases, or loading states one at
-# a time with progress checkpoints in between):
-#
-#   gnaf_init(con)
-#   gnaf_load_psv(con, "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard", state = "QLD")
-#   gnaf_build_street_aliases(con)
-#
-# To load every state in one database:
-#
-#   gnaf_build_db(con, "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard", states = "all")
-#
-# Prefer gnaf_load() (Steps 1-6 above, from the GNAF Core CSV) when the
-# simplified CSV is all you have, or you don't need the extra raw-extract
-# columns / synonym coverage. Prefer gnaf_build_db()/gnaf_load_psv() when you
-# have the full raw product and want everything it publishes.
-# =============================================================================
-
-
-gnaf_status(con)
-sample_gnaf(con, n = 51)

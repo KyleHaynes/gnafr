@@ -1,0 +1,57 @@
+input,expected_pid,has_postcode,address_detail_pid,in_flat_number,in_level_number,in_lot_number,in_street_name,action,action_reason,passed
+25 Smith St,BASE,TRUE,BASE,,,,SMITH,accept,,TRUE
+25A Smith St,HOUSE25A,TRUE,HOUSE25A,,,,SMITH,accept,,TRUE
+3/25 Smith St,UNIT3,TRUE,UNIT3,3,,,SMITH,accept,,TRUE
+Unit 3A 25 Smith St,UNIT3A,TRUE,UNIT3A,3A,,,SMITH,accept,,TRUE
+Unit #25 25 Smith St,UNIT25,TRUE,UNIT25,25,,,SMITH,accept,,TRUE
+Level 3 25 Smith St,LEVEL3,TRUE,LEVEL3,,3,,SMITH,accept,,TRUE
+"Lot 7/SP25, 25 Smith St",BASE,TRUE,BASE,,,7,SMITH,accept,,TRUE
+"Lot 7A, 26 Smith St",LOT7A,TRUE,LOT7A,,,7A,SMITH,accept,,TRUE
+25 Smith St #3,,TRUE,BASE,,,,SMITH SAINT #3,review,,TRUE
+"25 Smith St, #3",,TRUE,BASE,,,,SMITH SAINT #3,review,,TRUE
+25 Smith St (#25),,TRUE,BASE,,,,SMITH SAINT (#25),review,,TRUE
+"Lot 7/RP25, 25 Smith St",,TRUE,BASE,,,7,SMITH,review,"The lot and plan you wrote, 7/RP25, differs from 7/SP25.",TRUE
+Lot 7/RP25. 25 Smith St,,TRUE,BASE,,,7,SMITH,accept,,FALSE
+Lot 7/RP25; 25 Smith St,,TRUE,BASE,,,7,SMITH,accept,,FALSE
+"(Lot 7/RP25), 25 Smith St",,TRUE,BASE,,,7,SMITH,accept,,FALSE
+Lot 7/RP25: 25 Smith St,,TRUE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7\RP25, 25 Smith St",,TRUE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7∕RP25, 25 Smith St",,TRUE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7/ZZ25, 25 Smith St",,TRUE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7／RP25, 25 Smith St",,TRUE,BASE,,,7,SMITH,review,"The lot and plan you wrote, 7/RP25, differs from 7/SP25.",TRUE
+"Lot 7A, 25 Smith St",,TRUE,BASE,,,7A,SMITH,accept,,FALSE
+"Lot A7, 25 Smith St",,TRUE,BASE,,,A7,SMITH,accept,,FALSE
+Unit A 25 Smith St,,TRUE,BASE,,,,SMITH,accept,,FALSE
+A/25 Smith St,,TRUE,BASE,,,,SMITH,accept,,FALSE
+"25 Smith St, 3rd Floor",LEVEL3,TRUE,,,,,SMITH SAINT THIRD FLOOR,,,FALSE
+25 Smith St (Third Floor),LEVEL3,TRUE,LEVEL3,,3,,SMITH,accept_with_changes,"This address has 3, which you did not write.",FALSE
+,,TRUE,,,,,,,,TRUE
+987654 Unrecorded Street,,TRUE,,,,,UNRECORDED,,,TRUE
+25 Smith St,BASE,FALSE,BASE,,,,SMITH,accept,,TRUE
+25A Smith St,HOUSE25A,FALSE,HOUSE25A,,,,SMITH,accept,,TRUE
+3/25 Smith St,UNIT3,FALSE,UNIT3,3,,,SMITH,accept,,TRUE
+Unit 3A 25 Smith St,UNIT3A,FALSE,UNIT3A,3A,,,SMITH,accept,,TRUE
+Unit #25 25 Smith St,UNIT25,FALSE,UNIT25,25,,,SMITH,accept,,TRUE
+Level 3 25 Smith St,LEVEL3,FALSE,LEVEL3,,3,,SMITH,accept,,TRUE
+"Lot 7/SP25, 25 Smith St",BASE,FALSE,BASE,,,7,SMITH,accept,,TRUE
+"Lot 7A, 26 Smith St",LOT7A,FALSE,LOT7A,,,7A,SMITH,accept,,TRUE
+25 Smith St #3,,FALSE,,,,,SMITH SAINT #3,,,TRUE
+"25 Smith St, #3",,FALSE,,,,,SMITH SAINT #3,,,TRUE
+25 Smith St (#25),,FALSE,,,,,SMITH SAINT (#25),,,TRUE
+"Lot 7/RP25, 25 Smith St",,FALSE,BASE,,,7,SMITH,review,"The lot and plan you wrote, 7/RP25, differs from 7/SP25.",TRUE
+Lot 7/RP25. 25 Smith St,,FALSE,BASE,,,7,SMITH,accept,,FALSE
+Lot 7/RP25; 25 Smith St,,FALSE,BASE,,,7,SMITH,accept,,FALSE
+"(Lot 7/RP25), 25 Smith St",,FALSE,BASE,,,7,SMITH,accept,,FALSE
+Lot 7/RP25: 25 Smith St,,FALSE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7\RP25, 25 Smith St",,FALSE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7∕RP25, 25 Smith St",,FALSE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7/ZZ25, 25 Smith St",,FALSE,BASE,,,7,SMITH,accept,,FALSE
+"Lot 7／RP25, 25 Smith St",,FALSE,BASE,,,7,SMITH,review,"The lot and plan you wrote, 7/RP25, differs from 7/SP25.",TRUE
+"Lot 7A, 25 Smith St",,FALSE,BASE,,,7A,SMITH,accept,,FALSE
+"Lot A7, 25 Smith St",,FALSE,BASE,,,A7,SMITH,accept,,FALSE
+Unit A 25 Smith St,,FALSE,BASE,,,,SMITH,accept,,FALSE
+A/25 Smith St,,FALSE,BASE,,,,SMITH,accept,,FALSE
+"25 Smith St, 3rd Floor",LEVEL3,FALSE,,,,,SMITH SAINT THIRD FLOOR,,,FALSE
+25 Smith St (Third Floor),LEVEL3,FALSE,LEVEL3,,3,,SMITH,accept_with_changes,"This address has 3, which you did not write.",FALSE
+,,FALSE,,,,,,,,TRUE
+987654 Unrecorded Street,,FALSE,,,,,UNRECORDED,,,TRUE

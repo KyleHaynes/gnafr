@@ -182,6 +182,7 @@
         var target = el.matches("button, input") ? el : el.querySelector("button, input");
         if (target) target.disabled = !!running;
       });
+      if (window.gnafrGo) window.gnafrGo.batch(!!running);
     });
     Shiny.addCustomMessageHandler("gnafr-panel", function (value) { showPanel(value); window.scrollTo(0, 0); });
   });
@@ -241,10 +242,12 @@ document.addEventListener("click", function (e) {
     });
     return '<span class="g-chips">' + out.join("") + "</span>";
   }
-  function address(cell) {
+  // The input goes beneath the match unless it has a column of its own.
+  function address(cell, withInput) {
     var r = cell.row;
-    return '<div><div class="g-addr">' + esc(r.matched ? (missing(cell.value) ? "\u2014" : cell.value) : "No match") +
-      '</div><div class="g-addr-in">' + esc(missing(r.input_raw) ? "(address ID only)" : r.input_raw) + "</div></div>";
+    var match = '<div class="g-addr">' + esc(r.matched ? (missing(cell.value) ? "\u2014" : cell.value) : "No match") + "</div>";
+    if (!withInput) return match;
+    return "<div>" + match + '<div class="g-addr-in">' + esc(missing(r.input_raw) ? "(address ID only)" : r.input_raw) + "</div></div>";
   }
   function action(cell) {
     var r = cell.row;
@@ -285,4 +288,142 @@ document.addEventListener("click", function (e) {
 
   window.gnafrCells = { badge: badge, meter: meter, chips: chips, address: address, action: action,
                         inspect: inspect, details: details, esc: esc };
+})();
+
+// ---- slow buttons: say at once that the press registered -------------------
+// A button inside [data-gnafr-go] shows that text with a spinner, and cannot be
+// pressed again, until the server has answered. Nothing here waits for the
+// server, which may be too busy to say anything for a while. Match addresses
+// also stays that way while its batch runs.
+(function () {
+  var going = [];
+
+  function spin(button, text) {
+    button.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>';
+    button.appendChild(document.createTextNode(text));
+    button.disabled = true;
+  }
+  function note(text) {
+    var el = document.getElementById("batch_now");
+    if (el) el.textContent = text;
+  }
+  function reading() {
+    var csv = document.querySelector('input[name="batch_mode"][value="csv"]');
+    if (csv && csv.checked) {
+      var file = document.getElementById("batch_file"), path = document.getElementById("batch_path");
+      var name = file && file.files && file.files.length ? file.files[0].name :
+                 path && path.value.trim() ? path.value.trim() : "";
+      return name ? "Reading " + name + "\u2026" : "Checking the input\u2026";
+    }
+    var box = document.getElementById("addresses");
+    var n = box ? box.value.split("\n").filter(function (x) { return x.trim(); }).length : 0;
+    return n ? "Reading " + n.toLocaleString() + (n === 1 ? " pasted address\u2026" : " pasted addresses\u2026")
+             : "Checking the input\u2026";
+  }
+  function restore(item) {
+    going = going.filter(function (x) { return x !== item; });
+    item.button.innerHTML = item.html;
+    item.button.disabled = document.documentElement.classList.contains("gnafr-busy") &&
+                           !!item.button.closest("[data-gnafr-lock]");
+    if (item.button.id === "run_match") note("");
+  }
+  function start(button, text) {
+    if (going.some(function (x) { return x.button === button; })) return;
+    going.push({ button: button, html: button.innerHTML, answered: false, batch: false });
+    spin(button, text);
+    if (button.id === "run_match") {
+      note(reading());
+      // The last run's message; the server sends the new one.
+      var last = document.getElementById("batch_status");
+      if (last) last.textContent = "";
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest ? e.target.closest("[data-gnafr-go] button") : null;
+    if (!button || button.disabled || !window.Shiny) return;
+    var text = button.closest("[data-gnafr-go]").getAttribute("data-gnafr-go");
+    // After Shiny has seen the click.
+    setTimeout(function () { start(button, text); }, 0);
+  }, true);
+
+  document.addEventListener("DOMContentLoaded", function () {
+    if (!window.jQuery) return;
+    // Idle only counts after the server has been busy since the press.
+    jQuery(document).on("shiny:busy", function () {
+      going.forEach(function (x) { x.answered = true; });
+    });
+    jQuery(document).on("shiny:idle", function () {
+      going.slice().forEach(function (x) { if (x.answered && !x.batch) restore(x); });
+    });
+    jQuery(document).on("shiny:disconnected", function () { going.slice().forEach(restore); });
+  });
+
+  window.gnafrGo = {
+    batch: function (running) {
+      going.slice().forEach(function (x) {
+        if (x.button.id !== "run_match") return;
+        if (running) {
+          x.batch = true;
+          note("");
+          spin(x.button, "Matching\u2026");
+        } else if (x.batch) restore(x);
+      });
+    }
+  };
+})();
+
+// ---- Browse for a lookup.
+document.addEventListener("click", function (e) {
+  var item = e.target.closest ? e.target.closest("[data-gnafr-browse-go], [data-gnafr-browse-pick]") : null;
+  if (!item || !window.Shiny || !Shiny.setInputValue) return;
+  e.preventDefault();
+  var file = item.getAttribute("data-gnafr-browse-pick");
+  if (file !== null) Shiny.setInputValue("browse_pick", file, { priority: "event" });
+  else Shiny.setInputValue("browse_go", item.getAttribute("data-gnafr-browse-go"), { priority: "event" });
+});
+
+// ---- Review: the queue, candidates, recent projects and the keys.
+(function () {
+  function send(id, value) {
+    if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue(id, value, { priority: "event" });
+  }
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest) return;
+    var row = e.target.closest("[data-gnafr-review-row]");
+    if (row) { e.preventDefault(); if (row.blur) row.blur(); send("review_go", row.getAttribute("data-gnafr-review-row")); return; }
+    var rank = e.target.closest("[data-gnafr-review-rank]");
+    if (rank && !e.target.closest("a")) { send("review_pick", rank.getAttribute("data-gnafr-review-rank")); return; }
+    var group = e.target.closest("[data-gnafr-review-group]");
+    if (group) {
+      e.preventDefault(); if (group.blur) group.blur();
+      send("review_group_pick", { key: group.getAttribute("data-gnafr-review-group"), nonce: Date.now() }); return;
+    }
+    var quick = e.target.closest("[data-gnafr-review-quick]");
+    if (quick) { e.preventDefault(); send("review_quick", { key: quick.getAttribute("data-gnafr-review-quick"), nonce: Date.now() }); return; }
+    var open = e.target.closest("[data-gnafr-review-open]");
+    if (open) {
+      e.preventDefault();
+      var box = document.getElementById("review_path");
+      if (box) { box.value = open.getAttribute("data-gnafr-review-open"); if (window.jQuery) jQuery(box).trigger("change"); }
+      send("review_recent_open", { path: open.getAttribute("data-gnafr-review-open"), nonce: Date.now() });
+    }
+  });
+  // Keys work only while the review workspace is on screen and nothing is
+  // being typed.
+  var keys = { Enter: "accept", j: "next", ArrowRight: "next", k: "prev", ArrowLeft: "prev", n: "todo",
+               x: "cant", f: "flag", e: "exclude", u: "undo" };
+  document.addEventListener("keydown", function (e) {
+    var ws = document.getElementById("review_workspace");
+    if (!ws || ws.offsetParent === null || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.body.classList.contains("modal-open")) return;
+    var t = e.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName) || t.isContentEditable ||
+              (t.closest && t.closest(".leaflet-container, .selectize-control, .modal")))) return;
+    if (/^[1-9]$/.test(e.key)) { e.preventDefault(); send("review_key", { key: "pick", rank: +e.key, nonce: Date.now() }); return; }
+    var what = keys[e.key] || keys[e.key.toLowerCase && e.key.toLowerCase()];
+    if (!what) return;
+    e.preventDefault();
+    send("review_key", { key: what, nonce: Date.now() });
+  });
 })();

@@ -349,6 +349,48 @@
     1 - .NAME_JW_SHARE, edit_bound)
 }
 
+# How many different letters two names can differ by (letters only one of them
+# has) and still reach `similarity`, for an input name of each length from 1 to
+# .LETTER_LIMIT_LENGTH. Counting letters is far cheaper than Jaro-Winkler, so
+# state-wide searches use it to discard most streets first.
+#
+# A letter only one name has cannot be matched, which limits the matching
+# characters and so Jaro; a shared prefix adds at most 0.4 of the rest; and each
+# is an edit. NULL at 0.5 or less, where a Jaro-Winkler of 1 could be enough by
+# itself and the lengths are no longer bounded.
+.LETTER_LIMIT_LENGTH <- 60L
+
+.name_letter_limits <- function(similarity) {
+  if (similarity <= 0.5) return(NULL)
+  similarity <- min(similarity, 1)
+  key <- sprintf("letter_limits_%.6f", similarity)
+  if (!is.null(.gnafr_env[[key]])) return(.gnafr_env[[key]])
+  limits <- vapply(seq_len(.LETTER_LIMIT_LENGTH), function(n) {
+    # Beyond these lengths the edits alone rule a candidate out.
+    edit_floor <- sqrt((similarity - .NAME_JW_SHARE) / (1 - .NAME_JW_SHARE))
+    g <- data.table::CJ(m = seq_len(ceiling(n / edit_floor)), only_i = 0:min(n, 26L), only_k = 0:26)
+    g <- g[only_k <= m]
+    common <- pmax(0, pmin(n - g$only_i, g$m - g$only_k))
+    jaro <- (common / n + common / g$m + 1) / 3
+    jw <- jaro + 0.4 * (1 - jaro)
+    ramp <- pmax(0, pmin(1, (jw - .COMPONENT_SIM_LOW) / (.COMPONENT_SIM_HIGH - .COMPONENT_SIM_LOW)))
+    component <- .COMPONENT_SIM_FLOOR + (1 - .COMPONENT_SIM_FLOOR) * ramp^2
+    edits <- pmax(abs(n - g$m), g$only_i, g$only_k)
+    best <- .NAME_JW_SHARE * component + (1 - .NAME_JW_SHARE) * (1 - edits / pmax(n, g$m))^2
+    # A little slack, so rounding cannot discard a name that just qualifies.
+    max(0L, (g$only_i + g$only_k)[best >= similarity - 1e-6])
+  }, numeric(1L))
+  .gnafr_env[[key]] <- as.integer(limits)
+  .gnafr_env[[key]]
+}
+
+# The limit for a normalised input name. Blank, very long and non-ASCII names
+# (DuckDB compares characters, not bytes) get one that discards nothing.
+.name_letter_limit_sql <- function(x, limits) {
+  sprintf(paste0("CASE WHEN LENGTH(%1$s) BETWEEN 1 AND %2$d AND OCTET_LENGTH(ENCODE(%1$s)) = LENGTH(%1$s) ",
+                 "THEN [%3$s][LENGTH(%1$s)] ELSE 64 END"), x, length(limits), paste(limits, collapse = ", "))
+}
+
 # Optional similarity is an already-computed credit factor, shared with the
 # pruning bound in the bulk query.
 .score_name_sql <- function(input, candidate, weight, similarity = NULL) {

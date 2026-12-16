@@ -94,31 +94,6 @@ sample_gnaf(con, n = 2)
 
 ## Loading data
 
-### `gnaf_load()` {#gnaf_load}
-
-```r
-gnaf_load(con, path, overwrite = FALSE, collapse_same_coordinates = FALSE,
-          exact_index = TRUE)
-```
-
-| Argument | Description |
-|---|---|
-| `con` | DBI connection from `gnaf_connect()`. |
-| `path` | Character vector of one or more paths to G-NAF Core CSV files. |
-| `overwrite` | If `TRUE`, deletes existing G-NAF rows before loading. |
-| `collapse_same_coordinates` | If `TRUE`, removes secondaries whose linked GNAF primary has exactly the same finite coordinates, plus their aliases. Applies to all loaded GNAF rows after the batch. Default `FALSE` preserves unit detail; custom addresses are untouched. |
-| `exact_index` | If `TRUE` (default), rebuilds the [exact-label index](#gnaf_rebuild_exact_index) after loading. |
-
-Loads one or more G-NAF Core CSV files via DuckDB's native `read_csv` — the file is
-never pulled into R first. Duplicate PIDs are silently skipped unless `overwrite =
-TRUE`. **Returns**, invisibly, the total number of G-NAF rows now in the database.
-See [Building a good lookup table](04-build-database.qmd) for a full walkthrough.
-
-```r
-gnaf_load(con, "C:/temp/gnaf.qld.csv")
-gnaf_load(con, c("C:/temp/gnaf.qld.csv", "C:/temp/gnaf.nsw.csv"))
-```
-
 ### `gnaf_load_psv()` {#gnaf_load_psv}
 
 ```r
@@ -138,7 +113,7 @@ gnaf_load_psv(con, gnaf_dir, state = "QLD", overwrite = FALSE,
 | `exact_index` | If `TRUE` (default), rebuilds the [exact-label index](#gnaf_rebuild_exact_index) after loading; a multi-state call builds it once, after the last state. |
 
 **Returns**, invisibly, the total number of G-NAF rows in the database after loading.
-An alternative to `gnaf_load()` for the full raw PSV product — see [CSV vs PSV](04-build-database.qmd) for when to prefer each.
+See [Building a good lookup table](04-build-database.qmd) for a walkthrough.
 
 ```r
 gnaf_load_psv(con, "C:/temp/gnaf/G-NAF/G-NAF MAY 2026/Standard")
@@ -216,7 +191,7 @@ gnaf_rebuild_locality_index(con)
 ```
 
 Rebuilds `gnaf_locality_index` from the current contents of `gnaf_addresses` and
-`custom_addresses`. Called automatically by `gnaf_load()`, `gnaf_load_psv()`, and
+`custom_addresses`. Called automatically by `gnaf_load_psv()` and
 `gnaf_add()` — call it manually only after bulk deletes/updates run outside those
 functions. **Returns**, invisibly, the number of unique locality rows now in the
 index.

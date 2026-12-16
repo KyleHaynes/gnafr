@@ -20,6 +20,26 @@ test_that("app connections react to reconnects and release owned connections", {
   expect_false(DBI::dbIsValid(owned))
 })
 
+test_that("gnaf_app(db_path = ) opens the database as a session starts", {
+  path <- tempfile(fileext = ".duckdb")
+  con <- gnaf_connect(path)
+  gnaf_init(con)
+  gnaf_disconnect(con)
+  on.exit(unlink(path), add = TRUE)
+  opened <- FALSE
+  testthat::local_mocked_bindings(gnaf_status = function(con) {
+    opened <<- DBI::dbIsValid(con)
+    NULL
+  })
+  # Not testServer(): it lets the server read reactive values that a running
+  # app refuses to (#62).
+  server <- gnaf_app(db_path = path, mode = "work", run = FALSE)$serverFuncSource()
+  session <- shiny::MockShinySession$new()
+  on.exit(session$close(), add = TRUE)
+  shiny::withReactiveDomain(session, server(session$input, session$output, session))
+  expect_true(opened)
+})
+
 test_that("app sessions leave caller-owned connections open", {
   con <- gnaf_connect(":memory:")
   on.exit(gnaf_disconnect(con), add = TRUE)
@@ -124,6 +144,37 @@ test_that("a background file job retains global row IDs and releases the lookup"
   expect_length(list.files(pieces, "^matches-.*\\.parquet$"), 2L)
   expect_identical(list.files(pieces, "^done-"), c("done-000000002", "done-000000003"))
   expect_equal(.app_page(con, pieces, "matches", 2L, 2L)$data$input_id, 3L)
+
+  # The piece size reaches the background process, and changes no answer.
+  sized <- tempfile()
+  dir.create(sized)
+  on.exit(unlink(sized, recursive = TRUE), add = TRUE)
+  gnaf_disconnect(con)
+  worker2 <- .app_start_worker(path, rows, list(normalize = TRUE, verbose = FALSE), sized,
+                               read_only = TRUE, chunk = 1L)
+  on.exit(if (worker2$is_alive()) worker2$kill(), add = TRUE)
+  worker2$wait(60000)
+  expect_equal(worker2$get_result(), 0L)
+  expect_length(list.files(sized, "^matches-.*\\.parquet$"), 3L)
+  con <- gnaf_connect(path)
+  all_rows <- function(d) .app_page(con, d, "matches", 1L, 10L)$data[, .(input_id, address_detail_pid, match_status)]
+  expect_equal(all_rows(sized), all_rows(parts))
+})
+
+test_that("background running and piece size are set on the Settings page", {
+  settings <- as.character(.app_settings_ui())
+  options_panel <- as.character(htmltools::as.tags(.app_options_ui()))
+  for (id in c("opt_background", "opt_chunk_size")) {
+    expect_match(settings, id, fixed = TRUE)
+    expect_false(grepl(id, options_panel, fixed = TRUE))
+  }
+  expect_identical(.app_prefs(list())$chunk_size, 100000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = 5))$chunk_size, 1000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = NA))$chunk_size, 100000L)
+  expect_identical(.app_prefs(list(opt_chunk_size = 25000))$chunk_size, 25000L)
+  expect_identical(.app_input_kinds()[["opt_chunk_size"]], "numeric")
+  expect_match(as.character(.app_chunk_hint(1e5)), "1 piece", fixed = TRUE)
+  expect_match(as.character(.app_chunk_hint(10000)), "10 pieces", fixed = TRUE)
 })
 
 test_that("a borrowed connection matches more than 64 inputs in one call", {
@@ -211,23 +262,6 @@ test_that("every label the matcher returns has a plain explanation", {
   expect_match(as.character(.app_term_badge("action", "review")), paste0("#", .app_anchor("action", "review")), fixed = TRUE)
 })
 
-.app_test_db <- function(path) {
-  con <- gnaf_connect(path)
-  gnaf_init(con)
-  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
-    address_detail_pid = c("G1", "G2"), address_label = c("10 TEST ROAD, BRISBANE QLD 4000", "12 TEST ROAD, BRISBANE QLD 4000"),
-    number_first = c(10L, 12L), street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
-    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
-  gnaf_disconnect(con)
-}
-
-.app_test_settings <- function(session) {
-  session$setInputs(max_results = 2L, min_score = 40L, w_postcode = 12, w_suburb = 12,
-    w_street_name = 16, w_street_type = 10, w_number = 30, w_flat = 20, normalize = TRUE,
-    fallback_threshold = 90L, cache_threshold = 95L, locality_fallback = TRUE,
-    street_number_fallback = TRUE, include_custom = TRUE, include_aliases = TRUE,
-    scoring = "ladder", sources = TRUE, cache = FALSE)
-}
 
 test_that("the R script repeats what was done in the app", {
   path <- tempfile(fileext = ".duckdb")
@@ -345,4 +379,46 @@ test_that("the results table sends plain values and builds row details on reques
   expect_match(json, "gnafrCells.details('run-1'", fixed = TRUE)
   html <- as.character(.app_row_details(as.data.frame(res)[1, , drop = FALSE]))
   expect_match(html, "g-details", fixed = TRUE)
+})
+
+test_that("Batch tables show the raw input as a column, and it can be moved or dropped", {
+  con <- gnaf_connect(":memory:")
+  on.exit(gnaf_disconnect(con))
+  gnaf_init(con)
+  DBI::dbAppendTable(con, "gnaf_addresses", data.frame(
+    address_detail_pid = "G1", address_label = "10 TEST ROAD, BRISBANE QLD 4000", number_first = 10L,
+    street_name = "TEST", street_type = "ROAD", locality_name = "BRISBANE",
+    state = "QLD", postcode = 4000L, longitude = 153, latitude = -27, source = "gnaf"))
+  res <- .gnaf_prepare_app_results(gnaf_match(c("10 Test Rd Brisbane", "zzz"), con, verbose = FALSE, cache = FALSE))
+  shown <- function(table) {
+    cols <- table$x$tag$attribs$columns
+    vapply(Filter(function(k) !isFALSE(k$show), cols), `[[`, "", "id")
+  }
+  address_cell <- function(table) {
+    cols <- table$x$tag$attribs$columns
+    as.character(Filter(function(k) k$id == "address_label", cols)[[1L]]$cell)
+  }
+
+  table <- .app_results_table(res, NULL, list())
+  ids <- shown(table)
+  expect_identical(ids[match("match_rank", ids) + 1:2], c("input_raw", "address_label"))
+  expect_match(address_cell(table), "address(cell, false)", fixed = TRUE)
+
+  # Dropped under Options: the input goes back beneath the match, and can
+  # still be added from More columns.
+  without <- list(batch_cols = c("input_id", "address_label"))
+  table <- .app_results_table(res, NULL, without)
+  expect_false("input_raw" %in% shown(table))
+  expect_match(address_cell(table), "address(cell, true)", fixed = TRUE)
+  table <- .app_results_table(res, "input_raw", without)
+  expect_true("input_raw" %in% shown(table))
+  expect_match(address_cell(table), "address(cell, false)", fixed = TRUE)
+
+  diff <- function(pair, extra) shown(.app_diff_table(res, list(diff_pair = pair, diff_extra_cols = extra)))
+  ids <- diff("std_match", c("input_raw", "confidence"))
+  expect_identical(ids[match("input_raw", ids) + 0:3], c("input_raw", "confidence", "left", "right"))
+  expect_false("input_raw" %in% diff("raw_match", "input_raw"))   # already the left side
+
+  choices <- .gnaf_diff_extra_choices(names(res), c("confidence", "input_raw"))
+  expect_identical(choices[1:2], c(Confidence = "confidence", "Raw input" = "input_raw"))
 })

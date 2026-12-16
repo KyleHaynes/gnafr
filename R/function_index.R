@@ -14,7 +14,6 @@
         gnaf_build_db = "build DB from raw G-NAF extract"
     ),
     "Data loading" = list(
-        gnaf_load                      = "load GNAF data from CSV",
         gnaf_load_psv                  = "load GNAF data from PSV files",
         gnaf_build_street_aliases      = "street-only fallback rows",
         gnaf_canonicalize_street_types = "canonicalise street types",
@@ -41,6 +40,23 @@
         gnaf_match_diagnostics = "completeness and ambiguity",
         gnaf_text_scores       = "full-string similarity scores",
         gnaf_threshold_filter  = "interactive match thresholding"
+    ),
+    "Review projects" = list(
+        gnaf_project_create   = "start a project from a file",
+        gnaf_project_geocode  = "geocode it in two passes",
+        gnaf_project_search   = "search again for one row",
+        gnaf_project_decide   = "record a review decision",
+        gnaf_project_bulk     = "apply a decision to rows like it",
+        gnaf_project_groups   = "rows with the same problem",
+        gnaf_project_export   = "your rows with matches + decisions"
+    ),
+    "Boundary layers" = list(
+        gnaf_boundary_layers   = "the catalogue of layers",
+        gnaf_boundary_download = "download layers",
+        gnaf_boundary_read     = "read any boundary file",
+        gnaf_add_boundary      = "give every address its areas",
+        gnaf_boundary_areas    = "all areas of some addresses",
+        gnaf_remove_boundary   = "remove a layer"
     ),
     "Geographies" = list(
         gnaf_add_geography      = "add a geography (e.g. SA2)",
