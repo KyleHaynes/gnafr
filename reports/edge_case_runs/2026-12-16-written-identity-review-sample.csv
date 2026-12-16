@@ -1,0 +1,9 @@
+case,inputs,exact_pid,alias_of_truth,accept,accept_with_changes,review,unmatched,plan_reason
+unmodified,100,100,0,100,0,0,0,0
+matching_plan,100,100,0,100,0,0,0,0
+wrong_plan,100,100,0,0,0,100,0,100
+wrong_plan_period,100,100,0,6,94,0,0,0
+wrong_plan_semicolon,100,100,0,6,94,0,0,0
+wrong_plan_parentheses,100,100,0,6,94,0,0,0
+wrong_lot_with_suffix,100,100,0,99,1,0,0,0
+letter_only_unit,100,100,0,100,0,0,0,0

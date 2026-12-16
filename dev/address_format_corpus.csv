@@ -85,3 +85,15 @@ Keperra QLD 4054",baseline_or_follow_up
 80,"38A Quay St Towna E QLD",unsupported_locality_initial
 81,"25 King St, Townc N QLD",literal_locality_control
 82,"25 Smith St #3, Keperra QLD",baseline_or_follow_up
+83,"Lot 7/RP25. 25 Smith St, Keperra QLD",false_accept_plan_punctuation
+84,"Lot 7/RP25; 25 Smith St, Keperra QLD 4054",false_accept_plan_punctuation
+85,"(Lot 7/RP25), 25 Smith St, Keperra QLD 4054",false_accept_plan_punctuation
+86,"Lot 7\RP25, 25 Smith St, Keperra QLD",false_accept_plan_separator
+87,"Lot 7∕RP25, 25 Smith St, Keperra QLD",false_accept_plan_separator
+88,"Lot 7/ZZ25, 25 Smith St, Keperra QLD",unverified_plan_accepted
+89,"Lot 7A, 25 Smith St, Keperra QLD 4054",false_accept_lettered_lot
+90,"Lot A7, 25 Smith St, Keperra QLD",false_accept_lettered_lot
+91,"Unit A 25 Smith St, Keperra QLD 4054",false_accept_base_for_unit
+92,"A/25 Smith St, Keperra QLD",false_accept_base_for_unit
+93,"25 Smith St, 3rd Floor, Keperra QLD 4054",unmatched_trailing_floor
+94,"25 Smith St (Third Floor), Keperra QLD",correct_floor_with_wrong_reason

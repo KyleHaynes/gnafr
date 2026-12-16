@@ -57,8 +57,12 @@ that were stopped instead of treating them as passes.
 | EC-018 | Trailing suburb compass initial: `57 Government St Burpengary E QLD 4508` or `57 Government St Burpengary E QLD` | Verified in working tree, unreleased | [Issue 68](https://github.com/KyleHaynes/gnafr/issues/68), [tests](../tests/testthat/test-short-suburb-words.R). The geocoder expands an initial only when a postcode or state contains the written street and house number in the expanded locality and no locality is registered as written. `W` and `S` immediately before a postcode without a full state code can still be read as WA and SA. |
 | EC-019 | Slash-separated parcel: `Lot 7/SP12345 Smith Rd` or `Lot 7/RP25, 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-systematic-identifiers.R). The street parser keeps the lot and the acceptance check compares its full plan reference with candidate metadata. Conflicting or missing parcel evidence sends a would-be acceptance to review. Candidate ranking still uses the street address. |
 | EC-020 | Nonstandard unit slash from a pasted address: `3／25 Smith St` or `3\25 Smith St` | Verified in working tree, unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49). The parser previously read unit 3 as building text and produced house 25 with no unit. It now reads the fullwidth slash as a slash and recognizes a backslash between unit and house tokens at the start of an address field. The parcel check recognizes the fullwidth slash too. [Competing-record tests](../tests/testthat/test-systematic-identifiers.R), [corpus](../dev/address_format_corpus.csv). |
-| EC-021 | An unlabelled hash after a street: `25 Smith St #3` | Confirmed parser failure; deferred | The parser puts `#3` in the street name and loses the street type. An unambiguous unit should be recoverable from the lookup; uncertainty about the role of `#3` should require review. [Corpus](../dev/address_format_corpus.csv); no competing-record geocoding test or timing yet. |
+| EC-021 | An unlabelled hash after a street: `25 Smith St #3` | Confirmed parser failure; deferred | The parser puts `#3` in the street name and loses the street type. An unambiguous unit should be recoverable from the lookup; uncertainty about the role of `#3` requires review. The [audit](../dev/audit_written_identity.R) found that the base address goes to review even when unit 3 exists, with and without the postcode. |
 | EC-022 | State search expands one street name into multiple postcode keys even when the postcode is omitted | Verified in working tree, unreleased | [Issue 72](https://github.com/KyleHaynes/gnafr/issues/72). Compare once per state and street key, then join address rows from every postcode. [Tests](../tests/testthat/test-match-performance.R) compare candidates, scores and diagnostics across states and postcodes. |
+| EC-023 | Punctuation or an alternate slash hides the plan: `Lot 7/RP25. 25 Smith St` | Confirmed false acceptance | The written plan should send a candidate on `7/SP25` to review. The slash expression expects whitespace, a comma or end of string after the digits, leaving punctuation and some alternate separators outside the independent safety check. See the [audit](../dev/audit_written_identity.R) and [issue 76](https://github.com/KyleHaynes/gnafr/issues/76). |
+| EC-024 | A letter on a lot changes its identity: `Lot 7A, 25 Smith St` or `Lot A7, 25 Smith St` | Confirmed false acceptance | The matcher accepts house 25 on lot 7 even while the fixture has a separate lot 7A at house 26. The safety check compares digit groups and can accept the same digits with a conflicting letter. Send contradictory written lots to review. [Audit](../dev/audit_written_identity.R), [issue 76](https://github.com/KyleHaynes/gnafr/issues/76). |
+| EC-025 | A letter-only unit disappears: `Unit A 25 Smith St` or `A/25 Smith St` | Confirmed false acceptance at unit resolution | The parser drops `A` and accepts the base address. The explicit-unit evidence check requires a digit. Preserve the written letter and require review when the unit cannot be verified. [Audit](../dev/audit_written_identity.R), [issue 76](https://github.com/KyleHaynes/gnafr/issues/76). |
+| EC-026 | A floor after the street: `25 Smith St, 3rd Floor` or `25 Smith St (Third Floor)` | Confirmed loss of a floor match or inaccurate reason | The comma form returns no match when level 3 exists. The parenthesized form finds level 3 with a reason saying the number 3 was missing. The prefix `Level 3 25 Smith St` recovers the exact level. [Audit](../dev/audit_written_identity.R), [issue 76](https://github.com/KyleHaynes/gnafr/issues/76). |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -507,6 +511,48 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
   warnings concerned Shiny, app icons and custom weights with ladder scoring.
 - [Individual times](edge_case_runs/2026-12-16-no-postcode-timing.csv) and
   [quality counts](edge_case_runs/2026-12-16-no-postcode-quality.csv).
+
+### 2026-12-16 — Written identity review on `df87315`
+
+- Ran the parser, edge-case, postcode, matching-performance, safety, cache,
+  exact-index and deterministic-key test files. 139 tests and 829 passing
+  expectations, with zero failures, errors or skips. The 11 warnings were
+  the scorer's custom-weight warnings.
+- The [reusable audit](../dev/audit_written_identity.R) compared 56 synthetic
+  inputs against seven same-coordinate records, including an ordinary building,
+  three units, a level, a house with a letter suffix and the next house on lot
+  7A. The same cases ran with and without a postcode. Both settings reproduced
+  11 unsafe accepts and two floor outcomes requiring correction. The ordinary
+  controls recovered the expected PIDs. A hash-only `#3` returned the base
+  address for review in both settings (EC-021).
+- The seeded sample used a read-only Queensland G-NAF plus PLI snapshot
+  (`gnafx.duckdb`), two DuckDB threads, cache off, default ladder scoring and
+  one result per input. The 100 selected G-NAF principal labels had known
+  `SP` or `RP` parcels. Seed `20261216` selected six rows where the plan number
+  equalled the house number first, then selected 94 other rows by PID hash.
+  This deliberately exercises the missing-evidence check when digit groups
+  coincide. The results describe these constructed tests on this snapshot.
+
+| Variation | Inputs | Exact PID | Accept | Accept with changes | Review |
+|---|---:|---:|---:|---:|---:|
+| Unmodified label | 100 | 100 | 100 | 0 | 0 |
+| Matching plan | 100 | 100 | 100 | 0 | 0 |
+| Conflicting plan followed by a comma | 100 | 100 | 0 | 0 | 100 |
+| Conflicting plan followed by a period | 100 | 100 | 6 | 94 | 0 |
+| Conflicting plan followed by a semicolon | 100 | 100 | 6 | 94 | 0 |
+| Conflicting plan in parentheses | 100 | 100 | 6 | 94 | 0 |
+| Conflicting lot suffix | 100 | 100 | 99 | 1 | 0 |
+| Letter-only unit on a primary address | 100 | 100 | 100 | 0 | 0 |
+
+- The exact PID column counts the source building record. A returned source
+  PID still conflicts with the rewritten lot or plan, or fails to identify
+  the written unit. Every plain conflicting plan produced an explicit parcel
+  reason. The punctuation variants produced none. No authoritative aliases
+  or unmatched rows occurred in the seeded sample. Performance was not
+  measured in this review.
+- [Synthetic observations](edge_case_runs/2026-12-16-written-identity-review-fixtures.csv)
+  and [seeded counts](edge_case_runs/2026-12-16-written-identity-review-sample.csv).
+  The four findings remain open in [issue 76](https://github.com/KyleHaynes/gnafr/issues/76).
 
 ## Existing tools and deeper reports
 
