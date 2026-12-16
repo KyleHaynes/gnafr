@@ -56,6 +56,35 @@ test_that("EC-003 raw evidence catches lost unit letters even with equal digits"
   expect_true(is.na(why[7L]))
 })
 
+test_that("EC-020 reads copied unit separators without accepting a competing unit", {
+  con <- systematic_identifier_connection()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  x <- c("3\uFF0F25 Smith St, Keperra QLD 4054", "3\\25 Smith St, Keperra QLD",
+    "Unit 3A \\ 25 Smith St, Keperra QLD", "LG02\uFF0F25 Smith St, Keperra QLD",
+    "3/25 Smith St, Keperra QLD", "25 Smith St, Keperra QLD", NA_character_)
+  p <- address_parse(x)
+  expect_identical(p$input_raw, x)
+  expect_identical(p$in_flat_number, c("3", "3", "3A", "LG02", "3", NA, NA))
+  expect_identical(p$in_number_first, c(rep(25L, 6L), NA_integer_))
+  out <- gnaf_match(x, con, cache = FALSE, verbose = FALSE)[match(seq_along(x), input_id)]
+  expect_identical(out$address_detail_pid, c("UNIT3", "UNIT3", "UNIT3A", "PREFIXLG02", "UNIT3", "BASE", NA))
+  expect_true(all(out$action[1:6] == "accept"))
+
+  DBI::dbExecute(con, "DELETE FROM gnaf_addresses WHERE address_detail_pid IN ('UNIT3A', 'PREFIXLG02')")
+  gnaf_rebuild_exact_index(con)
+  gnaf_rebuild_det_keys(con)
+  held <- gnaf_match(x[3:4], con, cache = FALSE, verbose = FALSE)
+  expect_false(any(held$action %in% c("accept", "accept_with_changes")))
+
+  expect_identical(.normalize_written_slashes(c("LOT 7\\RP25", "SMITH\\JONES RD")),
+    c("LOT 7\\RP25", "SMITH\\JONES RD"))
+  parcel <- gnaf_match(c("Lot 7\uFF0FSP25, 25 Smith St, Keperra QLD",
+    "Lot 7\uFF0FRP25, 25 Smith St, Keperra QLD"), con, cache = FALSE, verbose = FALSE)
+  expect_identical(parcel$address_detail_pid, c("BASE", "BASE"))
+  expect_identical(parcel$action, c("accept", "review"))
+  expect_match(parcel$action_reason[2L], "7/RP25, differs from 7/SP25", fixed = TRUE)
+})
+
 test_that("EC-004 compares plan prefixes and lots independently of house digits", {
   con <- systematic_identifier_connection()
   on.exit(gnaf_disconnect(con), add = TRUE)

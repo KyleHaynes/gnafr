@@ -61,7 +61,7 @@
 # v29: brackets, copied HTML, country names, compact levels, plans after a lot
 #      and corners or several addresses change parsed parts and actions.
 # v30: trailing suburb initials and slash-separated parcel references.
-.CACHE_ALGORITHM_VERSION <- 30L
+.CACHE_ALGORITHM_VERSION <- 31L
 
 #' Show the current state of the match cache
 #'

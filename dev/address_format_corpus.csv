@@ -10,7 +10,7 @@ case_id,input,focus
 9,"25 Smith St Unit 3, Keperra QLD 4054",repaired_explicit_form
 10,"25 Smith St, Keperra QLD 4054, Unit 3",repaired_explicit_form
 11,"3 / 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
-12,"3\25 Smith St, Keperra QLD 4054",baseline_or_follow_up
+12,"3\25 Smith St, Keperra QLD 4054",repaired_unit_separator
 13,"3-25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 14,"3 at 25 Smith St, Keperra QLD 4054",baseline_or_follow_up
 15,"Unit 3 @ 25 Smith St, Keperra QLD 4054",repaired_explicit_form
@@ -74,4 +74,14 @@ Keperra QLD 4054",baseline_or_follow_up
 69,"Lot 7/RP25, 25 Smith St, Keperra QLD 4054",conflicting_slash_parcel
 70,"Lot 8/SP25, 25 Smith St, Keperra QLD 4054",conflicting_slash_parcel
 71,"6019/6, C/O Jane Smith, Parkland Bvd, Brisbane City QLD 4000",baseline_or_follow_up
-72,"3／25 Smith St, Keperra QLD 4054",baseline_or_follow_up
+72,"3／25 Smith St, Keperra QLD 4054",repaired_unit_separator
+73,"3\25 Smith St, Keperra QLD",repaired_unit_separator
+74,"Unit 3A \ 25 Smith St, Keperra QLD",repaired_unit_separator
+75,"LG02／25 Smith St, Keperra QLD",repaired_unit_separator
+76,"Lot 7／RP25, 25 Smith St, Keperra QLD",conflicting_slash_parcel
+77,"57 Government St Burpengary E QLD",repaired_locality_initial
+78,"38 Quay St, Towna E. QLD",repaired_locality_initial
+79,"39 Quay St Towna E QLD",unsupported_locality_initial
+80,"38A Quay St Towna E QLD",unsupported_locality_initial
+81,"25 King St, Townc N QLD",literal_locality_control
+82,"25 Smith St #3, Keperra QLD",baseline_or_follow_up

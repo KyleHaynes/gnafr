@@ -1,3 +1,16 @@
+# Treat a fullwidth slash as punctuation. A backslash acts as a slash only
+# between unit and house tokens at the start of an address or of a field.
+.normalize_written_slashes <- function(x) {
+  rows <- which(stringi::stri_detect_charclass(x, "[\uFF0F\\\\]"))
+  if (!length(rows)) return(x)
+  y <- stringi::stri_replace_all_fixed(x[rows], "\uFF0F", "/")
+  flat <- .get_parser_resources()$ft_alt
+  x[rows] <- stringi::stri_replace_all_regex(y, paste0(
+    "(?i)(^|,)\\s*((?:(?:", flat, ")\\s+)?[A-Z]{0,2}[0-9]+[A-Z]?)",
+    "\\s*\\\\\\s*(?=[0-9]+[A-Z]?(?:-[0-9]+[A-Z]?)? +[A-Z])"), "$1$2/")
+  x
+}
+
 # Compare explicitly labelled unit identifiers with the answer independently
 # of parsing. Digit groups alone cannot distinguish LG02 from 02, or 3A from 3.
 .written_unit_evidence <- function(raw) {

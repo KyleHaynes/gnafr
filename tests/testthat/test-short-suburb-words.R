@@ -89,3 +89,33 @@ test_that("a trailing compass initial is expanded with address evidence (EC-018)
   held <- short_word_match(con, x)
   expect_false(any(held$action %in% "accept"))
 })
+
+test_that("a written state can support a suburb initial without a postcode (EC-018)", {
+  con <- short_word_db()
+  on.exit(gnaf_disconnect(con), add = TRUE)
+  x <- c("57 Government St Burpengary E QLD", "38 Quay St, Towna E. QLD",
+    "38 Quay St, Towna W QLD", "12 Oak Rd Townb S QLD", "25 King St, Townc N QLD")
+  out <- short_word_match(con, x)
+  expect_identical(out$address_detail_pid, c("BE", "QE", "QW", "TS", "LN"))
+  expect_identical(out$in_locality, c("BURPENGARY EAST", "TOWNA EAST", "TOWNA WEST", "TOWNB SOUTH", "TOWNC N"))
+  expect_true(all(is.na(out$in_postcode)))
+  expect_true(all(out$action == "accept"))
+
+  negatives <- c("39 Quay St Towna E QLD", "38 Quay St Towna E NSW", "38A Quay St Towna E QLD")
+  p <- address_parse(c(negatives, "38 Quay St, Towna E"))
+  .repair_locality_short_word(con, p)
+  expect_identical(p$in_locality, rep("TOWNA E", 4L))
+  held <- short_word_match(con, negatives)
+  expect_false(any(held$action %in% c("accept", "accept_with_changes")))
+
+  # The same expanded locality and address can occur in two postcodes.
+  DBI::dbExecute(con, "INSERT INTO gnaf_addresses
+    SELECT * REPLACE ('QE2' AS address_detail_pid, 4699 AS postcode,
+      '38 QUAY STREET, TOWNA EAST QLD 4699' AS address_label, 153.2 AS longitude)
+    FROM gnaf_addresses WHERE address_detail_pid = 'QE'")
+  gnaf_rebuild_locality_index(con)
+  gnaf_rebuild_det_keys(con)
+  tied <- gnaf_match(x[2L], con, max_results = 3L, cache = FALSE, verbose = FALSE)
+  expect_true(all(c("QE", "QE2") %in% tied$address_detail_pid))
+  expect_false(any(tied$action %in% c("accept", "accept_with_changes")))
+})

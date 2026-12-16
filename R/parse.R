@@ -314,6 +314,7 @@ address_parse <- function(addresses, normalize = TRUE) {
 
 # Handle punctuation from pasted address fields before full stops are lost.
 .repair_address_layout <- function(x) {
+  x <- .normalize_written_slashes(x)
   x <- .repair_compound_address_forms(x)
   x <- .repair_written_address_forms(x)
   x <- stringi::stri_replace_all_fixed(x, ";", ",")

@@ -51,6 +51,8 @@
   page) and on the Batch page. You can show other columns next to it, in the
   order you like. If you saved your own Batch columns, add Raw input under
   Options. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
+- A Browse button under Open a lookup finds the database file for you.
+  ([#74](https://github.com/KyleHaynes/gnafr/issues/74))
 - Picking two or more extra columns in the threshold filter no longer makes its
   tables disappear. ([#73](https://github.com/KyleHaynes/gnafr/issues/73))
 
@@ -75,6 +77,10 @@
   a state or suburb, such as `BRISBANE QLD`, no longer hold up a batch: a few
   of them could take many minutes. The answers are the same.
   ([#72](https://github.com/KyleHaynes/gnafr/issues/72))
+- For addresses without a postcode, the geocoder searches each street once
+  per state. In a 3,000-address test with street typos,
+  the median fell from 16.61 to 14.10 seconds with the same matches.
+  ([#72](https://github.com/KyleHaynes/gnafr/issues/72))
 
 ## Reading addresses
 
@@ -83,11 +89,14 @@
   Before, it usually found nothing. When two suburbs fit, the address goes to
   review. ([#66](https://github.com/KyleHaynes/gnafr/issues/66))
 - The geocoder can read a trailing suburb initial such as `BURPENGARY E` as
-  `BURPENGARY EAST` when the street and house number fit the postcode.
+  `BURPENGARY EAST` when the street and house number fit the postcode or state.
   ([#68](https://github.com/KyleHaynes/gnafr/issues/68))
 - A lot and plan written with a slash, such as `Lot 7/SP12345`, stay separate
   from the street. The geocoder sends the match to review when it cannot
   verify the lot and plan.
+  ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
+- A copied slash (`3／25`) or a backslash (`3\25`) between a unit and house
+  number now keeps the unit when matching the address.
   ([#49](https://github.com/KyleHaynes/gnafr/issues/49))
 
 # gnafr 2026.12.13.02

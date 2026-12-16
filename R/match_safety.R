@@ -228,7 +228,7 @@
                   !(m$match_basis %in% "address_detail_pid"))
   if (length(rows) && "input_raw" %in% names(m)) {
     label <- if ("address_label" %in% names(m)) m$address_label[rows] else NA_character_
-    raw <- .repair_address_encoding(as.character(m$input_raw[rows]))
+    raw <- .normalize_written_slashes(.repair_address_encoding(as.character(m$input_raw[rows])))
     why <- .safety_place_notes(raw, label)
     held <- rows[!is.na(why)]
     if (length(held)) {

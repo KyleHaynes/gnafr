@@ -54,10 +54,11 @@ that were stopped instead of treating them as passes.
 | EC-016 | Free text in the middle of an address (building name, `ATTN`, `C/O`): `6019 ATTN JOHN SMITH 6 PARKLAND BVD`, `UNIT 6019 6 THE PINICLE PARKLAND BVD` | Confirmed; not fixed | [Issue 64](https://github.com/KyleHaynes/gnafr/issues/64). All probed forms return no match; no regression test yet. See the 2026-12-14 log entry |
 | EC-017 | A suburb word written `EST` (EAST, WEST, NEST or ESTATE): `57 GOVERNMENT STREET BURPENGARY EST QLD 4508`, `RAILWAY EST`, `CROWS EST` | Verified on `development`; unreleased | [Issue 66](https://github.com/KyleHaynes/gnafr/issues/66). The parser no longer reads `EST` as the street type ESTATE (no lookup street has it), and `.repair_locality_short_word()` keeps the one reading that is a suburb of the postcode with the street and number; when several fit, the suburb is dropped so the postcode search shows them all. [Tests](../tests/testthat/test-short-suburb-words.R), [parser tests](../tests/testthat/test-parse.R). Related: a single trailing letter (`BURPENGARY E`), [issue 68](https://github.com/KyleHaynes/gnafr/issues/68) |
 
-| EC-018 | Trailing suburb compass initial: `57 Government St Burpengary E QLD 4508` | Verified in working tree; unreleased | [Issue 68](https://github.com/KyleHaynes/gnafr/issues/68), [tests](../tests/testthat/test-short-suburb-words.R). The geocoder expands an initial only when the postcode, street and house number support it and no locality is registered as written. `W` and `S` immediately before a postcode without a full state code can still be read as WA and SA. |
+| EC-018 | Trailing suburb compass initial: `57 Government St Burpengary E QLD 4508` or `57 Government St Burpengary E QLD` | Verified in working tree, unreleased | [Issue 68](https://github.com/KyleHaynes/gnafr/issues/68), [tests](../tests/testthat/test-short-suburb-words.R). The geocoder expands an initial only when a postcode or state contains the written street and house number in the expanded locality and no locality is registered as written. `W` and `S` immediately before a postcode without a full state code can still be read as WA and SA. |
 | EC-019 | Slash-separated parcel: `Lot 7/SP12345 Smith Rd` or `Lot 7/RP25, 25 Smith St` | Verified in working tree; unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49), [tests](../tests/testthat/test-systematic-identifiers.R). The street parser keeps the lot and the acceptance check compares its full plan reference with candidate metadata. Conflicting or missing parcel evidence sends a would-be acceptance to review. Candidate ranking still uses the street address. |
-| EC-020 | Nonstandard unit slash from a pasted address: `3／25 Smith St` or `3\25 Smith St` | Confirmed parser failure; deferred | The parser reads unit 3 as building text and produces house 25 with no unit. Desired behavior is to preserve the unit when the separator and the number roles can be verified. [Corpus](../dev/address_format_corpus.csv); no competing-record geocoding test or timing yet. |
+| EC-020 | Nonstandard unit slash from a pasted address: `3／25 Smith St` or `3\25 Smith St` | Verified in working tree, unreleased | [Issue 49](https://github.com/KyleHaynes/gnafr/issues/49). The parser previously read unit 3 as building text and produced house 25 with no unit. It now reads the fullwidth slash as a slash and recognizes a backslash between unit and house tokens at the start of an address field. The parcel check recognizes the fullwidth slash too. [Competing-record tests](../tests/testthat/test-systematic-identifiers.R), [corpus](../dev/address_format_corpus.csv). |
 | EC-021 | An unlabelled hash after a street: `25 Smith St #3` | Confirmed parser failure; deferred | The parser puts `#3` in the street name and loses the street type. An unambiguous unit should be recoverable from the lookup; uncertainty about the role of `#3` should require review. [Corpus](../dev/address_format_corpus.csv); no competing-record geocoding test or timing yet. |
+| EC-022 | State search expands one street name into multiple postcode keys even when the postcode is omitted | Verified in working tree, unreleased | [Issue 72](https://github.com/KyleHaynes/gnafr/issues/72). Compare once per state and street key, then join address rows from every postcode. [Tests](../tests/testthat/test-match-performance.R) compare candidates, scores and diagnostics across states and postcodes. |
 
 EC-005 to EC-011 were worked on together in
 [issue 49](https://github.com/KyleHaynes/gnafr/issues/49).
@@ -451,6 +452,61 @@ lot-on-plan references. Unknown metadata is not silently treated as agreement.
 - Limit: the old code ran out of memory on the full set 3 in three of four
   attempts, so its 515 s is a single run. Details in the
   [performance history](MATCHING_PERFORMANCE.md).
+
+### 2026-12-16 — EC-018, EC-020 and EC-022 without postcodes
+
+- Baseline `b89ac1e` versus the working tree, cache algorithm 31. The
+  [benchmark](../dev/benchmark_no_postcode.R) used one read-only connection to
+  Queensland G-NAF plus PLI (`gnafx.duckdb`), two DuckDB threads, one data.table
+  thread, default ladder scoring, one result per input and cache off. It
+  sampled source labels with seed `20261216`, warmed both versions on each
+  workload and timed three alternating pairs on a shared workstation.
+- EC-018 reproduction: `57 Government St Burpengary E QLD` returned the
+  Burpengary East alias for review. The full suburb name recovered the same
+  alias and accepted it. State-based expansion now requires the exact street
+  and house, including any written house suffix. Competing records with the
+  expanded locality in two postcodes go to review. The lookup preserves a
+  registered literal locality and requires agreement with the written state,
+  house number and suffix before expansion.
+- EC-020 reproduction: both `3／25` and `3\25` parsed as house 25 without a
+  unit. The fixtures now recover the exact unit with competing units and a
+  base address at identical coordinates. The tests require the matcher to
+  withhold acceptance when the written unit is missing or when a
+  fullwidth-slash plan reference conflicts. `25 Smith St #3` still loses the
+  unit and street type (EC-021). The role of a bare trailing hash identifier
+  remains open.
+- On 100 fullwidth-slash variants of official unit labels without postcodes,
+  exact source PIDs rose from 0 to 100, accepts with a different unlinked PID
+  fell from 97 to 0, and reviews fell from 3 to 0. On 100 labels with a
+  trailing suburb initial and no postcode, exact PIDs rose from 66 to 100,
+  authoritative aliases of the source fell from 34 to 0, and reviews fell
+  from 100 to 0. Neither version accepted an unlinked PID in the initial
+  sample. These are transformed-source round trips against one snapshot.
+- Every returned column agreed across all paired runs for the controls,
+  including missing and unmatched inputs and the 3,000 no-postcode street
+  typos. Among the latter, both versions returned 2,940 exact PIDs and 12
+  authoritative aliases, with 108 reviews, one unmatched input and 16 accepts
+  with a different unlinked PID. Those differences were not adjudicated.
+
+| Workload | Inputs | Baseline median | Changed median | Changed inputs/s |
+|---|---:|---:|---:|---:|
+| Clean | 3,000 | 2.58 s | 2.58 s | 1,163 |
+| Unit and level | 3,000 | 2.03 s | 2.06 s | 1,456 |
+| Duplicate-heavy | 3,000 | 2.23 s | 2.23 s | 1,345 |
+| Mixed | 3,204 | 17.98 s | 17.96 s | 178 |
+| Street typos, no postcode | 3,000 | 16.61 s | 14.10 s | 213 |
+
+- The no-postcode median fell by 15.1%. The speedup varied across pairs
+  (2.9%, 15.1% and 2.7%). Peak R heap on this batch was 210.2 MB for nodes
+  and 136.1 MB for vector cells in both versions. Native DuckDB peak memory
+  and standalone parser timing were not measured. The state search still
+  examines candidates across the state, and low cutoffs still allow a wider
+  search than the default.
+- Full package suite on an isolated snapshot of the geocoding changes: 515
+  tests, 2,966 passing expectations, zero failures, errors or skips. The 18
+  warnings concerned Shiny, app icons and custom weights with ladder scoring.
+- [Individual times](edge_case_runs/2026-12-16-no-postcode-timing.csv) and
+  [quality counts](edge_case_runs/2026-12-16-no-postcode-quality.csv).
 
 ## Existing tools and deeper reports
 

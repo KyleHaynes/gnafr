@@ -1557,8 +1557,10 @@ WHERE r.is_identity" else ""
                                 min_similarity = 0) {
   stopifnot(length(street_block) == 1L)
   area <- names(street_block)
-  # The bound reads the candidate postcode, whatever the area column is.
-  columns <- unique(c(area, "postcode"))
+  # With no input postcode, the bound gives zero postcode credit. Do not
+  # expand each qualifying state/street pair across its postcodes before
+  # joining addresses. The final scoring query still sees the actual postcode.
+  columns <- if (no_postcode) area else unique(c(area, "postcode"))
   list_sql <- function(template) paste(sprintf(template, columns), collapse = ", ")
   axes <- names(.NAME_AXES)
   directions <- function(name, prefix) paste(sprintf("%s AS %s_%s",
@@ -1584,9 +1586,8 @@ WHERE r.is_identity" else ""
   i_columns <- paste(c(sprintf("i_%s", axes), "i_mask", "i_limit"), collapse = ", ")
   k_columns <- paste(c(sprintf("k_%s", axes), "k_mask", "k_any"), collapse = ", ")
   block <- street_block[[1L]]
-  # Without postcodes a street name scores the same wherever it is, so compare
-  # each written name with each street name once, and put the postcodes and
-  # inputs back afterwards. A state has several times more streets than names.
+  # Compare normalized names once, then expand to the actual inputs and raw
+  # street keys. Several raw names can normalize to the same name.
   pairing <- if (no_postcode) {
     list(inputs = sprintf("SELECT DISTINCT %s, i_name, %s, CAST(NULL AS INTEGER) AS in_postcode FROM keyed_inputs",
                           block, i_columns),
@@ -1662,8 +1663,7 @@ street_inputs AS (
     similarity, bound("c.street_similarity"),
     pairing$expand,
     list_sql("p.%1$s AS k_%1$s"))
-  # The area column is an equality in join_clause so is never NULL here; the
-  # street name, and a state block's postcode, can be.
+  # The street name and, when used as a separate key, the postcode can be NULL.
   join <- paste(c(
     sprintf("g.%1$s = i.k_%1$s", area),
     sprintf("g.%1$s IS NOT DISTINCT FROM i.k_%1$s", setdiff(columns, area)),

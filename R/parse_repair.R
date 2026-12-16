@@ -185,9 +185,10 @@
     initial = rep(FALSE, length(est_rows))))
 
   # A trailing compass initial can also be literal text. Expand it only with
-  # a postcode and an exact street/house reference in the expanded locality.
+  # a postcode or state, and an exact street/house in the expanded locality.
   initial_rows <- setdiff(idx, est_rows)
-  initial_rows <- initial_rows[!is.na(parsed$in_postcode[initial_rows]) &
+  initial_rows <- initial_rows[(!is.na(parsed$in_postcode[initial_rows]) |
+    !is.na(parsed$in_state[initial_rows])) &
     !is.na(parsed$in_number_first[initial_rows])]
   if (length(initial_rows)) {
     written <- locality[initial_rows]

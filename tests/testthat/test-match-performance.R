@@ -321,14 +321,15 @@ test_that("comparing each street name once gives the same answers without postco
     for (threshold in c(1L, 40L, 60L, 86L)) {
       run <- function(...) {
         out <- .run_duckdb_score_query(con, "no_postcode_inputs", "custom_addresses",
-          "g.state = i.in_state", .number_prefilter_sql(), weights, 500L, threshold, ...)$matches
-        if (!is.null(out)) data.table::setorder(out, input_id, match_rank)
+          "g.state = i.in_state", .number_prefilter_sql(), weights, 500L, threshold, ...)
+        if (!is.null(out$matches)) data.table::setorder(out$matches, input_id, match_rank)
+        if (!is.null(out$diagnostics)) data.table::setorder(out$diagnostics, input_id)
         out
       }
       expected <- run()
       expect_identical(run(street_block = c(state = "in_state")), expected)
       expect_identical(run(street_block = c(state = "in_state"), no_postcode = TRUE), expected)
-      compared <- compared + NROW(expected)
+      compared <- compared + NROW(expected$matches)
     }
   expect_gt(compared, 0L)
 })
